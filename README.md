@@ -4,6 +4,8 @@
 
 [Скачать для Mac и Windows](https://github.com/KirilsCode/potok-local/releases/latest) · [Страница проекта](https://kirilscode.github.io/potok-local/) · [Инструкция](https://kirilscode.github.io/potok-local/install.html)
 
+**[Новое в версии 1.2.1](https://github.com/KirilsCode/potok-local/releases/tag/v1.2.1)** — откройте «Меню → Помощь» для доступа к 11 пошаговым инструкциям без интернета. Снимки можно увеличить, а все шаги открыть сразу.
+
 ![Перенос из Spotify в YouTube Music в деморежиме](docs/transfer.png)
 
 | Импорт и экспорт CSV | Синхронизация |

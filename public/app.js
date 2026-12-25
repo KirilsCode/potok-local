@@ -253,9 +253,22 @@ function spotifyPlaylistForm(field = '') {
 }
 function guidesPage() {
   const guides = [
-    ['youtube', 'Сессия YouTube Music', `
-      <h3>Из открытого плейлиста</h3>
-      <p>Установите расширение из папки spotify-browser. В «Аккаунтах» выберите YouTube Music → «Импорт открытого плейлиста». Откройте нужный плейлист в Chrome, вставьте код в расширение и передайте список. Вернитесь в Поток для скачивания CSV или переноса в Spotify. Для записи в YouTube Music используйте ручное подключение или API.</p>
+    ['install', 'Установка и первый запуск', `<ol>
+      <li>На Mac с Apple Silicon распакуйте архив и перенесите «Поток.app» в «Программы». На Windows x64 распакуйте всю папку и запустите Potok.exe.</li>
+      <li>Откройте <a href="#settings">Аккаунты</a>. Для Spotify Free подключите <a href="#guides/chrome">расширение Chrome</a>. Для Spotify Premium можно использовать <a href="#guides/premium">Client ID</a>.</li>
+      <li>Откройте <a href="#guides/transfer">первый перенос</a>. Для проверки удобно взять короткий плейлист.</li></ol>`],
+    ['chrome', 'Расширение Chrome', `<ol>
+      <li>Распакуйте Potok-Chrome.zip в постоянную папку. Внутри найдите папку spotify-browser с файлом manifest.json.</li>
+      <li>Откройте <code>chrome://extensions</code> в Chrome. Включите «Режим разработчика» вверху справа.</li>
+      <li>Нажмите «Загрузить распакованное расширение» и выберите папку с manifest.json.</li>
+      <li>Закрепите «Поток» в меню расширений и откройте его. Перейдите к подключению <a href="#guides/spotify">Spotify Free</a> или <a href="#guides/youtube">YouTube Music</a>.</li></ol>`],
+    ['youtube', 'YouTube Music', `
+      <h3>Импорт открытого плейлиста</h3>
+      <ol data-topic="once">
+        <li>Установите <a href="#guides/chrome">расширение Chrome</a>. В <a href="#settings">Аккаунтах</a> выберите YouTube Music → «Импорт открытого плейлиста».</li>
+        <li>Откройте нужный плейлист в Chrome. Введите код в расширении и нажмите «Передать открытый плейлист YouTube Music».</li>
+        <li>Вернитесь в «Поток» и выберите CSV или Spotify. Для записи в YouTube Music потребуется отдельное подключение.</li>
+      </ol>
       <h3>Вручную</h3>
       <ol>
         <li>Откройте ${external('https://music.youtube.com/library', 'библиотеку YouTube Music')} в Chrome под нужным аккаунтом.</li>
@@ -273,9 +286,9 @@ function guidesPage() {
 <li>Откройте «Меню → Импорт и экспорт CSV». В «Экспорте» выберите Spotify, свой плейлист и «Скачать CSV». Файл содержит названия, исполнителей и ссылки. Аудио в него не входит.</li>
 <li>Для переноса выберите источник и назначение, проверьте спорные совпадения и подтвердите запись. Для импорта CSV выберите файл, Spotify и новый или существующий плейлист.</li></ol>
 <p>Приложение показывает собственные плейлисты. Доступность зависит от региона, лицензий и настроек аккаунта. Удалённые и локальные записи могут отсутствовать либо остаться в CSV без доступной ссылки. Точная причина пропуска не всегда известна.</p>`],
-    ['spotify', 'Подключение Spotify через Chrome', `
+    ['spotify', 'Spotify Free · Chrome', `
       <ol>
-        <li>В Chrome откройте <code>chrome://extensions</code>, включите <strong>Режим разработчика</strong> и нажмите <strong>Загрузить распакованное расширение</strong>. Выберите папку <code>spotify-browser</code> из проекта. В приложении её расположение можно открыть через меню «Поток» → «Папка расширения Spotify».</li>
+        <li>Следуйте <a href="#guides/chrome">инструкции по установке</a>. В Chrome откройте <code>chrome://extensions</code>, включите <strong>Режим разработчика</strong> и нажмите <strong>Загрузить распакованное расширение</strong>. Выберите папку <code>spotify-browser</code> из проекта. В приложении её расположение можно открыть через меню «Поток» → «Папка расширения Spotify».</li>
         <li>Войдите в ${external('https://open.spotify.com/', 'Spotify')} в том же профиле Chrome. В <a href="#settings">«Аккаунтах»</a> нажмите <strong>Получить код подключения</strong>.</li>
         <li>Откройте расширение <strong>Поток для Spotify</strong>, вставьте код и нажмите <strong>Связать Spotify</strong>. Вернитесь в «Аккаунты» и нажмите <strong>Проверить подключение</strong>.</li>
         <li>В Spotify скопируйте ссылку на плейлист через <strong>Поделиться</strong>. В «Потоке» вставьте её в «Аккаунтах» или нажмите <strong>Добавить по ссылке</strong> при переносе.</li>
@@ -321,6 +334,9 @@ function guidesPage() {
       <h3>Spotify Web API</h3>
       <p>Создайте приложение в ${external('https://developer.spotify.com/dashboard', 'Spotify Developer Dashboard')} и укажите <code>SPOTIFY_CLIENT_ID</code>.</p>
       <p>Redirect URI <code>${esc(location.origin)}/auth/spotify/callback</code></p>`],
+    ['errors', 'Частые вопросы', `<h3>Почему треков меньше?</h3><p>Проверьте список пропусков. Возможны ограничения региона, удалённые записи или неполная загрузка. Повторите чтение и сравните количество с оригиналом.</p>
+    <h3>Что делать с неточными совпадениями?</h3><p>Сравните исполнителя, версию и длительность. Если подходящей записи нет, пропустите её.</p>
+    <h3>Как восстановить подключение?</h3><p>Проверьте статус в <a href="#settings">Аккаунтах</a>. Для Spotify Free проверьте расширение и вход в Chrome.</p>`],
   ];
   return `${title('Помощь')}<div class="guide-list">${guides.map(([id, name, content]) => `<details class="panel disclosure" name="guides" id="guide-${id}"${state.guide === id ? ' open' : ''}>
     <summary>${name}</summary><div class="disclosure-body guide-body">${content}</div></details>`).join('')}</div>`;
@@ -329,15 +345,62 @@ function setTransferSourceName(name) {
   state.transfer.name = [...name].slice(0, other(state.transfer.source) === 'spotify' ? 100 : 150).join('');
 }
 const renderers = { history: () => recentTransfers() || title('Здесь появятся ваши переносы'), transfer: transferPage, csv: csvPage, sync: syncPage, settings: settingsPage, guides: guidesPage };
+const guidePictures = {
+  install: [null, 'accounts'], chrome: [null, 'install-mode', 'install-load', 'free-popup'],
+  spotify: [null, 'free-code', 'free-popup'], premium: [null, null, 'premium'],
+  once: ['choose', 'free-popup'], youtube: [null, null, null, 'manual'], csv: ['csv'], sync: ['sync'], transfer: ['transfer']
+};
+function setupGuides() {
+  for (const list of main.querySelectorAll('.guide-body > ol')) {
+    const topic = list.dataset.topic || list.closest('details').id.slice(6);
+    const steps = [...list.children];
+    let current = 0, expanded = false;
+    steps.forEach((step, i) => {
+      const photo = guidePictures[topic]?.[i];
+      if (photo) step.insertAdjacentHTML('beforeend', `<button type="button" class="shot" data-shot="${photo}"><img loading="lazy" src="/help-${photo}.png" alt="Увеличить снимок шага ${i+1}"></button>`);
+    });
+    const panel = document.createElement('div');
+    panel.className = 'step-head';
+    panel.innerHTML = '<strong aria-live="polite"></strong><button class="btn text"></button><progress></progress>';
+    const controls = document.createElement('div');
+    controls.className = 'step-buttons';
+    controls.innerHTML = '<button class="btn secondary">Назад</button><button class="btn primary">Следующий шаг</button>';
+    const [label, toggle, bar] = panel.children;
+    const [back, next] = controls.children;
+    list.before(panel);
+    list.after(controls);
+    function show(move = true) {
+      steps.forEach((step,i) => {step.hidden = !expanded && current !== i; step.value = i+1;});
+      label.textContent = expanded ? 'Все шаги' : `Шаг ${current+1} из ${steps.length}`;
+      bar.max = steps.length;
+      bar.value = current+1;
+      bar.hidden = controls.hidden = expanded;
+      toggle.textContent = expanded ? 'По одному' : 'Все шаги';
+      back.disabled = current === 0;
+      next.hidden = current === steps.length-1;
+      if (move) panel.scrollIntoView({block:'start'});
+    }
+    toggle.onclick = () => {expanded = !expanded; show()};
+    back.onclick = () => {current--; show()};
+    next.onclick = () => {current++; show()};
+    show(false);
+  }
+  for (const shot of main.querySelectorAll('[data-shot]')) {
+    shot.onclick = () => {
+      displayModal('Иллюстрация', `<img class="full-shot" alt="Снимок экрана" src="/help-${shot.dataset.shot}.png">`);
+    };
+  }
+}
 function render() {
   renderNavigation();
   main.innerHTML = renderers[state.page]();
+  if (state.page === 'guides') setupGuides();
 }
 function fromHash() {
   const [page, guide] = location.hash.slice(1).split('/');
   state.page = Object.hasOwn(renderers, page) ? page : 'transfer';
   if (state.page === 'history') void refreshRecent().then(()=>{ if(state.page==='history') render(); });
-  if (state.page === 'guides') state.guide = guide || 'youtube';
+  if (state.page === 'guides') state.guide = guide || 'transfer';
   if (modal.open) modal.close();
   render();
   const topic = state.page === 'guides' && guide && document.getElementById(`guide-${guide}`);

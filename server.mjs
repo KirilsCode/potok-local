@@ -452,6 +452,9 @@ function runScheduled() {
 setInterval(runScheduled, 15_000).unref();
 
 const staticFiles = {
+  ...Object.fromEntries('accounts choose free-code free-popup install-mode install-load manual premium sync csv transfer'.split(' ').map(id =>
+    [`/help-${id}.png`, [`public/help-${id}.png`, 'image/png']])),
+
   '/': ['public/index.html', 'text/html; charset=utf-8'],
   '/app.js': ['public/app.js', 'text/javascript; charset=utf-8'],
   '/styles.css': ['public/styles.css', 'text/css; charset=utf-8'],

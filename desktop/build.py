@@ -43,7 +43,7 @@ for key,(platform,digest) in checks.items():
     app.mkdir(exist_ok=True)
     for folder in ['lib','public','spotify-browser']:
         for file in Path(folder).iterdir():
-            if file.suffix in ('.js','.mjs','.py','.css','.html','.json'):
+            if (folder == "public" and file.match("help-*.png")) or file.suffix in ('.js','.mjs','.py','.css','.html','.json'):
                 (app/folder).mkdir(exist_ok=True)
                 shutil.copy2(file,app/file)
     for file in ['desktop/main.cjs','server.mjs']: shutil.copy2(file,app)
