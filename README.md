@@ -2,7 +2,7 @@
 
 Локальное приложение для переноса музыкальных плейлистов между Spotify, YouTube Music и Apple Music.
 
-[Подробный гайд по установке и использованию](https://kirilscode.github.io/potok-local/guide.html)
+[Подробный гайд по установке и использованию](docs/guide.html)
 
 ## Скачать
 
