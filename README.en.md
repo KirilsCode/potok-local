@@ -6,7 +6,9 @@ Local app to transfer music playlists between Spotify, YouTube Music and Apple M
 
 [Download for Mac and Windows](https://github.com/KirilsCode/potok-local/releases/latest) · [Project page](https://kirilscode.github.io/potok-local/en/) · [Instructions](https://kirilscode.github.io/potok-local/en/install.html)
 
-**[New in version 1.3.0](https://github.com/KirilsCode/potok-local/releases/tag/v1.2.1)** — open "Menu → Help" to access 11 step-by-step instructions without the Internet. Pictures can be enlarged and all steps can be opened at once.
+**[New in version 1.3.0](https://github.com/KirilsCode/potok-local/releases/tag/v1.3.0)** — open "Menu → Help" to access 11 step-by-step instructions without the Internet. Pictures can be enlarged and all steps can be opened at once.
+
+The app and website include a complete English interface. Use the language switcher in the top bar. The selected language is saved locally.
 
 Separately described [service restrictions, local sessions and error recovery](https://kirilscode.github.io/potok-local/en/limitations.html).
 
