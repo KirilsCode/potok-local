@@ -2,6 +2,8 @@
 
 Локальное приложение для переноса музыкальных плейлистов между Spotify, YouTube Music и Apple Music.
 
+[Подробный гайд по установке и использованию](https://kirilscode.github.io/potok-local/guide.html)
+
 ## Скачать
 
 Откройте Releases и скачайте Potok-Mac-arm64.zip для Mac с Apple Silicon или Potok-Windows-x64.zip для Windows x64. Распакуйте архив целиком. На Mac откройте Поток.app, на Windows — Potok.exe из распакованной папки.
