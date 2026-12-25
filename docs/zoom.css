@@ -1,0 +1,5 @@
+dialog{background:#191920;color:white;border:1px solid #444354;border-radius:16px;padding:12px;max-width:96vw;max-height:96dvh}
+dialog::backdrop{background:#08080aed}
+dialog button{display:block;margin:0 0 10px auto;color:white;background:#32323d;border:none;border-radius:10px;font:inherit;padding:6px 14px;cursor:pointer}
+dialog img{max-height:78dvh;max-width:90vw;width:auto;object-fit:contain;box-shadow:none}
+a[href$=".png"]{cursor:zoom-in}

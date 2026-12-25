@@ -2,7 +2,7 @@
 
 Локальное приложение для переноса музыкальных плейлистов между Spotify, YouTube Music и Apple Music.
 
-[Скачать для Mac и Windows](https://github.com/KirilsCode/potok-local/releases/latest) · [Страница проекта](https://kirilscode.github.io/potok-local/) · [Инструкция](https://kirilscode.github.io/potok-local/guide.html)
+[Скачать для Mac и Windows](https://github.com/KirilsCode/potok-local/releases/latest) · [Страница проекта](https://kirilscode.github.io/potok-local/) · [Инструкция](https://kirilscode.github.io/potok-local/install.html)
 
 ![Перенос из Spotify в YouTube Music в деморежиме](docs/transfer.png)
 
@@ -18,11 +18,11 @@
 
 ## Подключение со скриншотами
 
-[YouTube Music · добавить сессию](https://kirilscode.github.io/potok-local/guide.html#session) · [Импорт из Chrome](https://kirilscode.github.io/potok-local/guide.html#once) · [Spotify Free и Premium](https://kirilscode.github.io/potok-local/guide.html#spotify)
+[YouTube Music · добавить сессию](https://kirilscode.github.io/potok-local/youtube.html#session) · [Импорт из Chrome](https://kirilscode.github.io/potok-local/youtube.html#once) · [Spotify Free и Premium](https://kirilscode.github.io/potok-local/free.html)
 
-[![Окно подключения музыкальных сервисов](docs/accounts.png)](https://kirilscode.github.io/potok-local/guide.html#youtube)
+[![Окно подключения музыкальных сервисов](docs/accounts.png)](https://kirilscode.github.io/potok-local/youtube.html)
 
-| [Установка Chrome-расширения](https://kirilscode.github.io/potok-local/guide.html#chrome) | [Spotify Free](https://kirilscode.github.io/potok-local/guide.html#free) | [Spotify Premium](https://kirilscode.github.io/potok-local/guide.html#premium) |
+| [Установка Chrome-расширения](https://kirilscode.github.io/potok-local/chrome.html) | [Spotify Free](https://kirilscode.github.io/potok-local/free.html) | [Spotify Premium](https://kirilscode.github.io/potok-local/premium.html) |
 | --- | --- | --- |
 | ![Выбор папки](docs/install-folder.png) | ![Связь с расширением](docs/free-code.png) | ![Где найти Client ID](docs/client-id.png) |
 | Как распаковать архив и загрузить папку | Как связать аккаунт с «Потоком» | Как создать приложение и настроить вход |
@@ -30,7 +30,7 @@
 <details>
 <summary>Как добавить сессию YouTube Music в Chrome</summary>
 
-[Пять шагов со схемами для macOS и Windows](https://kirilscode.github.io/potok-local/guide.html#session)
+[Пять шагов со схемами для macOS и Windows](https://kirilscode.github.io/potok-local/youtube.html#session)
 
 | 1. Открыть Network | 2. Ввести browse |
 | --- | --- |
@@ -54,7 +54,7 @@
 
 ## Spotify Premium
 
-В разделе «Аккаунты» выберите Spotify Premium. Для собственного приложения в Development Mode нужен Premium у владельца. Подробности в [инструкции](https://kirilscode.github.io/potok-local/guide.html#spotify) и [документации Spotify](https://developer.spotify.com/blog/2026-02-06-update-on-developer-access-and-platform-security).
+В разделе «Аккаунты» выберите Spotify Premium. Для собственного приложения в Development Mode нужен Premium у владельца. Подробности в [инструкции](https://kirilscode.github.io/potok-local/free.html) и [документации Spotify](https://developer.spotify.com/blog/2026-02-06-update-on-developer-access-and-platform-security).
 
 1. Создайте приложение Web API в [Spotify Dashboard](https://developer.spotify.com/dashboard). Сохраните Redirect URI `http://127.0.0.1:4317/auth/spotify/callback`.
 2. Введите Client ID в «Потоке» и подтвердите доступ в браузере. Client Secret не требуется.
