@@ -12,11 +12,17 @@ figure{margin:0 0 44px;background:linear-gradient(125deg,#d4caff,#9074e6 52%,#48
 img{display:block;width:100%;border-radius:12px;box-shadow:0 14px 36px #160e3640}article{display:grid;grid-template-columns:1fr 1.45fr;gap:6%;align-items:center;padding:44px 0;border-bottom:1px solid #ffffff20}
 article img{border:1px solid #ffffff20}footer{justify-content:space-between;font-size:14px}
 @media(max-width:720px){article{display:block;padding:28px 0}article img{margin-top:24px}nav{gap:12px}nav a{font-size:14px}.actions a{width:100%}}
+body{background:radial-gradient(ellipse 75% 570px at 50% 0,#30254b,transparent),#101014}
+header{padding:62px 0 40px}header small{background:#bdabff12;border:1px solid #c3adff45;border-radius:40px;padding:8px 15px}
+h1{margin-top:30px}h1 span{color:#c4b1ff}figure{background:repeating-radial-gradient(circle at 86% 30%,transparent 0 12px,#ffffff20 13px 14px),linear-gradient(120deg,#ddd2ff,#9679ed 56%,#49318a)}
+.actions a:hover{transform:translateY(-2px);text-decoration:none;border-color:#c3afff}
+.start{padding:46px 0}.paths{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(240px,100%),1fr));gap:16px}
+.paths a{background:#1b1a22;padding:22px;border:1px solid #ffffff18;border-radius:16px;color:#fff;font-weight:650}.paths a:hover{border-color:#bca5ff;text-decoration:none}.paths span{display:block;font-weight:400;color:#bbb9c9;margin:8px 0;font-size:15px}
 </style></head>
 <body><main>
 <nav><b>Поток<i>.</i></b><a href="guide.html">Инструкция</a><a id="source" href="https://github.com/KirilsCode/potok-local">GitHub</a></nav>
 <header><small>ВЕРСИЯ 1.2.0 · macOS И WINDOWS</small>
-<h1>Ваши плейлисты<br>на другой платформе</h1>
+<h1>Ваши плейлисты<br><span>на другой платформе</span></h1>
 <p>Переносите музыку между Spotify и YouTube Music. Добавляйте публичные плейлисты Apple Music по ссылке и проверяйте совпадения перед записью.</p>
 <div class="actions"><a href="https://github.com/KirilsCode/potok-local/releases/download/v1.2.0/Potok-Mac-arm64.zip">Скачать для Mac · Apple Silicon</a>
 <a href="https://github.com/KirilsCode/potok-local/releases/download/v1.2.0/Potok-Windows-x64.zip">Windows · x64</a>
@@ -24,7 +30,10 @@ article img{border:1px solid #ffffff20}footer{justify-content:space-between;font
 <figure><a href="transfer.png"><img src="transfer.png" alt="Перенос демоплейлиста Ночное радио из Spotify в YouTube Music"></a></figure>
 <article><div><small>01 / ЭКСПОРТ</small><h2>Сохраните список в CSV</h2><p>Файл хранит названия, исполнителей и ссылки. Некоторые записи могут быть недоступны из-за региона, лицензий или удаления. Перед переносом сверьте количество треков.</p><a href="guide.html#csv">Импорт и экспорт CSV →</a></div><a href="csv.png"><img src="csv.png" alt="Формы экспорта и импорта CSV"></a></article>
 <article><div><small>02 / СИНХРОНИЗАЦИЯ</small><h2>Свяжите два плейлиста</h2><p>Выберите направление и расписание. Для автоматической синхронизации оставьте приложение открытым. Настройки и история хранятся на компьютере.</p><a href="guide.html#sync">Настроить синхронизацию →</a></div><a href="sync.png"><img src="sync.png" alt="Две связки демоплейлистов и расписание"></a></article>
-<section><h2>С чего начать</h2><p>Для Spotify Free установите расширение Chrome. Для Spotify Premium можно использовать собственный Client ID. Подключение Premium пока проверено только на имитации ответов API.</p>
-<p>Сборка Mac без нотариального заверения Apple. Архив Windows проверен без запуска на Windows.</p><a href="guide.html#install">Установка</a> · <a href="guide.html#spotify">Spotify</a> · <a href="guide.html#youtube">YouTube Music</a></section>
+<section class="start"><small>03 / ИНСТРУКЦИИ</small><h2>С чего начать</h2>
+<div class="paths"><a href="guide.html#install">Установка ↗<span>Mac и Windows, первый запуск и выбор сборки</span></a>
+<a href="guide.html#spotify">Spotify ↗<span>Расширение для Free и настройка Premium</span></a>
+<a href="guide.html#youtube">YouTube Music ↗<span>Импорт из Chrome и обновление сессии</span></a></div>
+<p>Premium проверен на имитации ответов API. Сборка Mac без нотариального заверения Apple. Архив Windows проверен без запуска на Windows.</p></section>
 <footer>Поток · демонстрационные плейлисты на снимках<a id="download" href="https://github.com/KirilsCode/potok-local/releases/latest">Все файлы релиза</a></footer>
 </main></body></html>

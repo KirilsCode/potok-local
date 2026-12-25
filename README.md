@@ -16,6 +16,12 @@
 
 Сборки подписаны для локального запуска на Mac, публичная подпись и нотариальное заверение отсутствуют. Windows-сборка проверена на целостность архива, запуск на Windows требует отдельной проверки.
 
+## Подключение со скриншотами
+
+[YouTube Music · добавить сессию](https://kirilscode.github.io/potok-local/guide.html#session) · [Импорт из Chrome](https://kirilscode.github.io/potok-local/guide.html#once) · [Spotify Free и Premium](https://kirilscode.github.io/potok-local/guide.html#spotify)
+
+[![Окно подключения музыкальных сервисов](docs/accounts.png)](https://kirilscode.github.io/potok-local/guide.html#youtube)
+
 ## Возможности
 
 - Выбор источника и назначения, экспорт и импорт CSV.

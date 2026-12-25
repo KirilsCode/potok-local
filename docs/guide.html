@@ -1,46 +1,56 @@
 <!doctype html>
 <html lang="ru"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Гайд по Потоку</title>
-<style>
-*{box-sizing:border-box}body{margin:0;background:#111116;color:#f5f2fc;font:16px/1.65 system-ui,sans-serif}main{max-width:850px;margin:auto;padding:40px 22px 80px}h1{font-size:clamp(34px,6vw,58px);letter-spacing:-.05em;line-height:1.1}h2{font-size:25px}p,li{color:#c8c4d2}a{color:#c4b0ff}section{border-top:1px solid #35323e;padding:20px 0;scroll-margin-top:16px}nav{display:flex;flex-wrap:wrap;gap:10px 20px}code{background:#292633;padding:2px 6px;border-radius:5px;overflow-wrap:anywhere}li{margin:8px 0}aside{background:#22202c;padding:14px 20px;border-radius:12px}
-</style></head><body><main>
-<a href="./">← Страница Потока</a>
-<h1>Установка и использование</h1>
-<nav><a href="#install">Установка</a><a href="#spotify">Spotify</a><a href="#youtube">YouTube Music</a><a href="#transfer">Перенос</a><a href="#csv">CSV</a><a href="#sync">Синхронизация</a><a href="#errors">Ошибки</a></nav>
+<link rel="stylesheet" href="guide.css"></head><body><main>
+<header><a href="./">Поток<i>.</i></a><a href="https://github.com/KirilsCode/potok-local/releases/latest">Скачать приложение</a></header>
+<div class="layout"><nav aria-label="Содержание"><small>СОДЕРЖАНИЕ</small><a href="#install">Установка</a><a href="#spotify">Spotify</a><a href="#youtube">YouTube Music</a><a href="#transfer">Перенос</a><a href="#csv">CSV</a><a href="#sync">Синхронизация</a><a href="#errors">Ошибки</a></nav><div><small>РУКОВОДСТВО / 1.2.0</small>
+<h1>Первый перенос</h1>
+<p>Установите «Поток», подключите нужные сервисы и выберите плейлист. Нажмите на любой снимок, чтобы открыть его в полном размере.</p>
+<div class="shortcuts"><a href="#session">Добавить сессию YouTube Music</a><a href="#premium">Настроить Premium</a><a href="#csv">Сохранить CSV</a></div>
 <section id="install"><h2>1. Установите приложение</h2>
 <ol><li>Откройте <a href="../../releases/latest" id="release">последний релиз</a>. Для Mac с чипом Apple Silicon скачайте <code>Potok-Mac-arm64.zip</code>. Для Windows x64 скачайте <code>Potok-Windows-x64.zip</code>.</li>
 <li>Распакуйте архив целиком. На Mac откройте <code>Поток.app</code>. На Windows откройте <code>Potok.exe</code> внутри папки <code>Potok-Windows</code>.</li>
 <li>Оставьте приложение открытым во время переноса и синхронизации.</li></ol>
 <aside>Публичная подпись и нотариальное заверение пока отсутствуют. ОС может предупредить о неизвестном разработчике. Проверьте источник архива перед запуском. Windows-сборка проверена на целостность, полноценная проверка на Windows ещё нужна.</aside></section>
-<section id="spotify"><h2>2. Подключите Spotify</h2><h3>Premium · Web API</h3><ol><li>Войдите в <a href="https://developer.spotify.com/dashboard" target="_blank" rel="noreferrer">Spotify Dashboard</a> и создайте приложение с Web API. Для Development Mode владельцу приложения нужен Premium.</li>
+<section id="spotify"><h2>2. Подключите Spotify</h2><figure class=""><a href="accounts.png"><img src="accounts.png" alt="Меню → Аккаунты. Слева настройки Spotify, справа подключение YouTube Music."></a><figcaption>Меню → Аккаунты. Слева настройки Spotify, справа подключение YouTube Music.</figcaption></figure>
+<h3 id="premium">Premium · Web API</h3><ol><li>Войдите в <a href="https://developer.spotify.com/dashboard" target="_blank" rel="noreferrer">Spotify Dashboard</a> и создайте приложение с Web API. Для Development Mode владельцу приложения нужен Premium.</li>
 <li>В Redirect URIs добавьте <code>http://127.0.0.1:4317/auth/spotify/callback</code> и сохраните настройки. При запуске на другом порту замените 4317.</li>
 <li>В «Меню → Аккаунты → Spotify Premium» вставьте Client ID. Client Secret не нужен. Подтвердите доступ в браузере и вернитесь в «Поток». При смене режима используйте тот же аккаунт.</li>
 <li>Откройте «Меню → Импорт и экспорт CSV». В «Экспорте» выберите Spotify, свой плейлист и «Скачать CSV». Файл содержит названия, исполнителей и ссылки. Аудио в него не входит.</li>
 <li>Для переноса выберите источник и назначение, проверьте спорные совпадения и подтвердите запись. Для импорта CSV выберите файл, Spotify и новый или существующий плейлист.</li></ol>
+<figure class="compact"><a href="premium.png"><img src="premium.png" alt="Сверьте Redirect URI с адресом в Dashboard. Введите только Client ID."></a><figcaption>Сверьте Redirect URI с адресом в Dashboard. Введите только Client ID.</figcaption></figure>
 <p>Приложение показывает собственные плейлисты. Доступность зависит от региона, лицензий и настроек аккаунта. Удалённые и локальные записи могут отсутствовать либо остаться в CSV без доступной ссылки. Точная причина пропуска не всегда известна.</p><h3>Через Chrome</h3>
 <ol><li>Установите Google Chrome и войдите в <a href="https://open.spotify.com/">Spotify</a> в нужном профиле Chrome.</li>
 <li>В Потоке откройте <b>Меню → Папка расширения Spotify</b>. Запомните папку <code>spotify-browser</code>.</li>
 <li>В Chrome откройте <code>chrome://extensions</code>, включите <b>Режим разработчика</b> и нажмите <b>Загрузить распакованное расширение</b>. Выберите папку <code>spotify-browser</code>, где лежит <code>manifest.json</code>.</li>
 <li>В Потоке откройте <b>Меню → Аккаунты → Получить код подключения</b>. Откройте расширение «Поток для Spotify и YouTube Music», вставьте код и нажмите <b>Связать Spotify</b>.</li>
 <li>Вернитесь в Поток и нажмите <b>Проверить подключение</b>. При необходимости закрепите расширение через значок пазла в Chrome.</li></ol>
+<figure class="extension"><a href="extension.png"><img src="extension.png" alt="Вставьте код «Потока» и нажмите «Связать Spotify». Нижняя кнопка служит для импорта из YouTube Music."></a><figcaption>Вставьте код «Потока» и нажмите «Связать Spotify». Нижняя кнопка служит для импорта из YouTube Music.</figcaption></figure>
 <p>Для выбора плейлиста используйте «Добавить по ссылке». Скопируйте ссылку в Spotify через «Поделиться». Для записи выбирайте свой плейлист или создайте новый. Chrome должен оставаться запущенным.</p></section>
-<section id="youtube"><h2>3. Подключите YouTube Music</h2><h3>Импорт одного плейлиста</h3><p>Откройте «Аккаунты → YouTube Music → Подключить через Chrome → Импорт открытого плейлиста». Откройте плейлист в Chrome. Вставьте код в расширение и нажмите «Передать открытый плейлист YouTube Music». Вернитесь в приложение для сохранения CSV или переноса в Spotify. Этот способ работает только для чтения.</p><h3>Ручное подключение</h3>
+<section id="youtube"><h2>3. Подключите YouTube Music</h2><p>Откройте <b>Меню → Аккаунты → YouTube Music → Подключить через Chrome</b>. Если канал уже подключён, нажмите «Обновить сессию».</p><figure class="compact"><a href="choose.png"><img src="choose.png" alt="Верхняя кнопка открывает разовый импорт. Нижняя ведёт к настройке сессии."></a><figcaption>Верхняя кнопка открывает разовый импорт. Нижняя ведёт к настройке сессии.</figcaption></figure>
+<div class="shortcuts"><a href="#once">Только прочитать список</a><a href="#session">Подключить канал</a></div><h3 id="once">Импорт одного плейлиста</h3><p>Откройте «Аккаунты → YouTube Music → Подключить через Chrome → Импорт открытого плейлиста». Откройте плейлист в Chrome. Вставьте код в расширение и нажмите «Передать открытый плейлист YouTube Music». Вернитесь в приложение для сохранения CSV или переноса в Spotify. Этот способ работает только для чтения.</p><p>Код действует пять минут. После импорта проверьте число треков. Если код истёк, откройте импорт ещё раз.</p><h3 id="session">Добавить или обновить сессию</h3>
+<p>Этот вариант нужен для записи в YouTube Music и синхронизации через браузерную сессию. Выберите «Ввести запрос вручную».</p>
+<aside>Скопированный запрос даёт доступ к аккаунту. Вставляйте его только в локальный «Поток» на своём компьютере. Не отправляйте его в чат и не прикладывайте к отчётам об ошибках.</aside>
 <ol><li>В Chrome откройте <a href="https://music.youtube.com/library">библиотеку YouTube Music</a> и выберите нужный канал.</li>
 <li>Откройте инструменты разработчика через <code>⌘⌥I</code> на Mac или <code>Ctrl+Shift+I</code> на Windows. Выберите вкладку <b>Network</b>, введите <code>browse</code> в фильтре и обновите страницу.</li>
 <li>Найдите запрос <code>browse</code> со статусом 200. Нажмите правой кнопкой и выберите <b>Copy → Copy as fetch (Node.js)</b>.</li>
 <li>В Потоке откройте <b>Меню → Аккаунты → Подключить через Chrome</b> или <b>Обновить сессию</b>. Выберите «Ввести запрос вручную». Вставьте скопированный запрос и нажмите <b>Подключить</b>.</li></ol>
-<aside>Запрос содержит данные входа. Вставляйте его только в локальный Поток. Не отправляйте его в чаты, отчёты об ошибках и GitHub.</aside>
+<figure class="compact"><a href="manual.png"><img src="manual.png" alt="Вставьте запрос в пустое поле «Запрос из Chrome» и нажмите «Подключить»."></a><figcaption>Вставьте запрос в пустое поле «Запрос из Chrome» и нажмите «Подключить».</figcaption></figure>
+<p><b>Как проверить результат.</b> В «Аккаунтах» появится имя канала. Откройте «Перенос → YouTube Music» и убедитесь, что видите свои плейлисты. Замените содержимое буфера обмена, скопировав обычный текст.</p>
 <p>Если библиотека пуста, проверьте канал и обновите сессию. Можно попробовать «Добавить по ссылке». Доступ к записи зависит от прав аккаунта.</p>
 <h3>Apple Music</h3><p>Для чтения публичного плейлиста скопируйте ссылку через «Поделиться». Подписка для чтения публичной ссылки не нужна. Apple Music доступен как источник.</p></section>
-<section id="transfer"><h2>4. Перенесите плейлист</h2>
+<section id="transfer"><h2>4. Перенесите плейлист</h2><figure class=""><a href="transfer.png"><img src="transfer.png" alt="На шаге «Куда» выберите сервис или CSV и проверьте название плейлиста."></a><figcaption>На шаге «Куда» выберите сервис или CSV и проверьте название плейлиста.</figcaption></figure>
+
 <ol><li>Откройте <b>Перенос</b>, выберите источник и плейлист. Для Apple Music вставьте публичную ссылку.</li>
 <li>Нажмите <b>Далее</b>. В «Куда» выберите Spotify, YouTube Music или CSV. Выберите существующий плейлист или введите название нового.</li>
 <li>Нажмите <b>Проверить совпадения</b> и дождитесь завершения поиска. Длинные списки требуют времени.</li>
 <li>Откройте <b>Разобрать по одному</b> для спорных треков. Сравните название, исполнителя, альбом и длительность. Уточните запрос или вставьте ссылку на нужную запись. Если уверенности нет, пропустите трек.</li>
 <li>Нажмите <b>Перенести выбранные</b>. Проверьте итоговое число добавленных записей и ссылку на плейлист.</li></ol>
 <p>При остановке откройте «История» и продолжите сохранённую операцию. Перед повтором проверьте состав назначения, особенно если создание плейлиста не было подтверждено.</p></section>
-<section id="csv"><h2>5. CSV и архив Spotify</h2><aside>Если сервис отдал только часть плейлиста, проверьте число доступных треков. Для YouTube Music можно скачать неполный CSV отдельной кнопкой. Ограничения региона, удаление и лицензии могут влиять на доступность. Повторите экспорт позже, если список неполный.</aside><p>Чтобы сохранить список, выберите CSV в меню «Куда» и скачайте файл. Для импорта откройте <b>Меню → Импорт и экспорт CSV</b>, выберите файл, сервис и назначение, затем проверьте совпадения.</p>
+<section id="csv"><h2>5. CSV и архив Spotify</h2><figure class=""><a href="csv.png"><img src="csv.png" alt="Слева можно скачать список, справа загрузить CSV и выбрать назначение."></a><figcaption>Слева можно скачать список, справа загрузить CSV и выбрать назначение.</figcaption></figure>
+<aside>Если сервис отдал только часть плейлиста, проверьте число доступных треков. Для YouTube Music можно скачать неполный CSV отдельной кнопкой. Ограничения региона, удаление и лицензии могут влиять на доступность. Повторите экспорт позже, если список неполный.</aside><p>Чтобы сохранить список, выберите CSV в меню «Куда» и скачайте файл. Для импорта откройте <b>Меню → Импорт и экспорт CSV</b>, выберите файл, сервис и назначение, затем проверьте совпадения.</p>
 <p>Можно использовать CSV в UTF-8 со столбцами <code>title</code> и <code>artist</code>. Файл до 4 МБ. Для архива Spotify запросите данные на <a href="https://www.spotify.com/account/privacy/">странице конфиденциальности</a>, распакуйте архив и выберите файл <code>Playlist*.json</code> в блоке «Архив Spotify».</p></section>
-<section id="sync"><h2>6. Синхронизация</h2><p>Откройте <b>Меню → Синхронизация → Связать плейлисты</b>. Выберите списки Spotify и YouTube Music, направление и частоту. Кнопка «Запустить» выполняет синхронизацию вручную. Для расписания приложение должно работать, а для расширения Spotify нужен Chrome.</p></section>
+<section id="sync"><h2>6. Синхронизация</h2><figure class=""><a href="sync.png"><img src="sync.png" alt="Перед запуском проверьте направление и расписание каждой связки."></a><figcaption>Перед запуском проверьте направление и расписание каждой связки.</figcaption></figure>
+<p>Откройте <b>Меню → Синхронизация → Связать плейлисты</b>. Выберите списки Spotify и YouTube Music, направление и частоту. Кнопка «Запустить» выполняет синхронизацию вручную. Для расписания приложение должно работать, а для расширения Spotify нужен Chrome.</p></section>
 <section id="errors"><h2>Если что-то не работает</h2>
 <ul><li><b>Расширение не связано.</b> Проверьте, что приложение запущено, Chrome использует нужный профиль, а код получен из текущего Потока. Получите новый код и повторите подключение.</li>
 <li><b>YouTube отклонил запрос.</b> Обновите сессию из того же канала через Network. Не публикуйте запрос в отчёте об ошибке.</li>
@@ -48,5 +58,12 @@
 <li><b>Неверная версия песни.</b> Откройте сравнение, проверьте альбом и длительность. Пропустите запись, если точного варианта нет.</li>
 <li><b>Плейлист прочитан частично.</b> Не подтверждайте перенос до завершения чтения. Проверьте доступ к плейлисту и повторите попытку.</li></ul></section>
 <a href="./">← Страница Потока</a>
-<script src="links.js"></script>
+</div></div><script>
+const links=[...document.querySelectorAll('nav a')];
+function highlight(){
+ const current=links.filter(a=>document.querySelector(a.hash).getBoundingClientRect().top<130).pop() || links[0];
+ for(const a of links) a.toggleAttribute('aria-current',a===current);
+}
+addEventListener('scroll',highlight,{passive:true});highlight();
+</script><script src="links.js"></script>
 </main></body></html>
