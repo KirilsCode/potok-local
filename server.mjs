@@ -1,0 +1,787 @@
+import { applePlaylist } from './lib/apple-music.mjs';
+import { createServer } from 'node:http';
+import { randomUUID } from 'node:crypto';
+import { mkdirSync, readFileSync, renameSync, writeFileSync } from 'node:fs';
+import { resolve, dirname } from 'node:path';
+import { fileURLToPath } from 'node:url';
+import { AppError, youtubePlaylistId, spotifyId, youtubeId, encodeCsv, other, parseCsv, providers, serviceNames, trackUrl } from './lib/tracks.mjs';
+import { authorize, configured, exchange, makeProvider } from './lib/providers.mjs';
+import { defaultDemo, demoProvider } from './lib/demo.mjs';
+import { readWithRetry, appendTracks, primeSearches, resolveTrack, summarize, validateName } from './lib/operations.mjs';
+import { spotifyBrowser } from './lib/spotify-browser.mjs';
+import { youtubeMusic } from './lib/youtube-music.mjs';
+
+const root = dirname(fileURLToPath(import.meta.url));
+const port = Number(process.env.PORT || 4317);
+if (!Number.isInteger(port) || port < 1 || port > 65535) throw new Error('Проверьте PORT в .env.');
+const origin = `http://127.0.0.1:${port}`;
+const dataDir = resolve(process.env.POTOK_DATA_DIR || resolve(root, '.data'));
+const dataFile = resolve(dataDir, 'state.json');
+const day = 86_400_000;
+const searchBatchSize = 8;
+const draftLifetime = 14 * day;
+const hours = [0, 1, 6, 24];
+const intervals = new Map(hours.map(value => [value, value * 3_600_000]));
+const syncModes = ['both', 'spotify', 'youtube'];
+const drafts = new Map();
+const exports = new Map();
+const active = new Set();
+const initial = {
+  accounts: {}, demo: defaultDemo(), pairs: [
+    { id: 'demo-night', demo: true, playlists: { spotify: 'sp-night', youtube: 'yt-night' },
+      names: { spotify: 'Ночное радио', youtube: 'Ночное радио' }, mode: 'both', hours: 0 },
+    { id: 'demo-city', demo: true, playlists: { spotify: 'sp-city', youtube: 'yt-city' },
+      names: { spotify: 'Город в движении', youtube: 'Город в движении' }, mode: 'spotify', hours: 0 },
+  ],
+};
+let db = initial;
+try { db = JSON.parse(readFileSync(dataFile, 'utf8')); }
+catch (error) { if (error.code !== 'ENOENT') throw error; }
+db.drafts ??= {};
+for (const saved of Object.values(db.drafts)) {
+  const draft = { ...saved, searches: new Map(saved.searches) };
+  if (draft.status === 'preparing' || draft.status === 'applying') {
+    draft.status = draft.status === 'preparing' ? 'paused' : 'partial';
+    draft.error = 'Работа остановилась при перезапуске. Продолжите с сохранённого места.';
+  }
+  drafts.set(draft.id, draft);
+}
+
+function save() {
+  mkdirSync(dataDir, { recursive: true, mode: 0o700 });
+  const temp = `${dataFile}.tmp`;
+  writeFileSync(temp, JSON.stringify(db), { mode: 0o600 });
+  renameSync(temp, dataFile);
+}
+function saveDraft(draft) {
+  db.drafts[draft.id] = { ...draft, searches: [...draft.searches] };
+  save();
+}
+function reject(condition, message, status = 400) {
+  if (condition) throw new AppError(message, status);
+}
+const providerKey = value => {
+  reject(!providers.includes(value), 'Выберите музыкальный сервис.');
+  return value;
+};
+const clients = Object.fromEntries(providers.map(provider => [provider, {
+  live: makeProvider(provider, () => db.accounts[provider], account => { db.accounts[provider] = account; save(); }),
+  demo: demoProvider(provider, () => db.demo, save),
+}]));
+const webSpotify = spotifyBrowser(() => db.spotifyBrowser, config => { db.spotifyBrowser = config; save(); }, () => db.accounts.spotify);
+const webYoutube = youtubeMusic(process.env.POTOK_YTMUSIC_PYTHON || resolve(root, '.data/ytmusic-venv/bin/python'),
+  resolve(root, 'lib/youtube-music.py'), () => db.youtubeMusic?.headers);
+const accountFor = provider => (provider === 'youtube' && db.youtubeMusic) || db.accounts[provider];
+function api(provider, demo) {
+  if (!demo && provider === 'spotify' && db.accounts.spotify?.kind === 'browser') return webSpotify.provider;
+  if (!demo && provider === 'youtube' && db.youtubeMusic) return webYoutube.provider;
+  return clients[providerKey(provider)][demo ? 'demo' : 'live'];
+}
+const userIds = () => Object.fromEntries(providers.map(provider => [provider, accountFor(provider)?.userId]));
+const labelError = error => {
+  if (error instanceof AppError) return error.message;
+  console.error(error);
+  return 'Произошла ошибка. Повторите попытку.';
+};
+
+function startJob(demo, task) {
+  reject(active.has(demo), 'Дождитесь завершения текущей операции.', 409);
+  active.add(demo);
+  void (async () => {
+    try { await task(); }
+    catch (error) { labelError(error); }
+    finally { active.delete(demo); }
+  })();
+}
+async function availablePlaylist(provider, id, demo, writable = false, client = api(provider, demo)) {
+  if (provider === 'youtube' && client === webYoutube.provider && /^[A-Za-z0-9_-]{2,100}$/.test(id)) {
+    const item = await client.playlist(id, writable);
+    reject(item.id !== id, 'YouTube Music вернул другой плейлист.', 409);
+    return item;
+  }
+  const playlist = (await client.playlists()).find(item => item.id === id);
+  reject(!playlist, `Плейлист не найден среди ваших списков в ${serviceNames[provider]}.`, 404);
+  return client.playlist ? client.playlist(id, writable) : playlist;
+}
+function reportProgress(job, phase, provider, done = 0, total) {
+  job.progress = { phase, provider, done, total: Number.isSafeInteger(total) && total > 0 && total >= done ? total : undefined };
+}
+async function readTracks(job, provider, playlist, demo, client = api(provider, demo)) {
+  let method;
+  const update = (done, total = playlist.count, via = method) => {
+    method = via;
+    reportProgress(job, 'reading', provider, done, total);
+    if (method) job.progress.via = method;
+  };
+  update(0);
+  const tracks = await readWithRetry(() => client.tracks(playlist.id, { onProgress: update }));
+  update(tracks.length, tracks.length);
+  return tracks;
+}
+function nameForDraft(source, dest) {
+  return [...source].slice(0, dest === 'youtube' ? 150 : 100).join('');
+}
+
+function publicTrack(track, provider, demo) {
+  const { id, title, artist, album, duration } = track;
+  return { id, title, artist, album, duration, url: !demo && id && (provider === 'apple' || providers.includes(provider)) ? trackUrl(provider, id) : undefined };
+}
+function visibleDraft(draft) {
+  const { id, status, error, source, dest, name, target, total, rows, added, progress } = draft;
+  return { hasCsv: Boolean(draft.snapshot), choices: draft.choices, id, status, error, source, dest, name, target, total, added, progress, processed: rows.length, counts: summarize(rows),
+    rows: ['preparing', 'applying'].includes(status) ? undefined : rows.map(row => ({
+      status: row.status, source: { ...publicTrack(row.track, source, draft.demo), row: row.track.row },
+      match: row.match && publicTrack(row.match, dest, draft.demo),
+      options: row.options.map(track => publicTrack(track, dest, draft.demo)),
+    })) };
+}
+function getDraft(id, demo) {
+  const draft = drafts.get(id);
+  reject(!draft || draft.demo !== demo || (draft.expiresAt < Date.now() && !['preparing', 'applying'].includes(draft.status)),
+    'Предпросмотр истёк. Запустите проверку повторно.', 404);
+  if (!demo) reject(providers.some(provider => draft.accounts[provider] !== accountFor(provider)?.userId), 'Аккаунт изменился. Создайте новый предпросмотр.', 409);
+  return draft;
+}
+// A service ID, availability and alternate channel metadata are needed for
+// sync and review even when the file contains only portable metadata.
+function snapshotRows(csv, original) {
+  if (!original.length) return [];
+  const rows = parseCsv(csv);
+  reject(rows.length !== original.length, 'Число строк в CSV не совпадает с плейлистом.');
+  return rows.map((row, i) => ({
+    ...row, id: original[i].id, unavailable: original[i].unavailable, alternative: original[i].alternative,
+  }));
+}
+function prepareDraft(draft) {
+  startJob(draft.demo, async () => {
+    draft.status = 'preparing';
+    draft.error = undefined;
+    reportProgress(draft, 'validating', draft.source);
+    try {
+      if (!draft.tracks) {
+        if (draft.source === 'csv') {
+          draft.tracks = parseCsv(draft.csv);
+          delete draft.csv;
+        } else {
+          const { name, tracks } = await sourcePlaylist(draft, draft.source, draft.sourceId, draft.demo);
+          draft.name ||= nameForDraft(name, draft.dest);
+          reject(!tracks.length, 'В исходном плейлисте нет треков.');
+          draft.sourceName = name;
+          reportProgress(draft, 'formatting');
+          draft.snapshot = encodeCsv(tracks, draft.source);
+          draft.tracks = snapshotRows(draft.snapshot, tracks);
+        }
+        draft.total = draft.tracks.length;
+        saveDraft(draft);
+      }
+      if (draft.targetId && !draft.target) {
+        reportProgress(draft, 'validating', draft.dest);
+        draft.target = await availablePlaylist(draft.dest, draft.targetId, draft.demo, true);
+      }
+      const client = api(draft.dest, draft.demo);
+      const existing = draft.target ? await readTracks(draft, draft.dest, draft.target, draft.demo) : [];
+      reportProgress(draft, 'matching', draft.dest, draft.rows.length, draft.total);
+      for (let index = draft.rows.length; index < draft.tracks.length; index++) {
+        if (client.searchGroup && index >= (draft.groupedThrough ?? 0) && (draft.inefficientGroups ?? 0) < 3) {
+          const end = index + searchBatchSize;
+          const hits = await primeSearches(draft.tracks.slice(index, end), client, draft.dest, existing, draft.searches)
+            .catch(error => {
+              if (![500,502,503,504].includes(error.status)) throw error;
+              draft.inefficientGroups = 3;
+              return 0;
+            });
+          if (hits !== undefined) draft.inefficientGroups = hits > 1 ? 0 : (draft.inefficientGroups ?? 0) + 1;
+          draft.groupedThrough = end;
+          saveDraft(draft);
+        }
+        let track = draft.tracks[index];
+        const from = other(draft.dest);
+        if (!track.title && !track.ids?.[draft.dest] && track.ids?.[from] && (draft.demo || accountFor(from))) {
+          const item = await api(from, draft.demo).lookup(track.ids[from]).catch(error => {
+            if (error.status !== 404) throw error;
+            return null;
+          });
+          if (item) track = { ...track, ...item };
+        }
+        const result = await readWithRetry(() => resolveTrack(track, client, draft.dest, existing, undefined, draft.searches));
+        draft.rows.push({ track, ...result });
+        reportProgress(draft, 'matching', draft.dest, draft.rows.length, draft.total);
+        if (draft.rows.length % searchBatchSize === 0) saveDraft(draft);
+      }
+      draft.status = 'ready';
+    } catch (error) {
+      draft.error = labelError(error);
+      draft.status = 'paused';
+    } finally {
+      saveDraft(draft);
+    }
+  });
+}
+function applyDraft(draft, changes = {}) {
+  reject(!['ready', 'paused', 'partial'].includes(draft.status), 'Сейчас нельзя перенести треки.', 409);
+  reject(!changes || typeof changes !== 'object' || Array.isArray(changes), 'Проверьте выбранные треки.');
+  const previous = draft.status;
+  const choices = { ...draft.choices, ...changes };
+  const selectedTracks = draft.rows.flatMap((row, i) => {
+    const selected = choices[i];
+    if (selected === null) return [];
+    if (selected === undefined) return row.match ? [row.match] : [];
+    const track = row.options.find(option => option.id === selected);
+    reject(!track, 'Выберите трек из предложенных совпадений.');
+    return [track];
+  });
+  const selectedById = new Map(selectedTracks.map(track => [track.id, track]));
+  const ids = [...selectedById.keys()];
+  reject(!ids.length, 'Выберите хотя бы один трек для переноса.');
+  startJob(draft.demo, async () => {
+    draft.choices = choices;
+    draft.status = 'applying';
+    draft.error = undefined;
+    reportProgress(draft, 'validating', draft.dest);
+    const client = api(draft.dest, draft.demo);
+    try {
+      saveDraft(draft);
+      let existing = [];
+      if (!draft.target) {
+        reportProgress(draft, 'creating', draft.dest);
+        draft.target = await client.create(draft.name);
+        saveDraft(draft);
+      } else existing = await readTracks(draft, draft.dest, draft.target, draft.demo);
+      let checked = 0;
+      let total;
+      const unverified = [];
+      await appendTracks(client, draft.target.id, existing, ids, () => {
+        draft.added++;
+        reportProgress(draft, 'writing', draft.dest, ++checked, total);
+        if (draft.added % searchBatchSize === 0) saveDraft(draft);
+      }, count => {
+        total = count;
+        reportProgress(draft, 'writing', draft.dest, 0, count);
+      }, id => {
+        unverified.push(selectedById.get(id).title);
+        reportProgress(draft, 'writing', draft.dest, ++checked, total);
+      });
+      if (unverified.length) {
+        draft.status = 'partial';
+        const names = unverified.slice(0, 3).map(title => `«${title}»`).join(', ');
+        draft.error = `Spotify не подтвердил запись: ${names}${unverified.length > 3 ? ` и ещё ${unverified.length - 3}` : ''}.`;
+      } else {
+        draft.status = draft.rows.length < draft.total ? 'paused' : 'done';
+      }
+    } catch (error) {
+      draft.error = labelError(error);
+      draft.status = 'partial';
+    }
+    if (draft.status === 'paused' && previous === 'paused') draft.error = 'Обработанная часть перенесена. Продолжите проверку оставшихся треков.';
+    saveDraft(draft);
+  });
+}
+
+function pairSettings(body) {
+  const { mode, hours } = body;
+  reject(!syncModes.includes(mode) || !intervals.has(hours), 'Проверьте направление и расписание.');
+  return { mode, hours, nextAt: hours ? Date.now() + intervals.get(hours) : null };
+}
+function pairPlaylists(mode, ids, demo) {
+  return Promise.all(providers.map(provider => availablePlaylist(provider, ids[provider], demo, mode === 'both' || mode === other(provider))));
+}
+async function syncPlaylist(pair, provider) {
+  const id = pair.playlists[provider];
+  const client = api(provider, pair.demo);
+  const writable = pair.mode !== provider;
+  try { return { client, playlist: await availablePlaylist(provider, id, pair.demo, writable, client) }; }
+  catch (error) {
+    if (provider !== 'youtube' || writable || pair.demo || client !== webYoutube.provider || !configured('youtube')
+      || db.accounts.youtube?.userId !== pair.accounts.youtube || ![401, 404, 502, 503].includes(error.status)) throw error;
+    const fallback = clients.youtube.live;
+    return { client: fallback, playlist: await availablePlaylist(provider, id, false, false, fallback), via: 'youtube-data-api' };
+  }
+}
+function getPair(id, demo) {
+  const pair = db.pairs.find(item => item.id === id && item.demo === demo);
+  reject(!pair, 'Связка плейлистов не найдена.', 404);
+  return pair;
+}
+function pairView(pair) {
+  const { id, names, playlists, mode, hours, nextAt, last, running, progress } = pair;
+  return { id, names, playlists, mode, hours, nextAt, last: last?.at > Date.now() - 30 * day ? last : undefined, running, progress };
+}
+function memoFor(pair, source, track, destId) {
+  if (!track.id || !destId) return;
+  pair.matches[source][track.id] = { id: destId, at: Date.now() };
+  pair.matches[other(source)][destId] = { id: track.id, at: Date.now() };
+}
+
+function startSync(pair) {
+  startJob(pair.demo, async () => {
+    pair.running = true;
+    reportProgress(pair, 'validating');
+    const report = { at: Date.now(), added: { spotify: 0, youtube: 0 }, skipped: 0, unresolved: [], errors: [] };
+    try {
+      reject(!pair.demo && providers.some(provider => pair.accounts[provider] !== accountFor(provider)?.userId), 'Подключите исходные аккаунты.');
+      const lists = await Promise.all(providers.map(provider => syncPlaylist(pair, provider)));
+      pair.names = Object.fromEntries(providers.map((provider, i) => [provider, lists[i].playlist.name]));
+      const tracks = {};
+      const readOrder = pair.mode === 'youtube' ? ['youtube', 'spotify'] : providers;
+      for (const provider of readOrder) {
+        const { client, playlist, via } = lists[providers.indexOf(provider)];
+        if (via) report.sourceReadVia = via;
+        const items = await readTracks(pair, provider, playlist, pair.demo, client);
+        tracks[provider] = snapshotRows(encodeCsv(items, provider), items);
+      }
+      pair.matches ??= { spotify: {}, youtube: {} };
+      pair.misses ??= { spotify: {}, youtube: {} };
+      for (const side of providers) {
+        for (const [id, match] of Object.entries(pair.matches[side])) if (match.at < Date.now() - 30 * day) delete pair.matches[side][id];
+        for (const [id, at] of Object.entries(pair.misses[side])) if (at < Date.now() - 7 * day) delete pair.misses[side][id];
+      }
+      for (const source of providers.filter(provider => pair.mode === 'both' || pair.mode === provider)) {
+        const dest = other(source);
+        const searchCache = new Map();
+        const queued = new Map();
+        const destinationTracks = [...tracks[dest]];
+        const client = api(dest, pair.demo);
+        let unreadSearches = 0;
+        let unverifiedWrites = 0;
+        pair.searchRevisions ??= {};
+        if (pair.searchRevisions[dest] !== client.searchRevision) {
+          pair.misses[source] = {};
+          pair.searchRevisions[dest] = client.searchRevision;
+        }
+        let checked = 0;
+        const total = tracks[source].length;
+        const showMatching = () => reportProgress(pair, 'matching', dest, checked, total);
+        showMatching();
+        const markSkipped = track => {
+          report.skipped++;
+          if (report.unresolved.length < 50) report.unresolved.push({ ...publicTrack(track, source, pair.demo), source });
+        };
+        async function flush() {
+          const batch = [...queued.keys()];
+          let written = 0;
+          let batchSize;
+          await appendTracks(client, pair.playlists[dest], destinationTracks, batch, id => {
+            report.added[dest]++;
+            reportProgress(pair, 'writing', dest, ++written, batchSize);
+            const item = queued.get(id);
+            memoFor(pair, source, item.track, id);
+            destinationTracks.push(item.match);
+            queued.delete(id);
+          }, count => {
+            batchSize = count;
+            reportProgress(pair, 'writing', dest, 0, count);
+          }, id => {
+            unverifiedWrites++;
+            reportProgress(pair, 'writing', dest, ++written, batchSize);
+            markSkipped(queued.get(id).track);
+            queued.delete(id);
+          });
+          queued.clear();
+        }
+        try {
+          for (const track of tracks[source]) {
+            const match = pair.matches[source][track.id];
+            // Look at existing tracks even for recently missed entries.
+            const resolver = pair.misses[source][track.id] ? { search: async () => [] } : client;
+            let result;
+            try {
+              result = await resolveTrack(track, resolver, dest, destinationTracks, match?.id, resolver === client ? searchCache : new Map());
+            } catch (error) {
+              const badSearch = /^(Spotify не (открыл поиск|показал результаты поиска)|В результатах поиска Spotify не удалось прочитать)/;
+              if (client === webSpotify.provider && badSearch.test(error.message)) {
+                unreadSearches++;
+                markSkipped(track);
+                checked++;
+                showMatching();
+                continue;
+              }
+              if (queued.size) await flush();
+              throw error;
+            }
+            if (result.status === 'existing') memoFor(pair, source, track, result.match.id);
+            else if (result.match) queued.set(result.match.id, { track, match: result.match });
+            else {
+              if (track.id && !track.unavailable) pair.misses[source][track.id] ??= Date.now();
+              markSkipped(track);
+            }
+            checked++;
+            if (queued.size >= 25) await flush();
+            showMatching();
+          }
+          if (queued.size) await flush();
+        } catch (error) { report.errors.push(labelError(error)); }
+        finally {
+          if (unreadSearches) report.searchFailures = unreadSearches;
+          if (unverifiedWrites) report.unverifiedWrites = unverifiedWrites;
+        }
+      }
+    } catch (error) { report.errors.push(labelError(error)); }
+    finally {
+      pair.running = false;
+      delete pair.progress;
+      pair.last = report;
+      pair.nextAt = pair.hours ? Date.now() + intervals.get(pair.hours) : null;
+      save();
+    }
+  });
+}
+
+for (const pair of db.pairs) {
+  pair.running = false;
+  delete pair.progress;
+}
+function runScheduled() {
+  for (const [id, job] of exports) if (!job.running && job.expires < Date.now()) exports.delete(id);
+  let expired = false;
+  for (const [id, draft] of drafts) {
+    if (draft.expiresAt >= Date.now() || ['preparing', 'applying'].includes(draft.status)) continue;
+    drafts.delete(id);
+    delete db.drafts[id];
+    expired = true;
+  }
+  if (expired) save();
+  for (const demo of [false, true]) {
+    if (active.has(demo)) continue;
+    const next = db.pairs.find(pair => pair.demo === demo && pair.nextAt && pair.nextAt <= Date.now());
+    if (next) startSync(next);
+  }
+}
+setInterval(runScheduled, 15_000).unref();
+
+const staticFiles = {
+  '/': ['public/index.html', 'text/html; charset=utf-8'],
+  '/app.js': ['public/app.js', 'text/javascript; charset=utf-8'],
+  '/styles.css': ['public/styles.css', 'text/css; charset=utf-8'],
+  '/tracks.js': ['lib/tracks.mjs', 'text/javascript; charset=utf-8'],
+};
+function send(response, status, body, type = 'application/json; charset=utf-8', headers = {}) {
+  response.writeHead(status, { 'Content-Type': type, 'Cache-Control': 'no-store', 'X-Content-Type-Options': 'nosniff',
+    'Referrer-Policy': 'no-referrer', 'X-Frame-Options': 'DENY',
+    'Content-Security-Policy': "default-src 'self'; base-uri 'none'; form-action 'self'; frame-ancestors 'none'", ...headers });
+  response.end(type.startsWith('application/json') ? JSON.stringify(body) : body);
+}
+async function readJson(request) {
+  reject(!request.headers['content-type']?.startsWith('application/json'), 'Ожидается JSON-запрос.', 415);
+  const maxBytes = 8_100_000;
+  let length = 0;
+  const chunks = [];
+  for await (const chunk of request) {
+    length += chunk.length;
+    if (length <= maxBytes) chunks.push(chunk);
+  }
+  reject(length > maxBytes, 'Файл слишком большой. Максимум 4 МБ.', 413);
+  try {
+    const body = JSON.parse(Buffer.concat(chunks).toString('utf8'));
+    if (!body || typeof body !== 'object' || Array.isArray(body)) throw new Error('JSON object required');
+    return body;
+  } catch { throw new AppError('Некорректный JSON.'); }
+}
+
+function csvResponse(response, name, csv) {
+  const filename = encodeURIComponent(name).replace(/[!'()*]/g, char => `%${char.charCodeAt(0).toString(16)}`);
+  return send(response, 200, csv, 'text/csv; charset=utf-8', {
+    'Content-Disposition': `attachment; filename="playlist.csv"; filename*=UTF-8''${filename}.csv`,
+  });
+}
+
+function backupYouTube(demo) {
+  const id = db.youtubeMusic?.userId;
+  return !demo && id && configured('youtube') && db.accounts.youtube?.userId === id ? clients.youtube.live : null;
+}
+async function playlistsFor(provider,demo) {
+  const primary = api(provider,demo);
+  const fallback = provider==='youtube' && backupYouTube(demo);
+  if (!fallback) return primary.playlists();
+  try {
+    const playlists = await primary.playlists();
+    if (playlists.length) return playlists;
+  } catch (error) {
+    if (![401,404,502,503,504].includes(error.status)) throw error;
+  }
+  return (await fallback.playlists()).map(item=>({...item,writable:false,backup:true}));
+}
+async function sourcePlaylist(job, provider, id, demo) {
+  if (provider === 'apple') {
+    reportProgress(job, 'reading', provider);
+    return applePlaylist(id, (done, total) => reportProgress(job, 'reading', provider, done, total));
+  }
+  const load = async client => {
+    const playlist = await availablePlaylist(provider, id, demo, false, client);
+    const tracks = await readTracks(job, provider, playlist, demo, client);
+    if (playlist.count > tracks.length) throw new AppError('Получена только часть плейлиста. Повторите чтение.',502);
+    return { name: playlist.name, tracks };
+  };
+  try { return await load(api(provider,demo)); }
+  catch (error) {
+    const backup = provider === 'youtube' && backupYouTube(demo);
+    if (!backup || ![401,404,502,503,504].includes(error.status)) throw error;
+    const result = await load(backup);
+    job.progress.via = 'youtube-data-api';
+    return result;
+  }
+}
+async function exportPlaylist(job) {
+  const { provider, playlistId, demo } = job;
+  reportProgress(job, 'validating', provider);
+  const { name, tracks } = await sourcePlaylist(job, provider, playlistId, demo);
+  job.name = name;
+  job.count = tracks.length;
+  job.readVia = job.progress.via;
+  reportProgress(job, 'formatting');
+  return encodeCsv(tracks, provider);
+}
+function exportView({ id, name, progress, running, error, readVia, count }) {
+  return { id, name, progress, running, error, readVia, count };
+}
+function startExport(provider, playlistId, demo) {
+  const job = { id: randomUUID(), provider, playlistId, demo, account: accountFor(provider)?.userId, running: true };
+  startJob(demo, async () => {
+    try { job.csv = await exportPlaylist(job); }
+    catch (error) { job.error = labelError(error); }
+    finally {
+      job.running = false;
+      job.expires = Date.now() + 15 * 60_000;
+    }
+  });
+  exports.set(job.id, job);
+  return job;
+}
+
+const server = createServer(async (request, response) => {
+  try {
+    reject(request.headers.host !== new URL(origin).host, 'Откройте приложение по адресу 127.0.0.1.', 403);
+    const url = new URL(request.url, origin);
+    const path = url.pathname;
+    const demo = url.searchParams.get('demo') === '1';
+    const method = request.method;
+    if (method === 'GET' && staticFiles[path]) {
+      const [file, type] = staticFiles[path];
+      return send(response, 200, readFileSync(resolve(root, file)), type);
+    }
+    if (method === 'GET' && /^\/auth\/(spotify|youtube)\/callback$/.test(path)) {
+      const provider = path.split('/')[2];
+      let message;
+      try {
+        reject(active.has(false), 'Дождитесь текущей операции и подключите аккаунт повторно.', 409);
+        const account = await exchange(provider, origin, url.searchParams);
+        reject(active.has(false), 'Дождитесь текущей операции и подключите аккаунт повторно.', 409);
+        if (accountFor(provider) && accountFor(provider).userId !== account.userId) {
+          throw new AppError('Сначала отключите прежний аккаунт в настройках.');
+        }
+        if (!account.refreshToken) account.refreshToken = db.accounts[provider]?.refreshToken;
+        if (provider === 'spotify' && db.accounts.spotify?.kind === 'browser') { webSpotify.cancel(); delete db.spotifyBrowser; }
+        if (provider === 'youtube' && db.youtubeMusic) { webYoutube.close(); delete db.youtubeMusic; }
+        db.accounts[provider] = account;
+        save();
+        message = `${serviceNames[provider]} подключён.`;
+      } catch (error) { message = labelError(error); }
+      return send(response, 303, '', 'text/plain', { Location: `/?demo=0&notice=${encodeURIComponent(message)}#settings` });
+    }
+    const json = (body, status = 200) => send(response, status, body);
+    if (method === 'POST' && path.startsWith('/bridge/spotify/')) {
+      const browserOrigin = request.headers.origin;
+      reject(browserOrigin && !/^chrome-extension:\/\/[a-p]{32}$/.test(browserOrigin), 'Запрос принимается только от расширения Потока.', 403);
+      const token = request.headers.authorization;
+      const body = await readJson(request);
+      if (path === '/bridge/spotify/hello') { webSpotify.hello(token); return json({ ok: true }); }
+      if (path === '/bridge/spotify/next') return json({ job: await webSpotify.next(token) });
+      if (path === '/bridge/spotify/result') { webSpotify.result(token, body); return json({ ok: true }); }
+      if (path === '/bridge/spotify/progress') { webSpotify.progress(token, body); return json({ ok: true }); }
+      throw new AppError('Маршрут не найден.', 404);
+    }
+    if (method === 'GET' && path === '/api/status') return json({
+      configured: Object.fromEntries(providers.map(provider => [provider, configured(provider)])),
+      accounts: Object.fromEntries(providers.map(provider => {
+        const account = accountFor(provider);
+        return [provider, demo ? { name: 'Демо-библиотека' }
+          : account ? { name: account.name, kind: account.kind } : null];
+      })),
+      youtubeApiConnected: !demo && Boolean(db.accounts.youtube),
+      spotifyBrowserOnline: !demo && webSpotify.online(),
+    });
+    if (method === 'GET' && path === '/api/playlists') return json(await playlistsFor(url.searchParams.get('provider'), demo));
+    if (method === 'GET' && path === '/api/export') {
+      const provider = url.searchParams.get('provider') === 'apple' ? 'apple' : providerKey(url.searchParams.get('provider'));
+      const job = { provider, playlistId: url.searchParams.get('id'), demo };
+      const csv = await exportPlaylist(job);
+      return csvResponse(response, job.name, csv);
+    }
+    if (method === 'GET' && path.startsWith('/api/exports/')) {
+      const [, , , id, action] = path.split('/');
+      const job = exports.get(id);
+      reject(!job || job.demo !== demo || (!demo && job.account !== accountFor(job.provider)?.userId), 'Выгрузка не найдена. Запустите экспорт заново.', 404);
+      if (!action) return json(exportView(job));
+      reject(action !== 'file', 'Маршрут не найден.', 404);
+      reject(job.running || !job.csv, 'CSV ещё не готов.', 409);
+      return csvResponse(response, job.name, job.csv);
+    }
+    if (method === 'GET' && path === '/api/drafts') {
+      const recent = [...drafts.values()].reverse().filter(d => d.demo === demo && d.expiresAt > Date.now()
+        && (demo || providers.every(key => d.accounts[key] === accountFor(key)?.userId)));
+      return json(recent.map(d => ({
+        id: d.id, name: d.target?.name || d.name || d.sourceName || 'Плейлист',
+        source: d.source, dest: d.dest, status: d.status, total: d.total, added: d.added,
+      })));
+    }
+    if (method === 'GET' && path === '/api/pairs') return json(db.pairs.filter(pair => pair.demo === demo).map(pairView));
+    if (method === 'GET' && /^\/api\/drafts\/[^/]+\/csv$/.test(path)) {
+      const draft = getDraft(path.split('/')[3], demo);
+      reject(!draft.snapshot, 'CSV ещё не готов.', 409);
+      return csvResponse(response, draft.sourceName, draft.snapshot);
+    }
+    if (method === 'GET' && path.startsWith('/api/drafts/')) return json(visibleDraft(getDraft(path.split('/')[3], demo)));
+    if (method === 'POST' && path.startsWith('/api/')) {
+      reject(request.headers.origin && request.headers.origin !== origin || request.headers['sec-fetch-site'] === 'cross-site', 'Запрос с другого сайта заблокирован.', 403);
+      const body = await readJson(request);
+      const [, , section, id, action] = path.split('/');
+      if (section === 'exports' && !id) {
+        reject(typeof body.playlistId !== 'string' || !body.playlistId, 'Выберите плейлист.');
+        return json(exportView(startExport(body.provider === 'apple' ? 'apple' : providerKey(body.provider), body.playlistId, demo)), 202);
+      }
+      if (section === 'youtube-music' && !demo && id === 'playlist') {
+        const list = youtubePlaylistId(body.url);
+        reject(!list || !db.youtubeMusic, 'Укажите ссылку на плейлист YouTube Music и проверьте подключение.');
+        return json(await availablePlaylist('youtube',list,false,body.writable === true));
+      }
+      if (section === 'youtube-music' && !demo) {
+        reject(active.has(false), 'Дождитесь завершения текущей операции.', 409);
+        if (id === 'connect') {
+          reject(typeof body.copied !== 'string' || Buffer.byteLength(body.copied) > 100_000, 'Вставьте запрос browse из Chrome.');
+          const account = await webYoutube.connect(body.copied);
+          reject(active.has(false), 'Дождитесь завершения текущей операции.', 409);
+          reject(accountFor('youtube') && accountFor('youtube').userId !== account.userId,
+            'В Chrome выбран другой канал. Переключитесь на канал YouTube, который подключён в Потоке.', 409);
+          db.youtubeMusic = { ...account, kind: 'browser' };
+          save();
+          return json({ name: account.name });
+        }
+        if (id === 'use-api') {
+          reject(!db.accounts.youtube, 'Сначала подключите YouTube Data API.', 409);
+          delete db.youtubeMusic;
+          webYoutube.close();
+          save();
+          return json({ ok: true });
+        }
+        throw new AppError('Маршрут не найден.', 404);
+      }
+      if (section === 'spotify-browser' && !demo) {
+        reject(active.has(false), 'Дождитесь завершения текущей операции.', 409);
+        if (id === 'start') return json(webSpotify.start(origin));
+        if (id === 'connect') {
+          const account = await webSpotify.profile();
+          reject(active.has(false), 'Дождитесь завершения текущей операции.', 409);
+          db.accounts.spotify = account;
+          save();
+          return json({ name: account.name });
+        }
+        if (id === 'playlist') {
+          reject(db.accounts.spotify?.kind !== 'browser', 'Сначала подключите Spotify через расширение.');
+          return json(await webSpotify.register(body.url, body.writable === true), 201);
+        }
+        throw new AppError('Маршрут не найден.', 404);
+      }
+      if (section === 'connect' && !demo) return json({ url: authorize(providerKey(id), origin) });
+      if (section === 'disconnect' && !demo) {
+        reject(active.has(false), 'Дождитесь завершения текущей операции.', 409);
+        delete db.accounts[providerKey(id)];
+        if (id === 'spotify') { webSpotify.cancel(); delete db.spotifyBrowser; }
+        if (id === 'youtube') { webYoutube.close(); delete db.youtubeMusic; }
+        db.pairs = db.pairs.filter(pair => pair.demo);
+        for (const [key, draft] of drafts) {
+          if (draft.demo) continue;
+          drafts.delete(key);
+          delete db.drafts[key];
+        }
+        save();
+        return json({ ok: true });
+      }
+      if (section === 'drafts' && !id) {
+        const source = ['apple', 'csv'].includes(body.source) ? body.source : providerKey(body.source);
+        const dest = providerKey(body.dest);
+        reject(source === dest, 'Выберите разные сервисы.');
+        reject(source !== 'csv' && typeof body.sourceId !== 'string', 'Выберите плейлист.');
+        reject(source === 'csv' && typeof body.csv !== 'string', 'Выберите CSV-файл.');
+        reject(source === 'csv' && Buffer.byteLength(body.csv) > 4_000_000, 'Файл слишком большой. Максимум 4 МБ.', 413);
+        const name = body.targetId || !body.name && source !== 'csv' ? undefined : validateName(body.name, dest);
+        const draft = { id: randomUUID(), demo, accounts: userIds(), source, dest, name, targetId: body.targetId,
+          sourceId: body.sourceId, csv: body.csv, rows: [], searches: new Map(), expiresAt: Date.now() + draftLifetime, added: 0 };
+        prepareDraft(draft);
+        drafts.set(draft.id, draft);
+        return json(visibleDraft(draft), 202);
+      }
+      if (section === 'drafts' && action === 'search') {
+        const draft = getDraft(id, demo);
+        reject(!['ready','paused','partial'].includes(draft.status) || active.has(demo), 'Дождитесь завершения операции.', 409);
+        const row = draft.rows[body.index];
+        const query = typeof body.query === 'string' ? body.query.trim() : '';
+        reject(!Number.isInteger(body.index) || !row || !query || query.length > 500, 'Проверьте трек и запрос.');
+        const client = api(draft.dest, demo);
+        const link = /^(?:https?:|spotify:)/i.test(query);
+        const direct = link && (draft.dest === 'youtube' ? youtubeId(query) : spotifyId(query));
+        reject(link && !direct, 'Вставьте ссылку на трек из ' + serviceNames[draft.dest] + '.');
+        active.add(demo);
+        try {
+          const tracks = direct ? [await client.lookup(direct)] : await client.search({ title:query, artist:'' });
+          const results = tracks.filter(t => t?.id && !t.unavailable && (!direct || t.id === direct)).slice(0,10);
+          const options = new Map(row.options.map(t=>[t.id,t]));
+          for (const t of results) options.set(t.id,t);
+          reject(options.size > 200, 'Слишком много вариантов для одного трека.');
+          row.options = [...options.values()];
+          saveDraft(draft);
+          return json(results.map(t=>publicTrack(t,draft.dest,demo)));
+        } finally { active.delete(demo); }
+      }
+      if (section === 'drafts' && action === 'resume') {
+        const draft = getDraft(id, demo);
+        reject(draft.status !== 'paused' || draft.tracks && draft.rows.length >= draft.total, 'Сейчас проверку продолжить нельзя.', 409);
+        prepareDraft(draft);
+        return json(visibleDraft(draft), 202);
+      }
+      if (section === 'drafts' && action === 'apply') {
+        const draft = getDraft(id, demo);
+        applyDraft(draft, body.choices);
+        return json(visibleDraft(draft), 202);
+      }
+      if (section === 'pairs' && !id) {
+        const settings = pairSettings(body);
+        const lists = await pairPlaylists(settings.mode, body, demo);
+        const playlists = Object.fromEntries(providers.map((provider, i) => [provider, lists[i].id]));
+        reject(db.pairs.some(pair => pair.demo === demo && providers.every(provider => pair.playlists[provider] === playlists[provider])), 'Эти плейлисты уже связаны.', 409);
+        if (!demo) reject(active.has(false), 'Дождитесь завершения текущей операции.', 409);
+        const pair = { id: randomUUID(), demo, accounts: userIds(), playlists,
+          names: Object.fromEntries(providers.map((provider, i) => [provider, lists[i].name])), ...settings };
+        db.pairs.push(pair);
+        save();
+        return json(pairView(pair), 201);
+      }
+      if (section === 'pairs') {
+        const pair = getPair(id, demo);
+        if (action === 'run') { startSync(pair); return json(pairView(pair), 202); }
+        reject(pair.running, 'Дождитесь окончания синхронизации.', 409);
+        if (action === 'settings') {
+          const settings = pairSettings(body);
+          if (pair.mode !== settings.mode) await pairPlaylists(settings.mode, pair.playlists, demo);
+          reject(pair.running || !db.pairs.includes(pair), 'Состояние связки изменилось. Повторите операцию.', 409);
+          Object.assign(pair, settings);
+        }
+        else if (action === 'delete') db.pairs = db.pairs.filter(item => item !== pair);
+        else throw new AppError('Маршрут не найден.', 404);
+        save();
+        return json(pairView(pair));
+      }
+    }
+    return json({ error: 'Страница не найдена.' }, 404);
+  } catch (error) {
+    if (!response.headersSent) send(response, error instanceof AppError ? error.status : 500, { error: labelError(error) });
+  }
+});
+server.on('close', () => webYoutube.close());
+export const ready = new Promise((resolve, reject) => {
+  server.once('error', reject);
+  server.listen(port, '127.0.0.1', () => {
+    server.off('error', reject);
+    resolve();
+    console.log(`Поток · ${origin}`);
+    runScheduled();
+  });
+});

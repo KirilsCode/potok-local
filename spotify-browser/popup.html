@@ -1,0 +1,26 @@
+<!doctype html>
+<html lang="ru">
+<head>
+  <meta charset="utf-8">
+  <title>Поток для Spotify</title>
+  <style>
+    :root { color-scheme: dark; }
+    body { font: 14px/1.5 system-ui, sans-serif; width: 290px; margin: 18px; background: #181b20; color: #eef0f4; }
+    h1 { font-size: 18px; margin: 0 0 14px; }
+    input { width: 100%; box-sizing: border-box; padding: 8px; margin: 8px 0 12px; background: #12151a; color: #eef0f4; border: 1px solid #343a44; border-radius: 7px; }
+    button { font: inherit; font-weight: 600; background: #c1d5ff; color: #18253b; border: 0; border-radius: 7px; padding: 8px 11px; cursor: pointer; }
+    :focus-visible { outline: 2px solid #a5c3ff; outline-offset: 3px; }
+    #status:empty { display: none; }
+  </style>
+  <script type="module" src="popup.js"></script>
+</head>
+<body>
+  <h1>Поток для Spotify</h1>
+  <form id="pair">
+    <label for="code">Код из «Подключений»</label>
+    <input id="code" required autocomplete="off" spellcheck="false">
+    <button>Связать с Потоком</button>
+  </form>
+  <p id="status" role="status"></p>
+</body>
+</html>

@@ -1,0 +1,64 @@
+import assert from 'node:assert/strict';
+import { test } from 'node:test';
+import { encodeCsv, parseCsv, parseSpotifyArchive, rankCandidates, youtubeTrack } from '../lib/tracks.mjs';
+import { appendTracks } from '../lib/operations.mjs';
+
+test('CSV preserves IDs and escaped metadata on export and reimport', () => {
+  const id = 'sp12345678901234567890';
+  const rows = parseCsv(encodeCsv([{ id, title: '=Название, с "кавычками"', artist: 'Первый; Второй', album: 'Два\nслова' }], 'spotify'));
+  assert.equal(rows[0].ids.spotify, id);
+  assert.equal(rows[0].title, '=Название, с "кавычками"');
+  assert.equal(rows[0].artist, 'Первый; Второй');
+  assert.equal(rows[0].album, 'Два\nслова');
+  assert.equal(parseCsv('\uFEFFTrack Name;Artist Name(s)\r\n"A; B";"C"')[0].title, 'A; B');
+  assert.throws(() => parseCsv('title,artist\n"Track,Artist'), /кавычка/);
+});
+
+test('YouTube titles match an artist and song published on another channel', () => {
+  const item = youtubeTrack({ id: 'm83', snippet: { title: 'M83 - Midnight City (Official Video)', channelTitle: 'Mute Records' } });
+  const source = { title: 'Midnight City', artist: 'M83' };
+  assert.equal(rankCandidates(source, [item]).match?.id, 'm83');
+  assert.equal(rankCandidates(source, [item, { ...item, id: 'other' }]).match, null);
+  assert.equal(rankCandidates({ ...source, artist: 'Other Artist' }, [item]).match, null);
+});
+
+test('Spotify distinguishes other songs and allows duplicate IDs for the same album recording', () => {
+  const source = { title: 'LOT OF ME', artist: 'Lil Tecca', album: 'We Love You Tecca 2', duration: 124000 };
+  const original = { ...source, id: 'standard', duration: 123000 };
+  const duplicate = { ...original, id: 'another-release-id' };
+  const otherSong = { ...original, id: 'unrelated', artist: 'Another Artist' };
+  const remix = { ...original, id: 'remix', title: 'LOT OF ME - Remix' };
+  const alternate = { ...original, id: 'alternate', duration: 126000 };
+  assert.equal(rankCandidates(source, [otherSong, remix, original, duplicate], 'spotify').match?.id, 'standard');
+  assert.equal(rankCandidates(source, [otherSong, remix], 'spotify').match, null);
+  assert.equal(rankCandidates(source, [original, alternate], 'spotify').match, null);
+  assert.equal(rankCandidates({ ...source, album: '' }, [original, duplicate], 'spotify').match, null);
+});
+
+test('Spotify account exports convert to importable CSV without access to Spotify', () => {
+  const uri = 'spotify:track:0cgyeBU54kjmI54TflMANg';
+  const data = { playlists: [
+    { name: 'Плейлист', items: [
+      { track: { trackName: 'Come a Little Closer', artistName: 'Cage the Elephant', trackUri: uri } },
+      { track: null, localTrack: { uri: 'spotify:local:Local+Band:Demo:Local+Song:184' } },
+      { episode: { episodeName: 'Podcast' } },
+    ] },
+    { name: 'Пустой', items: [] },
+  ] };
+  const [playlist, empty] = parseSpotifyArchive(JSON.stringify(data));
+  const rows = parseCsv(encodeCsv(playlist.tracks, 'spotify'));
+  assert.equal(playlist.name, 'Плейлист');
+  assert.equal(playlist.skipped, 1);
+  assert.equal(rows[0].ids.spotify, uri.split(':').at(-1));
+  assert.equal(rows[1].title, 'Local Song');
+  assert.equal(rows[1].artist, 'Local Band');
+  assert.equal(empty.tracks.length, 0);
+  assert.throws(() => parseSpotifyArchive('{"tracks":[]}'), /Playlist1\.json/);
+});
+
+test('a repeated transfer skips IDs in the destination and duplicates in the input', async () => {
+  const pushed = [];
+  const client = { async add(id, ids, added) { assert.equal(id, 'playlist'); ids.forEach(added); } };
+  await appendTracks(client, 'playlist', [{ id: 'already-there' }], ['already-there', 'new', 'new'], value => pushed.push(value));
+  assert.deepEqual(pushed, ['new']);
+});

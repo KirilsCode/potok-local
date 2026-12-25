@@ -1,0 +1,34 @@
+<!doctype html>
+<html lang="ru">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="theme-color" content="#101215">
+  <title>Поток — перенос музыки</title>
+  <link rel="stylesheet" href="/styles.css">
+  <script type="module" src="/app.js"></script>
+</head>
+<body>
+  <header class="topbar">
+    <div class="topbar-inner">
+      <a class="brand" href="#transfer">Поток</a>
+      <div class="tools">
+        <a href="#transfer" id="home">Перенос</a>
+        <a href="#history">История</a>
+        <details id="more"><summary>Меню</summary>
+          <nav aria-label="Меню">
+            <a href="#settings">Аккаунты</a>
+            <a href="#sync">Синхронизация</a>
+            <a href="#csv">Импорт и экспорт CSV</a>
+            <a href="#guides">Помощь</a>
+            <div id="mode"></div>
+          </nav>
+        </details>
+      </div>
+    </div>
+  </header>
+  <main id="main"><p class="meta" role="status">Загрузка…</p></main>
+  <dialog id="modal" aria-labelledby="modal-title"></dialog>
+  <div id="toast" role="status" aria-live="polite"></div>
+</body>
+</html>
