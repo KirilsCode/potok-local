@@ -39,12 +39,12 @@ async function start() {
     const {ready} = await import(pathToFileURL(join(__dirname,'server.mjs')).href);
     await ready;
   }
-  Menu.setApplicationMenu(Menu.buildFromTemplate([
+  const setMenu = en => Menu.setApplicationMenu(Menu.buildFromTemplate([
     ...(mac ? [{role:'appMenu'}] : []),
-    {label:'Правка',submenu:['undo','redo','separator','cut','copy','paste','selectAll'].map(role=>role==='separator'?{type:role}:{role})},
-    {label:'Поток',submenu:[
-      {label:'Папка расширения Spotify',click:()=>shell.showItemInFolder(join(__dirname,'spotify-browser'))},
-      {label:'Обновить',role:'reload'}, {label:'Закрыть',role:'close'}
+    {label:en?'Edit':'Правка',submenu:['undo','redo','separator','cut','copy','paste','selectAll'].map(role=>role==='separator'?{type:role}:{role})},
+    {label:en?'Potok':'Поток',submenu:[
+      {label:en?'Show Chrome extension folder':'Папка расширения Chrome',click:()=>shell.showItemInFolder(join(__dirname,'spotify-browser'))},
+      {label:en?'Reload':'Обновить',role:'reload'}, {label:en?'Close':'Закрыть',role:'close'}
     ]}
   ]));
   win = new BrowserWindow({width:1060,height:800,minWidth:640,minHeight:580,
@@ -60,6 +60,7 @@ async function start() {
   for (const event of ['will-navigate','will-redirect']) win.webContents.on(event,(e,url)=>{
     if (new URL(url).origin!==origin) { e.preventDefault(); external(url); }
   });
+  win.webContents.on('did-navigate', (_event, url) => setMenu(new URL(url).pathname === '/en.html'));
   await win.loadURL(origin+'/?demo=0#transfer');
   win.show();
   app.on('window-all-closed',()=>app.quit());

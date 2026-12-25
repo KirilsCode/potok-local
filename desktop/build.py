@@ -46,6 +46,10 @@ for key,(platform,digest) in checks.items():
             if (folder == "public" and file.match("help-*.png")) or file.suffix in ('.js','.mjs','.py','.css','.html','.json'):
                 (app/folder).mkdir(exist_ok=True)
                 shutil.copy2(file,app/file)
+    for locale in ['en', 'ru']:
+        messages = Path('spotify-browser', '_locales', locale, 'messages.json')
+        (app/messages.parent).mkdir(parents=True, exist_ok=True)
+        shutil.copy2(messages, app/messages)
     for file in ['desktop/main.cjs','server.mjs']: shutil.copy2(file,app)
     (app/'package.json').write_text(json.dumps(dict(name='potok',productName='Potok',main='main.cjs',version=version,type='module')))
     if mac:

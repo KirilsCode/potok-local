@@ -1,16 +1,20 @@
-[Русский](README.md)
+<div align="center">
 
 # Potok
 
-Local app to transfer music playlists between Spotify, YouTube Music and Apple Music.
+**Move playlists between Spotify and YouTube Music. Import Apple Music links and keep a CSV backup.**
 
-[Download for Mac and Windows](https://github.com/KirilsCode/potok-local/releases/latest) · [Project page](https://kirilscode.github.io/potok-local/en/) · [Instructions](https://kirilscode.github.io/potok-local/en/install.html)
+[![Release](https://img.shields.io/badge/Potok-v1.3.1-bda8ff?style=for-the-badge)](https://github.com/KirilsCode/potok-local/releases/tag/v1.3.1)
+[![macOS](https://img.shields.io/badge/macOS-Apple%20Silicon-242430?style=for-the-badge&logo=apple)](https://github.com/KirilsCode/potok-local/releases/download/v1.3.1/Potok-Mac-arm64.zip)
+[![Windows](https://img.shields.io/badge/Windows-x64-2266bb?style=for-the-badge)](https://github.com/KirilsCode/potok-local/releases/download/v1.3.1/Potok-Windows-x64.zip)
+[![Chrome](https://img.shields.io/badge/Chrome-Extension-24765b?style=for-the-badge&logo=googlechrome&logoColor=white)](https://github.com/KirilsCode/potok-local/releases/download/v1.3.1/Potok-Chrome.zip)
 
-**[New in version 1.3.0](https://github.com/KirilsCode/potok-local/releases/tag/v1.3.0)** — open "Menu → Help" to access 11 step-by-step instructions without the Internet. Pictures can be enlarged and all steps can be opened at once.
+[Русский](README.md)　·　[Website](https://kirilscode.github.io/potok-local/en/)　·　[Quick start](https://kirilscode.github.io/potok-local/en/install.html)　·　[Privacy & limitations](https://kirilscode.github.io/potok-local/en/limitations.html)
 
-The app and website include a complete English interface. Use the language switcher in the top bar. The selected language is saved locally.
+</div>
 
-Separately described [service restrictions, local sessions and error recovery](https://kirilscode.github.io/potok-local/en/limitations.html).
+> **[What’s new · 1.3.1](https://github.com/KirilsCode/potok-local/releases/tag/v1.3.1)**
+> Manual sync now retries missed tracks immediately. English guides include localized screenshots and setup diagrams.
 
 ![Transfer from Spotify to YouTube Music in demo mode](docs/en/transfer.png)
 
@@ -22,18 +26,18 @@ Separately described [service restrictions, local sessions and error recovery](h
 
 Open Releases and download Potok-Mac-arm64.zip for Mac with Apple Silicon or Potok-Windows-x64.zip for Windows x64. Unpack the entire archive. On Mac open Potok.app, on Windows — Potok.exe from the unpacked folder.
 
-Builds are signed to run locally on Mac, There is no public signature or notarization. The Windows build has been checked for archive integrity; running on Windows requires a separate check.
+Builds are signed to run locally on Mac. There is no public signature or notarization. The Windows build has been checked for archive integrity; running on Windows requires a separate check.
 
-## Connection with screenshots
+## Connect your accounts
 
 [YouTube Music · add session](https://kirilscode.github.io/potok-local/en/youtube.html#session) · [Import from Chrome](https://kirilscode.github.io/potok-local/en/youtube.html#once) · [Spotify Free and Premium](https://kirilscode.github.io/potok-local/en/free.html)
 
-[![Window for connecting music services](docs/accounts.png)](https://kirilscode.github.io/potok-local/en/youtube.html)
+[![Window for connecting music services](docs/en/accounts.png)](https://kirilscode.github.io/potok-local/en/youtube.html)
 
 | [Installing a Chrome extension](https://kirilscode.github.io/potok-local/en/chrome.html) | [Spotify Free](https://kirilscode.github.io/potok-local/en/free.html) | [Spotify Premium](https://kirilscode.github.io/potok-local/en/premium.html) |
 | --- | --- | --- |
-| ![Folder selection](docs/install-folder.png) | ![Connection with extension](docs/free-code.png) | ![Where to find Client ID](docs/client-id.png) |
-| How to unpack the archive and download the folder | How to link an account to Potok» | How to create an application and set up login |
+| ![Folder selection](docs/en/install-folder.png) | ![Connection with extension](docs/en/free-code.png) | ![Where to find Client ID](docs/en/client-id.png) |
+| How to unpack the archive and load the folder | How to link an account to Potok | How to create an application and set up login |
 
 <details>
 <summary>How to Add a YouTube Music Session in Chrome</summary>
@@ -42,17 +46,17 @@ Builds are signed to run locally on Mac, There is no public signature or notariz
 
 | 1. Open Network | 2. Enter browse |
 | --- | --- |
-| ![Network](docs/chrome-1.png) | ![Filter](docs/chrome-2.png) |
+| ![Network](docs/en/chrome-1.png) | ![Filter](docs/en/chrome-2.png) |
 | **3. Check status 200** | **4. Select copy format** |
-| ![Status](docs/chrome-3.png) | ![Menu Copy](docs/chrome-4.png) |
+| ![Status](docs/en/chrome-3.png) | ![Menu Copy](docs/en/chrome-4.png) |
 
 **5.** Confirm the connection in the local application. The request contains login information. Don't send it to anyone.
 
-![Session field](docs/manual.png)
+![Session field](docs/en/manual.png)
 
 </details>
 
-## Opportunities
+## Features
 
 - Source and destination selection, CSV export and import.
 - Find matches, compare versions, manually select and skip.

@@ -89,12 +89,12 @@ function operationProgress(progress, fallback) {
   return `<div class="operation-progress" role="status"><p>${messages[phase] || fallback}${counts}</p><progress${total ? ` max="${total}" value="${done}"` : ''} aria-label="${messages[phase] || fallback}"></progress></div>`;
 }
 function pairStatus(pair) {
-  if (pair.running) return operationProgress(pair.progress, 'Start synchronization');
+  if (pair.running) return operationProgress(pair.progress, 'Syncing playlists');
   if (pair.last?.errors.length) return `<span class="status-chip amber">Stopped</span><p class="meta pair-error">${esc(pair.last.errors[0])}</p>`;
-  if (pair.last?.skipped) return '<span class="status-chip amber">There are gaps</span>';
+  if (pair.last?.skipped) return '<span class="status-chip amber">Tracks skipped</span>';
   if (pair.last) return '<span class="status-chip green">Synchronized</span>';
   if (pair.hours) return '<span class="status-chip purple">On schedule</span>';
-  return '<span class="status-chip">Ready to launch</span>';
+  return '<span class="status-chip">Ready</span>';
 }
 function pairList() {
   if (!state.pairs.length) return '<p class="empty">No connections yet.</p>';
@@ -103,7 +103,7 @@ function pairList() {
     <td class="pair-name" data-platform="YouTube Music">${esc(pair.names.youtube)}</td>
     <td>${directions[pair.mode]}<small class="meta">${schedules[pair.hours]}${pair.nextAt ? ` · ${date(pair.nextAt)}` : ''}</small></td>
     <td>${pairStatus(pair)}${pair.last ? `<small class="meta">${date(pair.last.at)}</small>` : ''}</td>
-    <td><div class="row-buttons"><button type="button" class="btn secondary" data-action="run-sync" data-id="${esc(pair.id)}"${state.pairs.some(item => item.running) ? ' disabled' : ''}>Launch</button><button type="button" class="btn text" data-action="pair-detail" data-id="${esc(pair.id)}">Settings</button></div></td></tr>`).join('')}</tbody></table>`;
+    <td><div class="row-buttons"><button type="button" class="btn secondary" data-action="run-sync" data-id="${esc(pair.id)}"${state.pairs.some(item => item.running) ? ' disabled' : ''}>Sync now</button><button type="button" class="btn text" data-action="pair-detail" data-id="${esc(pair.id)}">Settings</button></div></td></tr>`).join('')}</tbody></table>`;
 }
 function steps(draft) {
   const active = !draft ? Number(state.stage === 'target') : ['applying', 'partial', 'done'].includes(draft.status) ? 3 : 2;
@@ -127,7 +127,7 @@ async function refreshRecent() {
 function services(field, entries) {
   return `<div class="services">${Object.entries(entries).map(([id,name]) =>
     `<button class="provider ${id}" type="button" data-action="service" data-field="${field}" data-id="${id}">
-    <span>${name}</span><small>${id === 'apple' ? 'Follow the link' : hasAccount(id) ? esc(state.status.accounts[id].name) : 'Connect'}</small></button>`).join('')}</div>`;
+    <span>${name}</span><small>${id === 'apple' ? 'Use a playlist link' : hasAccount(id) ? esc(state.status.accounts[id].name) : 'Connect'}</small></button>`).join('')}</div>`;
 }
 function transferPage() {
   if (state.drafts.transfer) return `<div id="draft-slot">${draftView('transfer')}</div>`;
@@ -138,11 +138,11 @@ function transferPage() {
   const field = target ? 'targetId' : 'sourceId';
   const back = '<button type="button" class="btn text" data-action="back-step">Back</button>';
   const shell = (heading,content) => `<div class="wizard">${steps()}<h1>${heading}</h1>${content}</div>`;
-  if (state.stage === 'source') return shell('Where to transfer music from?', services('source',sources));
-  const prompt = target ? 'Where to transfer?' : sources[id];
+  if (state.stage === 'source') return shell('Choose a source', services('source',sources));
+  const prompt = target ? 'Choose a destination' : sources[id];
   const targets = { ...names, csv:'CSV file' };
   delete targets[f.source];
-  const header = target ? `<p class="origin-label">${sources[f.source]} · ${esc(f.source === 'apple' ? 'Follow the link' : state.playlists[f.source].find(p=>p.id===f.sourceId)?.name)}</p>
+  const header = target ? `<p class="origin-label">${sources[f.source]} · ${esc(f.source === 'apple' ? 'Use a playlist link' : state.playlists[f.source].find(p=>p.id===f.sourceId)?.name)}</p>
     <div class="picker" role="group" aria-label="Destination">${Object.entries(targets).map(([key,name])=>`<button type="button" class="service" data-action="service" data-field="dest" data-id="${key}" aria-pressed="${key===id}">${name}</button>`).join('')}</div>` : '';
   if (target && id==='csv') return shell(prompt,`<form class="panel stack" data-form="export">${header}
     <input type="hidden" name="source" value="${f.source}"><input type="hidden" name="sourceId" value="${esc(f.sourceId)}">
@@ -303,7 +303,7 @@ function guidesPage() {
       <ol>
         <li>In the section <a href="#transfer">«Transfer»</a> select source and playlist. Click Next and choose where to transfer the tracks.</li>
         <li>Click <strong>Review matches</strong>. Filter <strong>Only controversial</strong> will show lines to check.</li>
-        <li><strong>Select matches</strong> checks title, artist, album and duration. Click “Sort one by one” to compare versions, refine your search, or insert a link to a track from the desired service.</li>
+        <li><strong>Select matches</strong> checks title, artist, album and duration. Click “Review individually” to compare versions, refine your search, or insert a link to a track from the desired service.</li>
         <li>Click <strong>Transfer selected</strong>. «Selected” counts the source lines, and ”Added” shows new entries in the destination playlist.</li>
       </ol>`],
     ['csv', 'CSV import and export', `
@@ -323,7 +323,7 @@ function guidesPage() {
       <ol>
         <li>In the section <a href="#sync">«Sync»</a> click <strong>Link playlists</strong> and select one playlist from each service.</li>
         <li>Specify direction and frequency. To run on a schedule, you need a running Potok server. If Spotify is connected through an extension, leave Chrome running.</li>
-        <li>Button <strong>Launch</strong> starts synchronization manually. The report is available at <strong>Settings</strong> ligaments.</li>
+        <li>Button <strong>Sync now</strong> starts synchronization manually. The report is available at <strong>Settings</strong> ligaments.</li>
       </ol>
       <p>Sync adds missing entries to the end of the playlist and maintains the order of existing tracks.</p>`],
     ['api', 'Connection via API', `
@@ -357,7 +357,7 @@ function setupGuides() {
     let current = 0, expanded = false;
     steps.forEach((step, i) => {
       const photo = guidePictures[topic]?.[i];
-      if (photo) step.insertAdjacentHTML('beforeend', `<button type="button" class="shot" data-shot="${photo}"><img loading="lazy" src="/help-${photo}.png" alt="Enlarge step snapshot ${i+1}"></button>`);
+      if (photo) step.insertAdjacentHTML('beforeend', `<button type="button" class="shot" data-shot="${photo}"><img loading="lazy" src="/help-en-${photo}.png" alt="Enlarge screenshot for step ${i+1}"></button>`);
     });
     const panel = document.createElement('div');
     panel.className = 'step-head';
@@ -371,7 +371,7 @@ function setupGuides() {
     list.after(controls);
     function show(move = true) {
       steps.forEach((step,i) => {step.hidden = !expanded && current !== i; step.value = i+1;});
-      label.textContent = expanded ? 'All steps' : `Step ${current+1} from ${steps.length}`;
+      label.textContent = expanded ? 'All steps' : `Step ${current+1} of ${steps.length}`;
       bar.max = steps.length;
       bar.value = current+1;
       bar.hidden = controls.hidden = expanded;
@@ -387,7 +387,7 @@ function setupGuides() {
   }
   for (const shot of main.querySelectorAll('[data-shot]')) {
     shot.onclick = () => {
-      displayModal('illustration', `<img class="full-shot" alt="Screenshot" src="/help-${shot.dataset.shot}.png">`);
+      displayModal('illustration', `<img class="full-shot" alt="Screenshot" src="/help-en-${shot.dataset.shot}.png">`);
     };
   }
 }
@@ -505,7 +505,7 @@ function previewCounts({ selected, pending, skipped, duplicates }) {
 function previewActions(page, { review, pending, pickable }, status) {
   if (!review || status === 'done') return '';
   const { onlyReview, bulk } = reviewState(page);
-  return `${pending ? '<button type="button" class="btn primary" data-action="review-next">Take it apart one by one · '+pending+'</button>' : ''}
+  return `${pending ? '<button type="button" class="btn primary" data-action="review-next">Review individually · '+pending+'</button>' : ''}
     <button type="button" class="btn secondary" data-action="filter-review" aria-pressed="${onlyReview}">Only controversial</button>
     ${pickable ? `<button type="button" class="btn secondary" data-action="pick-first">Select matches (${pickable})</button>` : ''}
     ${bulk.size ? '<button type="button" class="btn text" data-action="undo-pick-first">Cancel mass selection</button>' : ''}
@@ -985,7 +985,7 @@ async function action(button) {
   }
   if (action === 'apply-draft' && previewStats(state.drafts[state.page].rows,state.choices[state.page]).pending) {
     displayModal('Controversial tracks remain',`<div class="stack"><p>Transfer only selected tracks?</p>
-      <div class="form-actions"><button class="btn secondary" data-action="review-next">Disassemble</button>
+      <div class="form-actions"><button class="btn secondary" data-action="review-next">Review individually</button>
       <button class="btn primary" data-action="confirm-apply">Only selected</button></div></div>`);
     return;
   }
@@ -1040,7 +1040,8 @@ async function start() {
   fromHash();
   for (const page of ['transfer', 'csv']) void restorePreview(page);
   if (params.get('notice')) {
-    toast(params.get('notice'));
+    const message = params.get('notice');
+    toast(/[а-яё]/i.test(message) ? (message.endsWith(' подключён.') ? 'Account connected.' : 'Connection failed. Check Accounts and try again.') : message);
     history.replaceState(null, '', modeUrl(false, 'settings'));
   }
   setInterval(async () => {

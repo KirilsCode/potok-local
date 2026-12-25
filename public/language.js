@@ -10,7 +10,7 @@ if (location.pathname !== path) {
   document.addEventListener('DOMContentLoaded', () => {
     const button = document.createElement('a');
     const next = language === 'en' ? 'ru' : 'en';
-    button.textContent = next === 'ru' ? 'Русский' : 'English';
+    button.textContent = next === 'ru' ? 'RU' : 'English';
     button.lang = next;
     button.href = '?lang=' + next;
     button.onclick = event => {

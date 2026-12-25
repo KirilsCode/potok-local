@@ -87,6 +87,15 @@ const labelError = error => {
   return 'Произошла ошибка. Повторите попытку.';
 };
 const englishErrors = new Map([
+  ['Предпросмотр истёк. Запустите проверку повторно.', 'Preview expired. Check matches again.'],
+  ['Проверьте направление и расписание.', 'Check the sync direction and schedule.'],
+  ['Подключите исходные аккаунты.', 'Reconnect the accounts used to link these playlists.'],
+  ['Эти плейлисты уже связаны.', 'These playlists are already linked.'],
+  ['Дождитесь завершения текущей операции.', 'Wait for the current operation to finish.'],
+  ['Дождитесь окончания синхронизации.', 'Wait for sync to finish.'],
+  ['Получена только часть плейлиста. Повторите чтение.', 'Only part of this playlist loaded. Try reading it again.'],
+  ['Плейлист не найден.', 'Playlist not found.'],
+  ['Обработанная часть перенесена. Продолжите проверку оставшихся треков.', 'Matched tracks transferred. Continue reviewing the remaining tracks.'],
   ['Подключите расширение «Поток для Spotify» в Chrome.', 'Connect the “Potok for Spotify” extension in Chrome.'],
   ['Подключите Spotify через расширение Chrome.', 'Connect Spotify through the Chrome extension.'],
   ['Подключите YouTube Music через Chrome.', 'Connect YouTube Music through Chrome.'],
@@ -98,7 +107,21 @@ const englishErrors = new Map([
   ['Страница не найдена.', 'Page not found.'],
 ]);
 const localizedError = (error, language) =>
-  language === 'en' && englishErrors.has(error) ? englishErrors.get(error) : error;
+  language !== 'en' || !/[а-яё]/i.test(error) ? error :
+    error.startsWith('Spotify не подтвердил запись: ') ? error.replace('Spotify не подтвердил запись: ', 'Spotify could not confirm these additions: ').replace(/ и ещё (\d+)\.$/, ' and $1 more.') :
+    englishErrors.get(error) ?? (/квот|лимит запросов/i.test(error) ? 'Request limit reached. Try again after the quota resets.'
+      : /сесси|подключите|авторизац/i.test(error) ? 'Check your connection in Accounts and reconnect the service.'
+      : /плейлист/i.test(error) ? 'Playlist operation failed. Check access to the playlist and try again.'
+      : 'Operation failed. Check your connection and try again.');
+function englishResponse(value, demo, key = '') {
+  if (Array.isArray(value)) return value.map(item => englishResponse(item, demo, key));
+  if (value && typeof value === 'object') return Object.fromEntries(Object.entries(value).map(([field, item]) =>
+    [field, englishResponse(item, demo, field)]));
+  if (typeof value !== 'string') return value;
+  if (key === 'name' && / — \d+ из \d+$/.test(value)) return value.replace(/ из (\d+)$/, ' of $1');
+  if (key === 'error' || key === 'errors') return localizedError(value, 'en');
+  return demo && ['name', 'spotify', 'youtube', 'sourceName', 'targetName'].includes(key) ? localizedName(value, 'en') : value;
+}
 const englishDemoNames = new Map([
   ['Ночное радио', 'Night Radio'],
   ['Город в движении', 'City in Motion'],
@@ -338,7 +361,7 @@ function memoFor(pair, source, track, destId) {
   pair.matches[other(source)][destId] = { id: track.id, at: Date.now() };
 }
 
-function startSync(pair) {
+function startSync(pair, retryMisses = false) {
   startJob(pair.demo, async () => {
     pair.running = true;
     reportProgress(pair, 'validating');
@@ -370,7 +393,7 @@ function startSync(pair) {
         let unreadSearches = 0;
         let unverifiedWrites = 0;
         pair.searchRevisions ??= {};
-        if (pair.searchRevisions[dest] !== client.searchRevision) {
+        if (retryMisses || pair.searchRevisions[dest] !== client.searchRevision) {
           pair.misses[source] = {};
           pair.searchRevisions[dest] = client.searchRevision;
         }
@@ -476,6 +499,8 @@ setInterval(runScheduled, 15_000).unref();
 
 const staticFiles = {
   '/language.js': ['public/language.js', 'text/javascript; charset=utf-8'],
+  ...Object.fromEntries('accounts choose free-code free-popup install-mode install-load manual premium sync csv transfer'.split(' ').map(id =>
+    [`/help-en-${id}.png`, [`public/help-en-${id}.png`, 'image/png']])),
   '/en.html': ['public/index.en.html', 'text/html; charset=utf-8'],
   '/app.en.js': ['public/app.en.js', 'text/javascript; charset=utf-8'],
   ...Object.fromEntries('accounts choose free-code free-popup install-mode install-load manual premium sync csv transfer'.split(' ').map(id =>
@@ -624,7 +649,8 @@ const server = createServer(async (request, response) => {
       } catch (error) { message = labelError(error); }
       return send(response, 303, '', 'text/plain', { Location: `/?demo=0&notice=${encodeURIComponent(message)}#settings` });
     }
-    const json = (body, status = 200) => send(response, status, body);
+    const json = (body, status = 200) => send(response, status,
+      path.startsWith('/api/') && url.searchParams.get('lang') === 'en' ? englishResponse(body, demo) : body);
     if (method === 'POST' && path === '/bridge/youtube/import') {
       reject(!/^chrome-extension:\/\/[a-p]{32}$/.test(request.headers.origin || ''), 'Нужно расширение Потока.', 403);
       return json(youtubePair.consume(request.headers.authorization, await readJson(request)));
@@ -814,7 +840,7 @@ const server = createServer(async (request, response) => {
       }
       if (section === 'pairs') {
         const pair = getPair(id, demo);
-        if (action === 'run') { startSync(pair); return json(pairView(pair), 202); }
+        if (action === 'run') { startSync(pair, true); return json(pairView(pair), 202); }
         reject(pair.running, 'Дождитесь окончания синхронизации.', 409);
         if (action === 'settings') {
           const settings = pairSettings(body);

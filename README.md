@@ -1,16 +1,20 @@
-# Поток · Potok
+<div align="center">
 
-[English](README.en.md) · Русский
+# Поток
 
-Локальное приложение для переноса музыкальных плейлистов между Spotify, YouTube Music и Apple Music.
+**Переносите плейлисты между Spotify и YouTube Music. Импортируйте ссылки Apple Music и сохраняйте копии в CSV.**
 
-[Скачать для Mac и Windows](https://github.com/KirilsCode/potok-local/releases/latest) · [Страница проекта](https://kirilscode.github.io/potok-local/) · [Инструкция](https://kirilscode.github.io/potok-local/install.html)
+[![Release](https://img.shields.io/badge/Potok-v1.3.1-bda8ff?style=for-the-badge)](https://github.com/KirilsCode/potok-local/releases/tag/v1.3.1)
+[![macOS](https://img.shields.io/badge/macOS-Apple%20Silicon-242430?style=for-the-badge&logo=apple)](https://github.com/KirilsCode/potok-local/releases/download/v1.3.1/Potok-Mac-arm64.zip)
+[![Windows](https://img.shields.io/badge/Windows-x64-2266bb?style=for-the-badge)](https://github.com/KirilsCode/potok-local/releases/download/v1.3.1/Potok-Windows-x64.zip)
+[![Chrome](https://img.shields.io/badge/Chrome-Extension-24765b?style=for-the-badge&logo=googlechrome&logoColor=white)](https://github.com/KirilsCode/potok-local/releases/download/v1.3.1/Potok-Chrome.zip)
 
-**[Новое в версии 1.2.1](https://github.com/KirilsCode/potok-local/releases/tag/v1.2.1)** — откройте «Меню → Помощь» для доступа к 11 пошаговым инструкциям без интернета. Снимки можно увеличить, а все шаги открыть сразу.
+[English](README.en.md)　·　[Сайт](https://kirilscode.github.io/potok-local/)　·　[Быстрый старт](https://kirilscode.github.io/potok-local/install.html)　·　[Данные и ограничения](https://kirilscode.github.io/potok-local/limitations.html)
 
-Отдельно описаны [ограничения сервисов, локальные сессии и восстановление после ошибок](https://kirilscode.github.io/potok-local/limitations.html).
+</div>
 
-В актуальной сборке 1.3.0 добавлена полная английская локализация. Переключатель языка находится в верхней панели приложения и на страницах сайта.
+> **[Что нового · 1.3.1](https://github.com/KirilsCode/potok-local/releases/tag/v1.3.1)**
+> Ручная синхронизация сразу повторяет поиск пропущенных треков. В английской справке обновлены снимки и схемы подключения.
 
 ![Перенос из Spotify в YouTube Music в деморежиме](docs/transfer.png)
 
