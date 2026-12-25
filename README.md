@@ -22,6 +22,11 @@
 
 [![Окно подключения музыкальных сервисов](docs/accounts.png)](https://kirilscode.github.io/potok-local/guide.html#youtube)
 
+| [Установка Chrome-расширения](https://kirilscode.github.io/potok-local/guide.html#chrome) | [Spotify Free](https://kirilscode.github.io/potok-local/guide.html#free) | [Spotify Premium](https://kirilscode.github.io/potok-local/guide.html#premium) |
+| --- | --- | --- |
+| ![Выбор папки](docs/install-folder.png) | ![Связь с расширением](docs/free-code.png) | ![Где найти Client ID](docs/client-id.png) |
+| Как распаковать архив и загрузить папку | Как связать аккаунт с «Потоком» | Как создать приложение и настроить вход |
+
 <details>
 <summary>Как добавить сессию YouTube Music в Chrome</summary>
 
