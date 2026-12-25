@@ -1,7 +1,7 @@
 {
   "manifest_version": 3,
-  "name": "Поток для Spotify и YouTube Music",
-  "description": "Подключает локальный Поток к музыкальным сервисам в Chrome.",
+  "name": "__MSG_name__",
+  "description": "__MSG_description__",
   "version": "1.3.0",
   "minimum_chrome_version": "120",
   "permissions": ["storage", "scripting", "alarms"],

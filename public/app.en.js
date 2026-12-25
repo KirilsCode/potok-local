@@ -254,7 +254,7 @@ function spotifyPlaylistForm(field = '') {
 function guidesPage() {
   const guides = [
     ['install', 'Installation and first launch', `<ol>
-      <li>On Mac with Apple Silicon unpack the archive and transfer the Поток.app in ”Programs”. On Windows x64 unzip the entire folder and run Potok.exe.</li>
+      <li>On Mac with Apple Silicon unpack the archive and move Potok.app to Applications. On Windows x64 unzip the entire folder and run Potok.exe.</li>
       <li>Open <a href="#settings">Accounts</a>. For Spotify Free, connect <a href="#guides/chrome">Chrome extension</a>. For Spotify Premium you can use <a href="#guides/premium">Client ID</a>.</li>
       <li>Open <a href="#guides/transfer">first transfer</a>. It’s convenient to take a short playlist to check.</li></ol>`],
     ['chrome', 'Chrome extension', `<ol>

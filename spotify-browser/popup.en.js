@@ -10,7 +10,7 @@ document.querySelector('#youtube').addEventListener('click', async () => {
     const result = await chrome.runtime.sendMessage({ type: 'youtube-connect', code: field.value.trim() });
     if (!result?.ok) throw new Error(result?.error || 'The thread didn’t respond.');
     field.value = '';
-    status.textContent = 'The list has been sent. Return to the Flow.';
+    status.textContent = 'The list has been sent. Return to Potok.';
   } catch (error) { status.textContent = error.message; }
 });
 chrome.storage.local.get('youtubeStatus').then(({ youtubeStatus }) => {
@@ -24,7 +24,7 @@ form.addEventListener('submit', async event => {
     const result = await chrome.runtime.sendMessage({ type: 'pair', code: field.value.trim() });
     if (!result?.ok) throw new Error(result?.error || 'The thread didn’t respond.');
     field.value = '';
-    status.textContent = 'The extension is linked. Login to Spotify in this Chrome profile and return to Stream to check.';
+    status.textContent = 'The extension is linked. Login to Spotify in this Chrome profile and return to Potok to check.';
   } catch (error) { status.textContent = error.message; }
   finally { button.disabled = false; }
 });

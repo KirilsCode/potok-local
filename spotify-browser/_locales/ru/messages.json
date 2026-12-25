@@ -1,0 +1,4 @@
+{
+  "name": {"message": "Поток для Spotify и YouTube Music"},
+  "description": {"message": "Подключает локальный Поток к музыкальным сервисам в Chrome."}
+}
