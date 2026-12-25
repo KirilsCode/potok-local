@@ -1,0 +1,41 @@
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Potok - transfer playlists for macOS and Windows</title>
+<style>
+*{box-sizing:border-box}body{margin:0;background:#101014;color:#f5f4fc;font:16px/1.6 system-ui,sans-serif}
+main{width:min(1080px,91%);margin:auto}a{color:#c3afff;text-decoration:none}a:hover{text-decoration:underline}
+nav,footer,.actions{display:flex;align-items:center;gap:22px;flex-wrap:wrap}nav,footer{padding:24px 0;border-bottom:1px solid #ffffff20}nav b{margin-right:auto;font-size:24px;letter-spacing:-1px}i{color:#bca5ff}
+header{padding:clamp(44px,7vw,100px) 0 52px;text-align:center}small{color:#c1abff;font-weight:600;letter-spacing:.05em}
+h1,h2{line-height:1.07;letter-spacing:-.05em;margin:20px auto}h1{font-size:clamp(40px,6.8vw,82px);max-width:920px}h2{font-size:32px}p,footer{color:#bdbbc9}
+header p{max-width:620px;margin:22px auto 30px;font-size:19px}.actions{justify-content:center;gap:12px}.actions a{padding:12px 19px;border:1px solid #ffffff32;border-radius:12px;font-weight:650}.actions a:first-child{color:#211938;background:#c0aaff}
+figure{margin:0 0 44px;background:linear-gradient(125deg,#d4caff,#9074e6 52%,#483a75);padding:5%;border-radius:24px}
+img{display:block;width:100%;border-radius:12px;box-shadow:0 14px 36px #160e3640}article{display:grid;grid-template-columns:1fr 1.45fr;gap:6%;align-items:center;padding:44px 0;border-bottom:1px solid #ffffff20}
+article img{border:1px solid #ffffff20}footer{justify-content:space-between;font-size:14px}
+@media(max-width:720px){article{display:block;padding:28px 0}article img{margin-top:24px}nav{gap:12px}nav a{font-size:14px}.actions a{width:100%}}
+body{background:radial-gradient(ellipse 75% 570px at 50% 0,#30254b,transparent),#101014}
+header{padding:62px 0 40px}header small{background:#bdabff12;border:1px solid #c3adff45;border-radius:40px;padding:8px 15px}
+h1{margin-top:30px}h1 span{color:#c4b1ff}figure{background:repeating-radial-gradient(circle at 86% 30%,transparent 0 12px,#ffffff20 13px 14px),linear-gradient(120deg,#ddd2ff,#9679ed 56%,#49318a)}
+.actions a:hover{transform:translateY(-2px);text-decoration:none;border-color:#c3afff}
+.start{padding:46px 0}.paths{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(300px,100%),1fr));gap:16px}
+.paths a{background:#1b1a22;padding:22px;border:1px solid #ffffff18;border-radius:16px;color:#fff;font-weight:650}.paths a:hover{border-color:#bca5ff;text-decoration:none}.paths span{display:block;font-weight:400;color:#bbb9c9;margin:8px 0;font-size:15px}
+header .help{font-size:15px;margin-bottom:0}.actions a:first-child{padding:16px 26px}.actions a:last-child{border:0}figure a{cursor:zoom-in}</style><script defer src="zoom.js"></script><link rel="stylesheet" href="../zoom.css"></head>
+<body><main>
+<nav><a href="../index.html" hreflang="ru">RU</a><b>Potok<i>.</i></b><a href="install.html">Instructions</a><a id="source" href="https://github.com/KirilsCode/potok-local">GitHub</a></nav>
+<header><small>VERSION 1.3.0 · macOS AND WINDOWS</small>
+<h1>Transfer playlists<br><span>between services</span></h1>
+<p>Transfer music between Spotify and YouTube Music. Add public Apple Music playlists via link and check matches before recording.</p>
+<div class="actions"><a href="https://github.com/KirilsCode/potok-local/releases/download/v1.3.0/Potok-Mac-arm64.zip">Download for Mac · Apple Silicon</a>
+<a href="https://github.com/KirilsCode/potok-local/releases/download/v1.3.0/Potok-Windows-x64.zip">Windows · x64</a>
+<a href="https://github.com/KirilsCode/potok-local/releases/download/v1.3.0/Potok-Chrome.zip">Chrome extension</a></div><p class="help"><a href="install.html">How to install and connect accounts →</a></p></header>
+<figure><a href="transfer.png"><img src="transfer.png" alt="Transfer Night Radio demo playlist from Spotify to YouTube Music"></a></figure>
+<article><div><small>01 / EXPORT</small><h2>Save the list to CSV</h2><p>The file stores titles, artists and links. Some entries may not be available due to region, licenses or deletion. Before transferring, check the number of tracks.</p><a href="csv.html">CSV import and export →</a></div><a href="csv.png"><img src="csv.png" alt="CSV Export and Import Forms"></a></article>
+<article><div><small>02 / SYNCHRONIZATION</small><h2>Link two playlists</h2><p>Select your destination and schedule. For automatic synchronization, leave the application open. Settings and history are stored on the computer.</p><a href="sync.html">Set up synchronization →</a></div><a href="sync.png"><img src="sync.png" alt="Two bundles of demo playlists and a schedule"></a></article>
+<article><div><small>03 / CHROME</small><h2>Connection step by step</h2><p>Five steps from YouTube Music library to confirmation in Potok. The instructions highlight the necessary Chrome buttons.</p><a href="youtube.html#session">View diagrams →</a></div><a href="../chrome-3.png"><img src="../chrome-3.png" alt="Chrome query selection tutorial"></a></article>
+<article id="new"><div><small>04 / NEW IN 1.2.1</small><h2>In-app help</h2><p>Open “Menu → Help”. Go through one of 11 instructions step by step or show all steps at once. Pictures enlarge by clicking. Help is available without the Internet.</p><a href="https://github.com/KirilsCode/potok-local/releases/tag/v1.2.1">Description of the update →</a></div><a href="help.png"><img src="help.png" alt="Built-in help from Potok with instructions for installing the Chrome extension"></a></article>
+<section class="start"><small>05 / INSTRUCTIONS</small><h2>Where to start</h2>
+<div class="paths"><a href="install.html">Installation ↗<span>Mac and Windows, first launch and build selection</span></a>
+<a href="chrome.html">Chrome extension ↗<span>Unpacking, selecting a folder and installing</span></a><a href="free.html">Spotify Free ↗<span>Linking to Chrome and adding a playlist</span></a><a href="premium.html">Spotify Premium ↗<span>Where to find Client ID and how to log in via API</span></a>
+<a href="youtube.html">YouTube Music ↗<span>Import from Chrome and update session</span></a></div>
+<div class="paths"><a href="apple.html">Apple Music ↗</a><a href="transfer.html">First transfer ↗</a><a href="errors.html">Frequently asked questions ↗</a><a href="limitations.html">Restrictions and recovery ↗</a></div><p>Premium is tested to simulate API responses. Assembly Mac without Apple notarization. Windows archive tested without running on Windows.</p></section>
+<footer>Potok · demo playlists in pictures<a id="download" href="https://github.com/KirilsCode/potok-local/releases/latest">All release files</a></footer>
+</main></body></html>

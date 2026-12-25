@@ -1,5 +1,7 @@
 # Поток · Potok
 
+[English](README.en.md) · Русский
+
 Локальное приложение для переноса музыкальных плейлистов между Spotify, YouTube Music и Apple Music.
 
 [Скачать для Mac и Windows](https://github.com/KirilsCode/potok-local/releases/latest) · [Страница проекта](https://kirilscode.github.io/potok-local/) · [Инструкция](https://kirilscode.github.io/potok-local/install.html)

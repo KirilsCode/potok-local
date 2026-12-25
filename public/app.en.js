@@ -1,0 +1,1060 @@
+import { encodeCsv, parseSpotifyArchive, sameRecording } from '/tracks.js';
+
+const main = document.querySelector('#main');
+const modal = document.querySelector('#modal');
+const names = { spotify: 'Spotify', youtube: 'YouTube Music' };
+const sources = { ...names, apple: 'Apple Music' };
+const destination = form => form.dest;
+const appleInput = form => `<label class="field">Playlist link<input type="url" name="sourceId" required maxlength="4096" placeholder="https://music.apple.com/…" value="${esc(form.sourceId)}"></label>`;
+const directions = { both: 'Both ways', spotify: 'Spotify → YouTube Music', youtube: 'YouTube Music → Spotify' };
+const schedules = { 0: 'Manually', 1: 'Every hour', 6: 'Every 6 hours', 24: 'Once a day' };
+const state = {
+  stage: 'source',
+  demo: false, page: 'transfer', status: null, playlists: { spotify: [], youtube: [] }, errors: {}, pairs: [],
+  transfer: { source: 'spotify', dest: 'youtube', sourceId: '', targetId: '', name: '' },
+  csv: { source: 'youtube', sourceId: '', dest: 'spotify', targetId: '', name: '', file: null },
+  archive: { fileName: '', playlists: [], index: '0', error: '' }, exportJob: null,
+  spotifyBrowserCode: '', guide: 'youtube',
+  drafts: {}, choices: {}, reviews: {},
+};
+const other = provider => provider === 'spotify' ? 'youtube' : 'spotify';
+const esc = value => String(value ?? '').replace(/[&<>"']/g, char => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' })[char]);
+const option = (value, label, selected) => `<option value="${esc(value)}"${String(value) === String(selected) ? ' selected' : ''}>${esc(label)}</option>`;
+const options = (values, selected) => Object.entries(values).map(([value, name]) => option(value, name, selected)).join('');
+const select = (name, label, contents, required = false) => `<label class="field">${esc(label)}<select name="${name}"${required ? ' required' : ''}>${contents}</select></label>`;
+const input = (name, label, value, max = 150) => `<label class="field">${esc(label)}<input name="${name}" value="${esc(value)}" maxlength="${max}" required></label>`;
+const modeUrl = (demo, hash = 'transfer') => `/?demo=${demo ? 1 : 0}#${hash}`;
+const hasAccount = provider => provider === 'apple' || Boolean(state.status?.accounts[provider]);
+const readyProvider = provider => hasAccount(provider) && !state.errors[provider];
+const date = value => new Intl.DateTimeFormat('en', { dateStyle: 'short', timeStyle: 'short' }).format(value);
+const notice = (text, type = '') => `<p class="notice${type ? ` ${type}` : ''}">${esc(text)}</p>`;
+const external = (url, label) => `<a href="${esc(url)}" target="_blank" rel="noreferrer">${esc(label)}</a>`;
+const title = (name, action = '') => `<div class="heading"><h1>${name}</h1>${action}</div>`;
+const listOptions = (provider, selected, placeholder, writable = false) => option('', placeholder, selected)
+  + state.playlists[provider].filter(item => !writable || item.writable !== false).map(item =>
+    option(item.id, `${item.name}${item.count == null ? '' : ` · ${item.count}`}${item.writable === false ? ' · source' : ''}`, selected)).join('');
+
+let toastTimer;
+function toast(input) {
+  const element = document.querySelector('#toast');
+  element.textContent = input;
+  clearTimeout(toastTimer);
+  toastTimer = setTimeout(() => { element.textContent = ''; }, 6500);
+}
+async function call(path, body) {
+  const response = await fetch(`/api/${path}${path.includes('?') ? '&' : '?'}demo=${state.demo ? 1 : 0}`, body === undefined ? undefined : {
+    method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body),
+  });
+  if (!response.ok) {
+    const data = await response.json().catch(() => ({}));
+    throw new Error(data.error || 'Request failed.');
+  }
+  return response.headers.get('Content-Type').startsWith('text/csv') ? response.blob() : response.json();
+}
+async function refreshPlaylists() {
+  await Promise.all(Object.keys(names).map(async provider => {
+    if (!hasAccount(provider)) return;
+    try {
+      state.playlists[provider] = await call(`playlists?provider=${provider}`);
+      delete state.errors[provider];
+    } catch (error) { state.errors[provider] = error.message; }
+  }));
+}
+function connectionsHint(...providers) {
+  const errors = [...new Set(providers.map(provider => state.errors[provider]).filter(Boolean))];
+  const missing = providers.filter(provider => !hasAccount(provider));
+  return errors.map(text => notice(text, 'error')).join('') + (missing.length
+    ? `<p class="notice">Connect ${missing.map(provider => names[provider]).join(' and ')} in section <a href="#settings">«Accounts»</a>.</p>` : '');
+}
+function renderNavigation() {
+  document.querySelector('#app-version').textContent = state.status?.version ? 'v' + state.status.version : '';
+  document.querySelector('#mode').innerHTML = `<a class="mode" href="${modeUrl(!state.demo, state.demo ? 'settings' : state.page)}">${state.demo ? 'Quit demo' : 'Demo'}</a>`;
+  for (const link of document.querySelectorAll('.tools a')) {
+    if (link.hash === '#' + state.page) link.setAttribute('aria-current', 'page');
+    else link.removeAttribute('aria-current');
+  }
+}
+function operationProgress(progress, fallback) {
+  const { phase, provider, done, total } = progress || {};
+  const service = sources[provider];
+  const messages = {
+    validating: service ? `Open the playlist in ${service}` : provider === 'csv' ? 'Reading CSV' : 'Checking playlists',
+    reading: provider === 'apple' && done ? 'Uploaded from Apple Music' : `Reading the tracks in ${service}`,
+    matching: `Looking for matches in ${service}`,
+    creating: `Create a playlist in ${service}`,
+    writing: `Adding tracks to ${service}`,
+    formatting: 'Generating CSV',
+  };
+  const counts = total ? ` · ${done} from ${total}` : done ? ` · ${done}` : '';
+  return `<div class="operation-progress" role="status"><p>${messages[phase] || fallback}${counts}</p><progress${total ? ` max="${total}" value="${done}"` : ''} aria-label="${messages[phase] || fallback}"></progress></div>`;
+}
+function pairStatus(pair) {
+  if (pair.running) return operationProgress(pair.progress, 'Start synchronization');
+  if (pair.last?.errors.length) return `<span class="status-chip amber">Stopped</span><p class="meta pair-error">${esc(pair.last.errors[0])}</p>`;
+  if (pair.last?.skipped) return '<span class="status-chip amber">There are gaps</span>';
+  if (pair.last) return '<span class="status-chip green">Synchronized</span>';
+  if (pair.hours) return '<span class="status-chip purple">On schedule</span>';
+  return '<span class="status-chip">Ready to launch</span>';
+}
+function pairList() {
+  if (!state.pairs.length) return '<p class="empty">No connections yet.</p>';
+  return `<table class="pair-table"><thead><tr><th>Spotify</th><th>YouTube Music</th><th>Direction</th><th>Status</th><th>Actions</th></tr></thead><tbody>${state.pairs.map(pair => `<tr>
+    <td class="pair-name" data-platform="Spotify">${esc(pair.names.spotify)}</td>
+    <td class="pair-name" data-platform="YouTube Music">${esc(pair.names.youtube)}</td>
+    <td>${directions[pair.mode]}<small class="meta">${schedules[pair.hours]}${pair.nextAt ? ` · ${date(pair.nextAt)}` : ''}</small></td>
+    <td>${pairStatus(pair)}${pair.last ? `<small class="meta">${date(pair.last.at)}</small>` : ''}</td>
+    <td><div class="row-buttons"><button type="button" class="btn secondary" data-action="run-sync" data-id="${esc(pair.id)}"${state.pairs.some(item => item.running) ? ' disabled' : ''}>Launch</button><button type="button" class="btn text" data-action="pair-detail" data-id="${esc(pair.id)}">Settings</button></div></td></tr>`).join('')}</tbody></table>`;
+}
+function steps(draft) {
+  const active = !draft ? Number(state.stage === 'target') : ['applying', 'partial', 'done'].includes(draft.status) ? 3 : 2;
+  return `<ol class="steps" aria-label="Transfer stages">${['Playlist', 'Destination', 'Check', 'Transfer'].map((label, i) =>
+    `<li${i === active ? ' aria-current="step"' : ''}><span>${i+1}</span>${label}</li>`).join('')}</ol>`;
+}
+const historyLabels = { preparing: 'Search in progress', ready: 'Under review', applying: 'We transfer', paused: 'Pause', partial: 'Not completed', done: 'Completed' };
+function recentTransfers() {
+  const recent = state.recent || [];
+  if (!recent.length) return '';
+  const row = item => `<a class="recent-row" href="/?demo=${Number(state.demo)}&draft=${esc(item.id)}#transfer">
+    <strong>${esc(item.name)}</strong><span>${sources[item.source] || 'CSV'} → ${names[item.dest]}</span>
+    <span class="recent-count">${item.status === 'done' ? 'Added ' + item.added : (item.total || 0) + ' on the list'}</span>
+    <span class="status-chip ${item.status === 'done' ? 'green' : 'amber'}">${historyLabels[item.status]}</span></a>`;
+  return `<section class="recent"><h2>Latest transfers</h2>${recent.slice(0,3).map(row).join('')}
+    ${recent.length > 3 ? `<details><summary>More ${recent.length - 3}</summary>${recent.slice(3).map(row).join('')}</details>` : ''}</section>`;
+}
+async function refreshRecent() {
+  state.recent = await call('drafts').catch(() => []);
+}
+function services(field, entries) {
+  return `<div class="services">${Object.entries(entries).map(([id,name]) =>
+    `<button class="provider ${id}" type="button" data-action="service" data-field="${field}" data-id="${id}">
+    <span>${name}</span><small>${id === 'apple' ? 'Follow the link' : hasAccount(id) ? esc(state.status.accounts[id].name) : 'Connect'}</small></button>`).join('')}</div>`;
+}
+function transferPage() {
+  if (state.drafts.transfer) return `<div id="draft-slot">${draftView('transfer')}</div>`;
+  const f = state.transfer;
+  const target = state.stage === 'target';
+  const id = target ? destination(f) : f.source;
+  const apple = id === 'apple';
+  const field = target ? 'targetId' : 'sourceId';
+  const back = '<button type="button" class="btn text" data-action="back-step">Back</button>';
+  const shell = (heading,content) => `<div class="wizard">${steps()}<h1>${heading}</h1>${content}</div>`;
+  if (state.stage === 'source') return shell('Where to transfer music from?', services('source',sources));
+  const prompt = target ? 'Where to transfer?' : sources[id];
+  const targets = { ...names, csv:'CSV file' };
+  delete targets[f.source];
+  const header = target ? `<p class="origin-label">${sources[f.source]} · ${esc(f.source === 'apple' ? 'Follow the link' : state.playlists[f.source].find(p=>p.id===f.sourceId)?.name)}</p>
+    <div class="picker" role="group" aria-label="Destination">${Object.entries(targets).map(([key,name])=>`<button type="button" class="service" data-action="service" data-field="dest" data-id="${key}" aria-pressed="${key===id}">${name}</button>`).join('')}</div>` : '';
+  if (target && id==='csv') return shell(prompt,`<form class="panel stack" data-form="export">${header}
+    <input type="hidden" name="source" value="${f.source}"><input type="hidden" name="sourceId" value="${esc(f.sourceId)}">
+    <p class="meta">Due to regional restrictions, deletions or changes in licenses, some tracks may not be in the CSV.</p><div id="export-progress">${exportProgress()}</div>
+    <div class="form-actions split">${back}<button type="submit" class="btn primary"${state.exportJob?.running?' disabled':''}>Download CSV</button></div></form>`);
+  if (state.loading && !apple && id !== 'csv') return shell(prompt,operationProgress(null,'Loading playlists'));
+  const ytLink = id==='youtube' && state.status.accounts.youtube?.kind==='browser';
+  if (!readyProvider(id) && !ytLink) return shell(prompt,`<div class="panel stack">${header}
+    ${state.errors[id] ? notice(state.errors[id],'error') : ''}
+    ${id==='spotify' ? spotifyBrowserSettings(state.status.accounts[id]) : youtubeMusicSettings(state.status.accounts[id])}
+    <a class="muted-link" href="#guides/${id}">How to connect ${names[id]}</a>
+    ${!target ? '<a href="#csv" class="muted-link">Upload CSV or Spotify archive</a>' : ''}${back}</div>`);
+  const playlist = apple ? appleInput(f) : select(field,target?'Playlist in '+names[id]:'Playlist',
+      listOptions(id,f[field],target?'Create a new playlist':'Select a playlist',target),!target);
+  const link = ytLink ? `<button type="button" class="btn text" data-action="youtube-link" data-id="${field}">Add via link</button>` : id==='spotify' && state.status.accounts.spotify?.kind==='browser'
+    ? `<button type="button" class="btn text" data-action="open-spotify-playlist" data-id="${field}">Add via link</button>` : '';
+  return shell(prompt,`<form class="panel stack" data-form="${target?'transfer':'choose-playlist'}">
+    ${header}
+    ${ytLink && (state.errors.youtube || !state.playlists.youtube.length || state.playlists.youtube.some(p=>p.backup)) ? `<div class="stack"><p class="meta">${state.playlists.youtube.some(p=>p.backup)?'Backup reading via Google. To record, refresh your session.':'The library did not load. Refresh your session or provide a link.'}</p>${youtubeMusicSettings(state.status.accounts.youtube)}</div>` : ''}
+    ${playlist}${link}
+    ${target ? `<input type="hidden" name="sourceId" value="${esc(f.sourceId)}">
+    ${f.targetId ? '' : `<label class="field">Title<input name="name" maxlength="${id==='spotify'?100:150}" placeholder="As in the source" value="${esc(f.name)}"></label>`}` : ''}
+    <div class="form-actions split">${back}<button type="submit" class="btn primary">${target?'Review matches':'Next'}</button></div></form>`);
+}
+function csvPage() {
+  const form = state.csv;
+  return `${title('CSV')}
+    <div class="split-panels"><section class="panel"><div class="panel-heading"><h2>Export</h2></div><form class="stack" data-form="export">
+    ${connectionsHint(form.source)}${select('source', 'Service', options(sources, form.source))}
+    ${form.source === 'apple' ? appleInput(form) : select('sourceId', 'Playlist', listOptions(form.source, form.sourceId, 'Select a playlist'), true)}
+    <button class="btn primary"${!readyProvider(form.source) || state.exportJob?.running ? ' disabled' : ''}>Download CSV</button></form>
+    <p class="meta">Due to regional restrictions, deletions or changes in licenses, some tracks may not be in the CSV.</p><div id="export-progress">${exportProgress()}</div></section>
+    <section class="panel" id="csv-import"><div class="panel-heading"><h2>Import</h2></div><form class="stack" data-form="import">
+    ${connectionsHint(form.dest)}<label class="file-box"><span id="file-name">${esc(form.file?.name || 'Select CSV')}</span><input type="file" name="file" accept=".csv,text/csv,text/tab-separated-values" aria-label="Select CSV"></label>
+    ${select('dest', 'Destination', options(names, form.dest))}${select('targetId', 'Playlist', listOptions(form.dest, form.targetId, 'Create a playlist', true))}
+    ${form.targetId ? '' : input('name', 'Playlist name', form.name, form.dest === 'spotify' ? 100 : 150)}
+    <button class="btn primary" data-pending="Reading CSV…"${!readyProvider(form.dest) ? ' disabled' : ''}>Review matches</button></form></section></div>
+    <div id="draft-slot">${draftView('csv')}</div>
+    <details class="panel disclosure" id="spotify-archive"${state.archive.fileName ? ' open' : ''}>${archiveView()}</details>`;
+}
+function exportProgress() {
+  const job = state.exportJob;
+  if (!job) return '';
+  if (job.running) return operationProgress(job.progress, 'Launching export');
+  if (job.error) return notice(job.error, 'error');
+  if (job.expected) return `<p class="meta" role="status">${esc(job.name)}. The service did not return the remaining tracks. Possible region restrictions, license changes or deletion of entries.</p>
+    <a class="muted-link" href="/api/exports/${esc(job.id)}/file?demo=${Number(state.demo)}" download>Download available tracks (${job.count})</a>`;
+  return `<p class="meta" role="status">CSV ready${job.unavailable ? ` · unavailable positions: ${job.unavailable} (Possible regional restrictions or deletion)` : ''}${job.count ? ` · ${job.count} tracks` : ''}. <a class="muted-link" href="/api/exports/${esc(job.id)}/file?demo=${Number(state.demo)}" download>Download again</a></p>`;
+}
+function updateExportProgress() {
+  const slot = document.querySelector('#export-progress');
+  if (!slot) return;
+  slot.innerHTML = exportProgress();
+  const submit = main.querySelector('[data-form="export"] .primary');
+  if (submit) submit.disabled = Boolean(state.exportJob?.running || !hasAccount(state[state.page].source));
+}
+function archiveView() {
+  const { fileName, playlists, index, error, reading } = state.archive;
+  const selected = playlists[index];
+  return `<summary>Spotify Archive</summary><div class="stack disclosure-body">
+    <label class="field">File Playlist*.json<input type="file" id="archive-file" accept=".json,application/json"></label>
+    ${reading ? operationProgress(null, 'Reading the Spotify archive') : ''}
+    ${fileName ? `<p class="meta">${esc(fileName)}</p>` : ''}${error ? notice(error, 'error') : ''}<a class="muted-link" href="#guides/archive">How to get the archive</a>
+    ${selected ? `${select('archive-index', 'Playlist from the archive', playlists.map((item, i) => option(i, `${item.name} · ${item.tracks.length}`, index)).join(''))}
+    ${selected.skipped ? `<p class="meta">Records without data: ${selected.skipped}.</p>` : ''}
+    <div class="form-actions split"><button type="button" class="btn secondary" data-action="archive-download"${selected.tracks.length ? '' : ' disabled'}>Download CSV</button><button type="button" class="btn primary" data-action="archive-import"${selected.tracks.length ? '' : ' disabled'}>Load into import</button></div>` : ''}</div>`;
+}
+function updateArchive() {
+  const panel = document.querySelector('#spotify-archive');
+  if (panel) panel.innerHTML = archiveView();
+}
+function syncPage() {
+  return `${title('Sync', `<button class="btn primary" data-action="new-pair"${!readyProvider('spotify') || !readyProvider('youtube') ? ' disabled' : ''}>Link playlists</button>`)}
+    ${connectionsHint('spotify', 'youtube')}<section class="panel" aria-label="Related playlists"><div id="pair-list">${pairList()}</div></section>`;
+}
+function settingsPage() {
+  return `${title('Accounts')}
+    <div class="split-panels">${Object.keys(names).map(provider => {
+      const account = state.status.accounts[provider];
+      const browser = account?.kind === 'browser';
+      const login = account ? esc(account.name) + (state.demo ? '' : ` · ${browser ? 'Chrome' : 'API'}`) : 'Not connected';
+      return `<section class="panel stack"><div class="account-title"><div><h2>${names[provider]}</h2><span class="meta">${login}</span></div>
+        ${state.demo ? '' : `<a class="muted-link" href="#guides/${provider}">Guide<span class="visually-hidden"> · ${names[provider]}</span></a>`}</div>
+        ${state.errors[provider] ? notice(state.errors[provider], 'error') : ''}
+        ${state.demo ? '' : provider === 'spotify' ? spotifyBrowserSettings(account) : youtubeMusicSettings(account)}
+        ${state.demo ? '' : `<div class="account-actions">${state.status.configured[provider] && provider === 'youtube' && !browser
+          ? `<button type="button" class="btn text" data-action="connect" data-id="${provider}">Connect via API</button>` : ''}${account ? `<button type="button" class="btn text" data-action="disconnect" data-id="${provider}">Disable</button>` : ''}</div>`}
+      </section>`;
+    }).join('')}</div>`;
+}
+function youtubeMusicSettings(account) {
+  const browser = account?.kind === 'browser';
+  return `<div class="account-actions"><button type="button" class="btn ${browser ? 'secondary' : 'primary'}" data-action="youtube-music-connect">${browser ? 'Refresh session' : 'Connect via Chrome'}</button>
+    ${browser && state.status.youtubeApiConnected ? '<button type="button" class="btn text" data-action="youtube-music-use-api">Switch to API</button>' : ''}</div>`;
+}
+function spotifyBrowserSettings(account) {
+  const code = state.spotifyBrowserCode;
+  const connected = account?.kind === 'browser';
+  return `<div class="stack">
+    <div class="account-actions"><button type="button" class="btn secondary" data-action="premium">Spotify Premium</button><a class="muted-link" href="#guides/premium">How to connect</a></div>
+    ${connected ? spotifyPlaylistForm() : ''}
+    <div class="account-actions"><button type="button" class="btn ${connected ? 'text' : 'primary'}" data-action="spotify-browser-start">${connected ? 'New extension code' : 'Get connection code'}</button>
+      ${code ? '<button type="button" class="btn secondary" data-action="spotify-browser-connect" data-pending="Checking Spotify…">Check connection</button>' : ''}</div>
+    ${code ? `<label class="field">Code for extension<input type="text" autocomplete="off" readonly value="${esc(code)}"></label>` : ''}</div>`;
+}
+function spotifyPlaylistForm(field = '') {
+  return `<form class="stack" data-form="spotify-browser-playlist" data-select="${field}"><label class="field">Spotify playlist link<input type="url" name="url" placeholder="https://open.spotify.com/playlist/…" required></label><button class="btn primary" data-pending="Checking the playlist…">Add playlist</button></form>`;
+}
+function guidesPage() {
+  const guides = [
+    ['install', 'Installation and first launch', `<ol>
+      <li>On Mac with Apple Silicon unpack the archive and transfer the Поток.app in ”Programs”. On Windows x64 unzip the entire folder and run Potok.exe.</li>
+      <li>Open <a href="#settings">Accounts</a>. For Spotify Free, connect <a href="#guides/chrome">Chrome extension</a>. For Spotify Premium you can use <a href="#guides/premium">Client ID</a>.</li>
+      <li>Open <a href="#guides/transfer">first transfer</a>. It’s convenient to take a short playlist to check.</li></ol>`],
+    ['chrome', 'Chrome extension', `<ol>
+      <li>Unpack Potok-Chrome.zip to a permanent folder. Find the folder inside spotify-browser with file manifest.json.</li>
+      <li>Open <code>chrome://extensions</code> in Chrome. Enable ”Developer Mode” at the top right.</li>
+      <li>Click ”Load unpacked extension” and select the folder with manifest.json.</li>
+      <li>Pin Potok to the extensions menu and open it. Go to connection <a href="#guides/spotify">Spotify Free</a> or <a href="#guides/youtube">YouTube Music</a>.</li></ol>`],
+    ['youtube', 'YouTube Music', `
+      <h3>Import an open playlist</h3>
+      <ol data-topic="once">
+        <li>Install <a href="#guides/chrome">Chrome extension</a>. B <a href="#settings">Accounts</a> select YouTube Music → Import open playlist».</li>
+        <li>Open the playlist you want in Chrome. Enter the code in the extension and click ”Transfer open YouTube Music playlist”».</li>
+        <li>Return to Potok and select CSV or Spotify. You will need a separate connection to record to YouTube Music.</li>
+      </ol>
+      <h3>Manually</h3>
+      <ol>
+        <li>Open ${external('https://music.youtube.com/library', 'YouTube Music library')} in Chrome under the required account.</li>
+        <li>Open DevTools combination <kbd>⌘⌥I</kbd> on Mac or <kbd>Ctrl+Shift+I</kbd> on Windows. Go to <strong>Network</strong>, enter <code>browse</code> in the filter and update the library.</li>
+        <li>Right click on a line <code>browse</code> with status <code>200</code>. Select <strong>Copy</strong>, then <strong>Copy as fetch (Node.js)</strong>.</li>
+        <li>B <a href="#settings">«Accounts»</a> select YouTube Music connection, then <strong>Enter the request manually</strong>. Paste your query and click <strong>Connect</strong>.</li>
+      </ol>
+      <p>If the login stops working, copy a fresh request using the same method. Paste it only into the local ”Potok”».</p>
+      <details class="disclosure"><summary>Installing the library</summary><div class="disclosure-body"><p>If the Potok asks <code>ytmusicapi</code>, install it from the project folder.</p>
+      <pre><code>python3 -m venv .data/ytmusic-venv
+.data/ytmusic-venv/bin/python -m pip install -r requirements-youtube.txt</code></pre></div></details>`],
+    ['premium', 'Spotify Premium · Web API', `<ol><li>Sign in <a href="https://developer.spotify.com/dashboard" target="_blank" rel="noreferrer">Spotify Dashboard</a> and create an application with Web API. For Development Mode the app owner needs Premium.</li>
+<li>The Redirect URIs add <code>http://127.0.0.1:4317/auth/spotify/callback</code> and save the settings. When running on a different port, replace 4317.</li>
+<li>In “Menu → Accounts → Spotify Premium” insert Client ID. Client Secret not needed. Confirm access in your browser and return to Potok. When changing mode, use the same account.</li>
+<li>Open ”Menu → CSV Import and Export”. In Export, select Spotify, your playlist, and Download CSV. The file contains titles, artists and links. Audio is not included.</li>
+<li>To transfer, select the source and destination, check for disputed matches, and confirm the entry. To import CSV, select the file, Spotify and a new or existing playlist.</li></ol>
+<p>The application shows your own playlists. Availability may vary by region, licenses, and account settings. Remote and local records may be missing or remain in the CSV without an accessible link. The exact reason for absence is not always known.</p>`],
+    ['spotify', 'Spotify Free · Chrome', `
+      <ol>
+        <li>Follow <a href="#guides/chrome">installation instructions</a>. In Chrome, open <code>chrome://extensions</code>, turn on <strong>Developer Mode</strong> and press <strong>Download unpacked extension</strong>. Select folder <code>spotify-browser</code> from the project. In the application, its location can be opened through the “Potok” menu → “Spotify extension folder».</li>
+        <li>Sign in ${external('https://open.spotify.com/', 'Spotify')} in the same Chrome profile. B <a href="#settings">«Accounts»</a> click <strong>Get connection code</strong>.</li>
+        <li>Open the extension <strong>Potok to Spotify</strong>, paste the code and click <strong>Link Spotify</strong>. Return to Accounts and click <strong>Check connection</strong>.</li>
+        <li>In Spotify, copy the playlist link via <strong>Share</strong>. In “Potok”, paste it in “Accounts” or click <strong>Add via link</strong> when transferring.</li>
+      </ol>
+      <p>Someone else’s playlist can be used as a source. To add tracks, select a playlist from your account. While reading, the extension opens the Spotify service window.</p>`],
+    ['apple', 'Apple Music link', `
+      <ol><li>In Apple Music, open a public playlist and copy the link via Share. No subscription needed to read.</li>
+      <li>B <a href="#transfer">«Transfer»</a> select Apple Music, paste the link, and click Next. Select YouTube Music, Spotify or CSV file.</li>
+      <li>Click Check Matches. Long lists The thread loads in parts in the background. Wait for the CSV link. You can download it directly under the verification heading.</li>
+      <li>Check the disputed options and click ”Transfer Selected”. Duplicate entries will be added once.</li></ol>`],
+    ['transfer', 'Transferring and checking matches', `
+      <ol>
+        <li>In the section <a href="#transfer">«Transfer»</a> select source and playlist. Click Next and choose where to transfer the tracks.</li>
+        <li>Click <strong>Review matches</strong>. Filter <strong>Only controversial</strong> will show lines to check.</li>
+        <li><strong>Select matches</strong> checks title, artist, album and duration. Click “Sort one by one” to compare versions, refine your search, or insert a link to a track from the desired service.</li>
+        <li>Click <strong>Transfer selected</strong>. «Selected” counts the source lines, and ”Added” shows new entries in the destination playlist.</li>
+      </ol>`],
+    ['csv', 'CSV import and export', `
+      <ol>
+        <li>To export, open <a href="#csv">«CSV»</a>, select a service and playlist, then click <strong>Download CSV</strong>.</li>
+        <li>To import, select or drag the file into the block <strong>Import</strong>. Specify the destination service and playlist.</li>
+        <li>Check matches and confirm transfer.</li>
+      </ol>
+      <p>You can use a file from Potok or CSV in UTF-8 with columns <code>title</code> and <code>artist</code>. Links to tracks and files up to 4 MB.</p>`],
+    ['archive', 'Spotify Archive', `
+      <ol>
+        <li>Request account details at ${external('https://www.spotify.com/account/privacy/', 'Spotify privacy page')}.</li>
+        <li>Unpack the archive. In the section <a href="#csv">«CSV»</a> open <strong>Spotify Archive</strong> and download the file <code>Playlist*.json</code>.</li>
+        <li>Select a playlist and click <strong>Download CSV</strong> or <strong>Load into import</strong>.</li>
+      </ol>`],
+    ['sync', 'Playlist synchronization', `
+      <ol>
+        <li>In the section <a href="#sync">«Sync»</a> click <strong>Link playlists</strong> and select one playlist from each service.</li>
+        <li>Specify direction and frequency. To run on a schedule, you need a running Potok server. If Spotify is connected through an extension, leave Chrome running.</li>
+        <li>Button <strong>Launch</strong> starts synchronization manually. The report is available at <strong>Settings</strong> ligaments.</li>
+      </ol>
+      <p>Sync adds missing entries to the end of the playlist and maintains the order of existing tracks.</p>`],
+    ['api', 'Connection via API', `
+      <p>Copy <code>.env.example</code> in <code>.env</code>. Once configured, restart Potok and select <strong>Connect via API</strong> in <a href="#settings">«Accounts»</a>.</p>
+      <h3>YouTube Data API</h3>
+      <p>Turn on ${external('https://console.cloud.google.com/apis/library/youtube.googleapis.com', 'YouTube Data API')} on Google Cloud, create an OAuth client like <strong>Web application</strong> and indicate <code>GOOGLE_CLIENT_ID</code> and <code>GOOGLE_CLIENT_SECRET</code>. For a project in mode Testing add an account to Test users.</p>
+      <p>Redirect URI <code>${esc(location.origin)}/auth/youtube/callback</code></p>
+      <h3>Spotify Web API</h3>
+      <p>Create an application in ${external('https://developer.spotify.com/dashboard', 'Spotify Developer Dashboard')} and indicate <code>SPOTIFY_CLIENT_ID</code>.</p>
+      <p>Redirect URI <code>${esc(location.origin)}/auth/spotify/callback</code></p>`],
+    ['errors', 'Frequently asked questions', `<h3>Why are there fewer tracks??</h3><p>Check the list of passes. There may be region restrictions, deleted entries, or incomplete downloads. Re-read and compare the quantity with the original.</p>
+    <h3>What to do with inaccurate matches?</h3><p>Compare artist, version and duration. If there is no suitable entry, skip it.</p>
+    <h3>How to reconnect?</h3><p>Check the status in <a href="#settings">Accounts</a>. For Spotify Free, check the extension and login in Chrome.</p>`],
+  ];
+  return `${title('Help')}<div class="guide-list">${guides.map(([id, name, content]) => `<details class="panel disclosure" name="guides" id="guide-${id}"${state.guide === id ? ' open' : ''}>
+    <summary>${name}</summary><div class="disclosure-body guide-body">${content}</div></details>`).join('')}</div>`;
+}
+function setTransferSourceName(name) {
+  state.transfer.name = [...name].slice(0, other(state.transfer.source) === 'spotify' ? 100 : 150).join('');
+}
+const renderers = { history: () => recentTransfers() || title('Your transfers will appear here'), transfer: transferPage, csv: csvPage, sync: syncPage, settings: settingsPage, guides: guidesPage };
+const guidePictures = {
+  install: [null, 'accounts'], chrome: [null, 'install-mode', 'install-load', 'free-popup'],
+  spotify: [null, 'free-code', 'free-popup'], premium: [null, null, 'premium'],
+  once: ['choose', 'free-popup'], youtube: [null, null, null, 'manual'], csv: ['csv'], sync: ['sync'], transfer: ['transfer']
+};
+function setupGuides() {
+  for (const list of main.querySelectorAll('.guide-body > ol')) {
+    const topic = list.dataset.topic || list.closest('details').id.slice(6);
+    const steps = [...list.children];
+    let current = 0, expanded = false;
+    steps.forEach((step, i) => {
+      const photo = guidePictures[topic]?.[i];
+      if (photo) step.insertAdjacentHTML('beforeend', `<button type="button" class="shot" data-shot="${photo}"><img loading="lazy" src="/help-${photo}.png" alt="Enlarge step snapshot ${i+1}"></button>`);
+    });
+    const panel = document.createElement('div');
+    panel.className = 'step-head';
+    panel.innerHTML = '<strong aria-live="polite"></strong><button class="btn text"></button><progress></progress>';
+    const controls = document.createElement('div');
+    controls.className = 'step-buttons';
+    controls.innerHTML = '<button class="btn secondary">Back</button><button class="btn primary">Next step</button>';
+    const [label, toggle, bar] = panel.children;
+    const [back, next] = controls.children;
+    list.before(panel);
+    list.after(controls);
+    function show(move = true) {
+      steps.forEach((step,i) => {step.hidden = !expanded && current !== i; step.value = i+1;});
+      label.textContent = expanded ? 'All steps' : `Step ${current+1} from ${steps.length}`;
+      bar.max = steps.length;
+      bar.value = current+1;
+      bar.hidden = controls.hidden = expanded;
+      toggle.textContent = expanded ? 'One at a time' : 'All steps';
+      back.disabled = current === 0;
+      next.hidden = current === steps.length-1;
+      if (move) panel.scrollIntoView({block:'start'});
+    }
+    toggle.onclick = () => {expanded = !expanded; show()};
+    back.onclick = () => {current--; show()};
+    next.onclick = () => {current++; show()};
+    show(false);
+  }
+  for (const shot of main.querySelectorAll('[data-shot]')) {
+    shot.onclick = () => {
+      displayModal('illustration', `<img class="full-shot" alt="Screenshot" src="/help-${shot.dataset.shot}.png">`);
+    };
+  }
+}
+function render() {
+  renderNavigation();
+  main.innerHTML = renderers[state.page]();
+  if (state.page === 'guides') setupGuides();
+}
+function fromHash() {
+  const [page, guide] = location.hash.slice(1).split('/');
+  state.page = Object.hasOwn(renderers, page) ? page : 'transfer';
+  if (state.page === 'history') void refreshRecent().then(()=>{ if(state.page==='history') render(); });
+  if (state.page === 'guides') state.guide = guide || 'transfer';
+  if (modal.open) modal.close();
+  render();
+  const topic = state.page === 'guides' && guide && document.getElementById(`guide-${guide}`);
+  if (topic) topic.scrollIntoView({ block: 'nearest' });
+  else window.scrollTo(0, 0);
+}
+function updatePairs() {
+  const slot = document.querySelector('#pair-list');
+  if (slot) slot.innerHTML = pairList();
+}
+function updateDraft(page) {
+  if (state.page !== page) return;
+  const slot = document.querySelector('#draft-slot');
+  if (page === 'transfer' && (!slot || !state.drafts.transfer)) return render();
+  if (!slot) return;
+  const scrollTop = slot.querySelector('.preview-scroll')?.scrollTop;
+  slot.innerHTML = draftView(page);
+  const next = slot.querySelector('.preview-scroll');
+  if (next && scrollTop) next.scrollTop = scrollTop;
+}
+const reviewState = page => state.reviews[page] ??= { onlyReview: false, bulk: new Set() };
+const previewKey = page => `potok:${state.demo ? 'demo' : 'live'}:preview:${page}`;
+function savePreview(page) {
+  try {
+    const draft = state.drafts[page];
+    const { onlyReview, bulk } = reviewState(page);
+    if (draft) { const data = JSON.stringify({
+      id: draft.id, choices: state.choices[page], onlyReview, bulk: [...bulk],
+    });
+      localStorage.setItem(previewKey(page),data);
+      localStorage.setItem(previewKey(page)+':'+draft.id,data);
+    } else localStorage.removeItem(previewKey(page));
+  } catch { /* The preview remains available in the current page. */ }
+}
+async function restorePreview(page) {
+  try {
+    const id = page === 'transfer' && new URLSearchParams(location.search).get('draft');
+    const local = JSON.parse(localStorage.getItem(previewKey(page)));
+    const saved = id && /^[a-f0-9-]{36}$/.test(id) && local?.id !== id ? JSON.parse(localStorage.getItem(previewKey(page)+':'+id)) || { id } : local;
+    if (!saved) return;
+    const draft = await call(`drafts/${saved.id}`);
+    if (draft.status === 'done' && !id) return;
+    state.drafts[page] = draft;
+    state.choices[page] = saved.choices || state.drafts[page].choices || {};
+    state.reviews[page] = { onlyReview: saved.onlyReview === true, bulk: new Set(saved.bulk || []) };
+    discardUnsafeBulk(page);
+    await watchDraft(page);
+  } catch { savePreview(page); }
+}
+function trackCell(track) {
+  const title = track.title || (track.row ? `String ${track.row}` : 'Track without title');
+  return `<span class="track-name">${track.url ? external(track.url, title) : esc(title)}</span>${track.artist ? `<span class="meta">${esc(track.artist)}</span>` : ''}`;
+}
+const rowLabels = { matched: 'Found', existing: 'Already in the playlist', review: 'Requires choice', missing: 'Not found', unavailable: 'Not available' };
+const selectedId = (row, index, choices) => Object.hasOwn(choices, index) ? choices[index] : row.match?.id ?? null;
+const uncertain = row => ['review','missing','unavailable'].includes(row.status);
+const awaitingChoice = (row, index, choices) => uncertain(row) && !Object.hasOwn(choices, index);
+const firstMatchingOption = row => {
+  const clean = value => String(value || '').trim().toLowerCase().normalize('NFC');
+  const a = row.source;
+  if (row.status !== 'review' || !a.duration || !a.artist || !a.title) return;
+  const matches = row.options.filter(t => t.duration && Math.abs(t.duration-a.duration) <= 2000 &&
+    clean(t.title) === clean(a.title) && clean(t.artist) === clean(a.artist) &&
+    (!a.album || clean(t.album) === clean(a.album)) && sameRecording(a,t));
+  if (matches.length === 1) return matches[0];
+};
+function discardUnsafeBulk(page) {
+  const { status, rows } = state.drafts[page];
+  if (!rows || status === 'done') return;
+  const { bulk } = reviewState(page);
+  const choices = state.choices[page];
+  let changed = false;
+  for (const index of bulk) {
+    const row = rows[index];
+    if (!row) continue;
+    const track = row.options.find(option => option.id === choices[index]);
+    if (track && firstMatchingOption(row)?.id === track.id) continue;
+    delete choices[index];
+    bulk.delete(index);
+    changed = true;
+  }
+  if (changed) savePreview(page);
+}
+function previewStats(rows, choices, done = false) {
+  const unique = new Set();
+  const stats = { selected: 0, pending: 0, pickable: 0, skipped: 0, review: 0 };
+  for (const [index, row] of rows.entries()) {
+    if (uncertain(row)) stats.review++;
+    const id = selectedId(row, index, choices);
+    if (id) { unique.add(id); stats.selected++; }
+    else if (!done && awaitingChoice(row, index, choices)) {
+      stats.pending++;
+      if (firstMatchingOption(row)) stats.pickable++;
+    }
+    else stats.skipped++;
+  }
+  return { ...stats, duplicates: stats.selected - unique.size };
+}
+function previewCounts({ selected, pending, skipped, duplicates }) {
+  return `<span class="status-chip green">Selected · ${selected}</span>${duplicates ? `<span class="status-chip">Replays · ${duplicates}</span>` : ''}<span class="status-chip amber">Unselected · ${pending}</span><span class="status-chip">Skipped · ${skipped}</span>`;
+}
+function previewActions(page, { review, pending, pickable }, status) {
+  if (!review || status === 'done') return '';
+  const { onlyReview, bulk } = reviewState(page);
+  return `${pending ? '<button type="button" class="btn primary" data-action="review-next">Take it apart one by one · '+pending+'</button>' : ''}
+    <button type="button" class="btn secondary" data-action="filter-review" aria-pressed="${onlyReview}">Only controversial</button>
+    ${pickable ? `<button type="button" class="btn secondary" data-action="pick-first">Select matches (${pickable})</button>` : ''}
+    ${bulk.size ? '<button type="button" class="btn text" data-action="undo-pick-first">Cancel mass selection</button>' : ''}
+    ${pending > pickable ? `<span class="meta">Need to check manually: ${pending - pickable}</span>` : ''}`;
+}
+function choiceMeta(row, selectedTrack, explicit) {
+  const label = explicit ? (selectedTrack ? 'Selected' : 'Skipped') : rowLabels[row.status];
+  return `${label}${selectedTrack?.url ? ` · ${external(selectedTrack.url, 'Open')}` : ''}`;
+}
+function recording(track, source) {
+  const ms = track.duration;
+  const seconds = Math.round(ms/1000);
+  const duration = ms ? Math.floor(seconds/60)+':'+String(seconds%60).padStart(2,'0') : '';
+  const delta = source?.duration && ms ? Math.round((ms-source.duration)/1000) : 0;
+  return `<div class="recording">${trackCell(track)}<span class="meta">${esc([track.album,duration,delta ? (delta>0?'+':'')+delta+' with' : ''].filter(Boolean).join(' · '))}</span></div>`;
+}
+function candidateList(row,index,options) {
+  const selected = selectedId(row,index,state.choices[state.page]);
+  return options.map(t=>`<div class="match-row">${recording(t,row.source)}
+    <button type="button" class="btn secondary" data-action="choose" data-index="${index}" data-id="${esc(t.id)}">${selected===t.id?'Selected':'Select'}</button></div>`).join('') || '<p class="meta">No options. Clarify your request or insert a link to the track.</p>';
+}
+function compare(index, queue=false) {
+  const page = state.page;
+  const draft = state.drafts[page];
+  const remaining = draft.rows.filter((row,i)=>awaitingChoice(row,i,state.choices[page])).length;
+  if (index < 0) { modal.close(); return; }
+  const row = draft.rows[index];
+  displayModal(queue ? 'It remains to check · '+remaining : 'Track selection',`<div class="compare stack" data-queue="${Number(queue)}">
+    <div class="original"><small>Original</small>${recording(row.source)}</div>
+    <form class="search-track" data-form="search-track" data-index="${index}">
+      <input type="search" aria-label="Track title or link" placeholder="Title or link" maxlength="500" required value="${esc([row.source.title,row.source.artist].filter(Boolean).join(' '))}">
+      <button class="btn secondary" data-pending="Looking for…">Find</button></form>
+    <h3>${names[draft.dest]}</h3><div class="candidates" aria-live="polite">${candidateList(row,index,row.options)}</div>
+    <button type="button" class="btn text" data-action="choose" data-index="${index}" data-id="">Skip${queue?' and continue':''}</button></div>`);
+  modal.scrollTop = 0;
+}
+function nextReview() {
+  const page=state.page;
+  compare(state.drafts[page].rows.findIndex((r,i)=>awaitingChoice(r,i,state.choices[page])),true);
+}
+function draftView(page) {
+  const draft = state.drafts[page];
+  if (!draft) return '';
+  const { status, error, added, progress, rows = [] } = draft;
+  const top = page === 'transfer' ? title(esc(draft.target?.name || draft.name || 'Transferring a playlist'), steps(draft)) : '';
+  const route = `<p class="meta">${sources[draft.source] || 'CSV'} → ${names[draft.dest]}</p>`;
+  const heading = status === 'done' ? 'Transfer complete' : status === 'applying' ? 'Transferring tracks' : 'Checking matches';
+  const applying = status === 'applying' || status === 'preparing';
+  const choices = state.choices[page] || {};
+  const csvLink = draft.hasCsv ? `<a class="muted-link" href="/api/drafts/${esc(draft.id)}/csv?demo=${Number(state.demo)}" download>Download CSV · ${draft.total}</a>` : '';
+  if (applying) return `${top}<section class="panel stack"><h2>${heading}</h2>${route}${csvLink}${operationProgress(progress, 'Let’s start the operation')}</section>`;
+  const stats = previewStats(rows, choices, status === 'done');
+  const summary = `<div class="preview-tools"><div class="preview-counts" data-preview-counts role="status">${previewCounts(stats)}</div>
+    <div class="preview-actions" data-preview-actions>${previewActions(page, stats, status)}</div></div>`;
+  const targetName = draft.target?.name || draft.name;
+  const onlyReview = status !== 'done' && stats.review && reviewState(page).onlyReview;
+  const table = rows.length ? `<div class="preview-scroll" tabindex="0" aria-label="Found tracks"><table class="tracks-table"><thead><tr><th>Original track</th><th>Coincidence</th></tr></thead><tbody>${rows.map((row, i) => {
+    if (onlyReview && !uncertain(row)) return '';
+    const selected = selectedId(row, i, choices);
+    const selectedTrack = row.options.find(track => track.id === selected);
+
+    const decided = Object.hasOwn(choices, i) || (status === 'done' && uncertain(row));
+    return `<tr><td>${trackCell(row.source)}</td><td class="choices"><div class="match-row"><div>
+      ${selectedTrack ? trackCell(selectedTrack) : `<span class="meta">${choiceMeta(row, selectedTrack, decided)}</span>`}
+      </div>${status==='done' ? '' : `<button type="button" data-action="compare" data-id="${i}" class="btn secondary">${selectedTrack?'Edit':row.options.length?'Compare':'Find'}</button>`}</div></td></tr>`;
+  }).join('')}</tbody></table></div>` : '';
+  const done = status === 'done' ? `<p class="notice success">Added tracks: ${added}.${targetName ? ` Playlist «${esc(targetName)}».` : ''}${draft.target?.url ? ` ${external(draft.target.url, `Open in ${names[draft.dest]}`)}.` : ''}</p>` : '';
+  return `${top}<section class="panel stack"><div class="panel-heading"><div><h2>${heading}</h2>${route}</div><button class="btn text" data-action="close-draft">${status === 'done' ? 'New transfer' : 'To setup'}</button></div>
+    ${csvLink}${error && draft.hasCsv ? '<p class="meta">The list has been saved. Continue here or download the CSV to import later.</p>' : ''}${error ? notice(error, status === 'partial' || status === 'paused' ? 'error' : '') : ''}${done}${summary}${table}
+    ${status === 'done' ? '' : `<div class="form-actions">${status === 'paused' ? '<button class="btn secondary" data-action="resume-draft">Continue checking</button>' : ''}${rows.some(row => row.options.length) ? `<button class="btn primary" data-action="apply-draft"${stats.selected ? '' : ' disabled'}>${status === 'partial' ? 'Continue transfer' : 'Transfer selected'}</button>` : ''}</div>`}</section>`;
+}
+async function watchDraft(page) {
+  let current = state.drafts[page];
+  updateDraft(page);
+  if (state.page === page) document.querySelector('#draft-slot')?.scrollIntoView({ block: 'nearest' });
+  while (['preparing', 'applying'].includes(current.status)) {
+    await new Promise(resolve => setTimeout(resolve, 600));
+    current = await call(`drafts/${current.id}`);
+    state.drafts[page] = current;
+    discardUnsafeBulk(page);
+    updateDraft(page);
+  }
+  if (['done', 'partial', 'paused'].includes(current.status) && current.target) await refreshPlaylists();
+}
+function displayModal(title, content) {
+  modal.innerHTML = `<div class="panel-heading"><h2 id="modal-title">${title}</h2><button class="btn text" type="button" data-action="close-modal">Close</button></div>${content}`;
+  if (!modal.open) modal.showModal();
+}
+function pairModal(pair) {
+  const last = pair?.last;
+  const detail = last ? `<div class="details"><h3>Last run · ${date(last.at)}</h3><p>Added to Spotify: ${last.added.spotify}. On YouTube Music: ${last.added.youtube}. Missed: ${last.skipped}.</p>
+    ${last.errors.map(text => notice(text, 'error')).join('')}${last.unresolved.length ? `<details><summary>Missed tracks</summary><ul>${last.unresolved.map(track => `<li>${track.url ? external(track.url, track.title) : esc(track.title)}${track.artist ? ` — ${esc(track.artist)}` : ''} <span class="meta">${names[track.source]}</span></li>`).join('')}</ul></details>` : ''}</div>` : '';
+  const fields = pair ? `<dl class="pair-summary"><dt>Spotify</dt><dd>${esc(pair.names.spotify)}</dd><dt>YouTube Music</dt><dd>${esc(pair.names.youtube)}</dd></dl>`
+    : Object.keys(names).map(provider => select(provider, `Playlist in ${names[provider]}`, listOptions(provider, '', 'Select a playlist'), true)).join('');
+  displayModal(pair ? 'Bundle settings' : 'Link playlists', `<form class="stack" data-form="pair" data-id="${esc(pair?.id)}">${fields}
+    ${select('mode', 'Direction', options(directions, pair?.mode || 'both'))}${select('hours', 'Start frequency', options(schedules, pair?.hours || 0))}${detail}
+    <div class="form-actions split">${pair ? `<button type="button" class="btn text" data-action="delete-pair" data-id="${esc(pair.id)}"${pair.running ? ' disabled' : ''}>Remove link</button>` : ''}<button class="btn primary" data-pending="Save the link…"${pair?.running ? ' disabled' : ''}>${pair ? 'Save' : 'Link'}</button></div></form>`);
+}
+function useFile(file) {
+  state.csv.file = file || null;
+  if (file && file.size > 4_000_000) { state.csv.file = null; toast('Maximum file size — 4 MB.'); }
+  if (state.csv.file && !state.csv.name) state.csv.name = file.name.replace(/\.[^.]+$/, '').slice(0, 100);
+  const label = document.querySelector('#file-name');
+  if (label) label.textContent = state.csv.file?.name || 'Select CSV';
+  const name = document.querySelector('[data-form="import"] [name="name"]');
+  if (name) name.value = state.csv.name;
+}
+
+main.addEventListener('change', event => {
+  const field = event.target;
+  if (field.id === 'archive-file') {
+    const file = field.files[0];
+    if (file) void readArchive(file);
+    return;
+  }
+  if (field.name === 'archive-index') {
+    state.archive.index = field.value;
+    updateArchive();
+    document.querySelector('[name="archive-index"]')?.focus();
+    return;
+  }
+  const form = field.closest('form')?.dataset.form;
+  if (form === 'transfer' || form === 'choose-playlist') {
+    state.transfer[field.name] = field.value;
+    if (field.name === 'sourceId' && state.transfer.source === 'apple') return;
+    if (field.name === 'sourceId') {
+      setTransferSourceName(state.playlists[state.transfer.source].find(item => item.id === field.value)?.name || '');
+    }
+    if (field.name === 'targetId') render();
+  }
+  if (form === 'export' || form === 'import') {
+    if (field.name === 'file') { useFile(field.files[0]); return; }
+    if (form === 'export' && !state.exportJob?.running) { state.exportJob = null; updateExportProgress(); }
+    state.csv[field.name] = field.value;
+    if (field.name === 'source') state.csv.sourceId = '';
+    if (field.name === 'dest') state.csv.targetId = '';
+    if (['source', 'dest', 'targetId'].includes(field.name)) render();
+  }
+});
+main.addEventListener('input', event => {
+  if (event.target.name === 'sourceId' && event.target.type === 'url') state[state.page].sourceId = event.target.value;
+  if (event.target.name === 'name') state[state.page].name = event.target.value;
+});
+for (const name of ['dragenter', 'dragover', 'dragleave', 'drop']) main.addEventListener(name, event => {
+  const box = event.target.closest('.file-box');
+  if (!box) return;
+  event.preventDefault();
+  box.classList.toggle('is-over', name === 'dragenter' || name === 'dragover');
+  if (name === 'drop') useFile(event.dataTransfer.files[0]);
+});
+
+const pairById = id => state.pairs.find(item => item.id === id);
+async function refreshPairs() { state.pairs = await call('pairs'); updatePairs(); }
+async function readArchive(file) {
+  const archive = { fileName: file.name, playlists: [], index: '0', error: '', reading: true };
+  state.archive = archive;
+  updateArchive();
+  try {
+    if (file.size > 25_000_000) throw new Error('The playlist file should be smaller 25 MB.');
+    archive.playlists = parseSpotifyArchive(await file.text());
+    if (!archive.playlists.length) throw new Error('No playlists found in file.');
+  } catch (error) { archive.error = error.message; }
+  archive.reading = false;
+  if (state.archive === archive) updateArchive();
+}
+function downloadCsv(blob, name) {
+  const url = URL.createObjectURL(blob);
+  const link = Object.assign(document.createElement('a'), { href: url, download: `${name}.csv` });
+  link.click();
+  setTimeout(() => URL.revokeObjectURL(url), 1000);
+  toast('CSV downloaded.');
+}
+async function submit(form) {
+  const kind = form.dataset.form;
+  const formValues = Object.fromEntries(new FormData(form));
+  if (kind === 'premium') {
+    const {url} = await call('connect/spotify',{clientId:formValues.clientId.trim()});
+    modal.close();
+    const previous = state.status.accounts.spotify;
+    const check = async () => {
+      const current = await call('status');
+      if (current.accounts.spotify && current.accounts.spotify.kind !== 'browser' &&
+          (!previous || previous.kind === 'browser')) {
+        state.status = current;
+        await refreshPlaylists();
+        render();
+        toast('Spotify connected via API.');
+      }
+    };
+    window.addEventListener('focus',()=>check().catch(e=>toast(e.message)),{once:true});
+    location.assign(url);
+    return;
+  }
+  if (kind === 'search-track') {
+    const index = Number(form.dataset.index);
+    const draft = state.drafts[state.page];
+    const row = draft.rows[index];
+    const slot = modal.querySelector('.candidates');
+    try {
+      const results = await call(`drafts/${draft.id}/search`, {index,query:form.querySelector('input').value});
+      row.options = [...new Map([...row.options,...results].map(t=>[t.id,t])).values()];
+      if (form.isConnected) slot.innerHTML = candidateList(row,index,results);
+    } catch (error) { if (form.isConnected) slot.innerHTML = notice(error.message,'error'); }
+    return;
+  }
+  if (kind === 'choose-playlist') {
+    state.transfer.sourceId = formValues.sourceId;
+    if (!state.exportJob?.running) state.exportJob = null;
+    state.stage = 'target';
+    return render();
+  }
+  if (kind === 'youtube-music') {
+    form.elements.copied.value = '';
+    const account = await call('youtube-music/connect', { copied: formValues.copied });
+    state.status = await call('status');
+    await refreshPlaylists();
+    modal.close();
+    render();
+    toast(`YouTube Music connected via Chrome · ${account.name}`);
+    return;
+  }
+  if (kind === 'youtube-link') {
+    const field = form.dataset.select;
+    const item = await call('youtube-music/playlist',{url:formValues.url,writable:field==='targetId'});
+    delete state.errors.youtube;
+    state.playlists.youtube = [item,...state.playlists.youtube.filter(p=>p.id!==item.id)];
+    state.transfer[field] = item.id;
+    if (field==='sourceId') setTransferSourceName(item.name);
+    modal.close();
+    return render();
+  }
+  if (kind === 'spotify-browser-playlist') {
+    const field = form.dataset.select;
+    const playlist = await call('spotify-browser/playlist', { url: formValues.url, writable: field === 'targetId' });
+    await refreshPlaylists();
+    if (field && state.page === 'transfer') {
+      state.transfer[field] = playlist.id;
+      if (field === 'sourceId') setTransferSourceName(playlist.name);
+    }
+    if (field && modal.open && modal.contains(form)) modal.close();
+    render();
+    if (field && state.page === 'transfer') main.querySelector(`select[name="${field}"]`)?.focus();
+    toast(`Playlist added «${playlist.name}».`);
+    return;
+  }
+  if (kind === 'pair') {
+    const id = form.dataset.id;
+    await call(id ? `pairs/${id}/settings` : 'pairs', { ...formValues, hours: Number(formValues.hours) });
+    await refreshPairs();
+    modal.close();
+    toast(id ? 'Settings saved.' : 'Playlists linked.');
+    return;
+  }
+  if (kind === 'export') {
+    const { source, sourceId } = formValues;
+    state.exportJob = { running: true };
+    updateExportProgress();
+    try {
+      state.exportJob = await call('exports', { provider: source, playlistId: sourceId });
+      while (state.exportJob.running) {
+        updateExportProgress();
+        await new Promise(resolve => setTimeout(resolve, 600));
+        state.exportJob = await call(`exports/${state.exportJob.id}`);
+      }
+      if (!state.exportJob.error && !state.exportJob.expected) downloadCsv(await call(`exports/${state.exportJob.id}/file`), state.exportJob.name || 'playlist');
+    } catch (error) {
+      state.exportJob = { error: error.message };
+    }
+    updateExportProgress();
+    return;
+  }
+  const page = kind === 'transfer' ? 'transfer' : 'csv';
+  if (kind === 'import' && !state.csv.file) throw new Error('Select CSV file.');
+  const body = kind === 'transfer' ? { ...formValues, source: state.transfer.source, dest: destination(state.transfer) }
+    : { ...formValues, source: 'csv', csv: await state.csv.file.text() };
+  delete body.file;
+  state.drafts[page] = await call('drafts', body);
+  state.choices[page] = {};
+  delete state.reviews[page];
+  savePreview(page);
+  await watchDraft(page);
+}
+document.addEventListener('submit', event => {
+  const form = event.target.closest('[data-form]');
+  if (!form) return;
+  event.preventDefault();
+  const button = form.querySelector('button:not([type]), button[type="submit"]');
+  void withButton(button, () => submit(form)).catch(error => toast(error.message));
+});
+
+async function action(button) {
+  const { action, id } = button.dataset;
+  if (action === 'archive-download' || action === 'archive-import') {
+    const playlist = state.archive.playlists[state.archive.index];
+    if (!playlist?.tracks.length) return;
+    const csv = encodeCsv(playlist.tracks, 'spotify');
+    const type = 'text/csv;charset=utf-8';
+    if (action === 'archive-download') downloadCsv(new Blob([csv], { type }), playlist.name);
+    if (action === 'archive-import') {
+      state.csv.dest = 'youtube';
+      state.csv.targetId = '';
+      state.csv.name = [...playlist.name].slice(0, 150).join('');
+      useFile(new File([csv], `${playlist.name}.csv`, { type }));
+      render();
+      document.querySelector('#csv-import')?.scrollIntoView({ block: 'center' });
+    }
+  }
+  if (action === 'compare') return compare(Number(id));
+  if (action === 'review-next') return nextReview();
+  if (action === 'choose') {
+    const page = state.page;
+    const i = Number(button.dataset.index);
+    const queue = modal.querySelector('.compare').dataset.queue === '1';
+    state.choices[page][i] = id || null;
+    reviewState(page).bulk.delete(i);
+    savePreview(page);
+    updateDraft(page);
+    if (queue) nextReview(); else modal.close();
+    return;
+  }
+  if (action === 'back-step') {
+    state.stage = state.stage === 'target' ? 'playlist' : 'source';
+    return render();
+  }
+  if (action === 'service') {
+    const f = state.transfer;
+    if (button.dataset.field === 'source') {
+      if (f.source !== id) Object.assign(f, { source:id, sourceId:'', name:'', targetId:'', dest:id==='apple'?'youtube':other(id) });
+      state.stage = 'playlist';
+    } else if (f.dest !== id) {
+      f.dest = id;
+      f.targetId = '';
+      f.name = [...f.name].slice(0,id==='spotify'?100:150).join('');
+    }
+    return render();
+  }
+  if (action === 'close-modal') modal.close();
+  if (action === 'youtube-link') {
+    displayModal('YouTube Music playlist',`<form class="stack" data-form="youtube-link" data-select="${id}">
+    <label class="field">Playlist link<input type="url" name="url" required placeholder="https://music.youtube.com/playlist?list=…"></label>
+    <button class="btn primary" data-pending="Checking…">Add playlist</button></form>`);
+  }
+  if (action === 'open-spotify-playlist') {
+    const help = id === 'targetId' ? '<p class="meta">Select a playlist from your account.</p>' : '';
+    displayModal('Add Spotify playlist', `<div class="stack">${help}${spotifyPlaylistForm(id)}<a class="muted-link" href="#guides/spotify">How to copy a link</a></div>`);
+    modal.querySelector('[name="url"]')?.focus();
+  }
+  if (action === 'premium') {
+    displayModal('Spotify Premium',`<form class="stack" data-form="premium">
+      <p>Create an application in ${external('https://developer.spotify.com/dashboard','Spotify Dashboard')}. Specify the Redirect URI</p>
+      <input readonly aria-label="Redirect URI" value="${location.origin}/auth/spotify/callback">
+      <label class="field">Client ID<input name="clientId" autocomplete="off" maxlength="32" pattern="[A-Za-z0-9]{32}" ${state.status.configured.spotify?'placeholder="From Settings .env"':'required'}></label>
+      <div class="form-actions split"><a class="muted-link" href="#guides/premium">Instructions</a><button class="btn primary">Login to Spotify</button></div></form>`);
+  }
+  if (action === 'spotify-browser-start') {
+    state.spotifyBrowserCode = (await call('spotify-browser/start', {})).code;
+    render();
+    main.querySelector('input[readonly]')?.select();
+  }
+  if (action === 'spotify-browser-connect') {
+    const account = await call('spotify-browser/connect', {});
+    state.spotifyBrowserCode = '';
+    state.status = await call('status');
+    await refreshPlaylists();
+    render();
+    toast(`Spotify connected · ${account.name}`);
+  }
+  if (action === 'youtube-music-connect') {
+    displayModal('Connecting YouTube Music', `<div class="stack">
+      <button class="btn primary" data-action="youtube-auto">Import an open playlist Chrome</button>
+      <button class="btn secondary" data-action="youtube-manual">Enter the request manually</button>
+    </div>`);
+  }
+  if (action === 'youtube-auto') {
+    const { code, id: ticket } = await call('youtube-music/pair', {});
+    displayModal('Import from Chrome', `<div class="stack">
+      <p>Open the playlist on music.youtube.com. In the Potok extension, paste the code and click “Pass open YouTube Music playlist”».</p>
+      <label class="field">Code for 5 minutes<input readonly value="${esc(code)}"></label>
+      <p role="status">We are waiting for the list of tracks…</p>
+      <button class="btn secondary" data-action="youtube-manual">Enter the request manually</button></div>`);
+    const status = modal.querySelector('[role=status]');
+    modal.querySelector('input').select();
+    while (modal.open && status.isConnected) {
+      await new Promise(resolve=>setTimeout(resolve,1500));
+      if (!modal.open || !status.isConnected) break;
+      const data = await call('youtube-music/take',{id:ticket});
+      if (data.waiting) continue;
+      if (!modal.open || !status.isConnected) break;
+      const csv = encodeCsv(data.tracks,'youtube');
+      const file = new File([csv],data.name+'.csv',{type:'text/csv;charset=utf-8'});
+      displayModal(esc(data.name),`<div class="stack"><p>Tracks received — ${data.tracks.length}.${data.total?'':' Check the quantity with the original. YouTube Music didn’t show list size.'}</p>
+        <button class="btn secondary" id="yt-save">Download CSV</button>
+        <button class="btn primary" id="yt-transfer">Transfer to Spotify</button></div>`);
+      modal.querySelector('#yt-save').onclick=()=>downloadCsv(file,data.name);
+      modal.querySelector('#yt-transfer').onclick=()=>{
+        if (file.size>4000000) return toast('CSV size exceeds 4 MB.');
+        Object.assign(state.csv,{dest:'spotify',targetId:'',name:data.name});
+        useFile(file);
+        modal.close();
+        location.hash='csv';
+        render();
+      };
+      break;
+    }
+  }
+  if (action === 'youtube-manual') {
+    displayModal('YouTube Music Session', `<form class="stack" data-form="youtube-music">
+      <label class="field">Request from Chrome<input type="password" name="copied" autocomplete="off" spellcheck="false" required></label>
+      <div class="form-actions split"><a class="muted-link" href="#guides/youtube">How to copy a request</a><button class="btn primary" data-pending="Checking the session…">Connect</button></div></form>`);
+    modal.querySelector('[name="copied"]')?.focus();
+  }
+  if (action === 'youtube-music-use-api') {
+    await call('youtube-music/use-api', {});
+    state.status = await call('status');
+    await refreshPlaylists();
+    render();
+    toast('YouTube connection active Data API.');
+  }
+  if (action === 'connect') location.assign((await call(`connect/${id}`, {})).url);
+  if (action === 'disconnect') displayModal(`Disable ${names[id]}?`, `<div class="stack"><p class="description">The stream will remove saved access and links from your playlists. The playlists themselves will be saved.</p><div class="form-actions"><button class="btn secondary" data-action="close-modal">Cancel</button><button class="btn danger" data-action="confirm-disconnect" data-id="${id}">Disable</button></div></div>`);
+  if (action === 'confirm-disconnect') {
+    await call(`disconnect/${id}`, {});
+    location.assign(modeUrl(false, 'settings'));
+  }
+  if (action === 'new-pair') pairModal();
+  if (action === 'pair-detail') pairModal(pairById(id));
+  if (action === 'delete-pair') displayModal('Remove link?', `<div class="stack"><p class="description">Scheduled launches will stop. Playlists will be saved.</p><div class="form-actions"><button class="btn secondary" data-action="close-modal">Cancel</button><button class="btn danger" data-action="confirm-delete" data-id="${esc(id)}">Remove link</button></div></div>`);
+  if (action === 'confirm-delete') {
+    await call(`pairs/${id}/delete`, {});
+    await refreshPairs();
+    modal.close();
+    toast('Link removed.');
+  }
+  if (action === 'run-sync') {
+    await call(`pairs/${id}/run`, {});
+    await refreshPairs();
+  }
+  if (action === 'close-draft') {
+    if (state.page === 'transfer') {
+      state.stage = state.drafts.transfer?.status === 'done' || !state.transfer.sourceId ? 'source' : 'target';
+      if (state.stage === 'source') Object.assign(state.transfer,{sourceId:'',targetId:'',name:'',dest:state.transfer.source==='youtube'?'spotify':'youtube'});
+    }
+    if (state.page === 'transfer') {
+      history.replaceState(null, '', modeUrl(state.demo));
+      await refreshRecent();
+    }
+    delete state.drafts[state.page];
+    delete state.reviews[state.page];
+    savePreview(state.page);
+    updateDraft(state.page);
+  }
+  if (['filter-review', 'pick-first', 'undo-pick-first'].includes(action)) {
+    const page = state.page;
+    const review = reviewState(page);
+    const choices = state.choices[page];
+    let focus = action;
+    if (action === 'filter-review') review.onlyReview = !review.onlyReview;
+    if (action === 'pick-first') {
+      for (const [index, row] of state.drafts[page].rows.entries()) {
+        if (!awaitingChoice(row, index, choices)) continue;
+        const match = firstMatchingOption(row);
+        if (!match) continue;
+        choices[index] = match.id;
+        review.bulk.add(index);
+      }
+      focus = 'undo-pick-first';
+    }
+    if (action === 'undo-pick-first') {
+      for (const index of review.bulk) delete choices[index];
+      review.bulk.clear();
+      focus = 'pick-first';
+    }
+    savePreview(page);
+    updateDraft(page);
+    if (action === 'filter-review') document.querySelector('.preview-scroll')?.scrollTo(0, 0);
+    document.querySelector(`[data-action="${focus}"]`)?.focus();
+  }
+  if (action === 'apply-draft' && previewStats(state.drafts[state.page].rows,state.choices[state.page]).pending) {
+    displayModal('Controversial tracks remain',`<div class="stack"><p>Transfer only selected tracks?</p>
+      <div class="form-actions"><button class="btn secondary" data-action="review-next">Disassemble</button>
+      <button class="btn primary" data-action="confirm-apply">Only selected</button></div></div>`);
+    return;
+  }
+  if (action === 'confirm-apply') modal.close();
+  if (['confirm-apply','apply-draft','resume-draft'].includes(action)) {
+    const page = state.page;
+    const draft = state.drafts[page];
+    state.drafts[page] = await call(`drafts/${draft.id}/${action === 'resume-draft' ? 'resume' : 'apply'}`, { choices: state.choices[page] });
+    if (action !== 'resume-draft') {
+      reviewState(page).bulk.clear();
+      savePreview(page);
+    }
+    await watchDraft(page);
+  }
+}
+async function withButton(button, run) {
+  if (!button) return run();
+  const pending = button.dataset.pending;
+  const label = button.textContent;
+  button.disabled = true;
+  if (pending) {
+    button.textContent = pending;
+    button.setAttribute('aria-busy', 'true');
+  }
+  try { return await run(); }
+  finally {
+    button.disabled = false;
+    if (pending) {
+      button.textContent = label;
+      button.removeAttribute('aria-busy');
+    }
+  }
+}
+document.addEventListener('click', event => {
+  const button = event.target.closest('button[data-action]');
+  if (!button) return;
+  void withButton(button, () => action(button)).catch(error => toast(error.message));
+});
+const more = document.querySelector('#more');
+document.addEventListener('click', e => { if (!e.target.closest('#more summary')) more.open = false; });
+document.addEventListener('keydown', e => { if (e.key === 'Escape') more.open = false; });
+window.addEventListener('hashchange', () => { if (state.status) fromHash(); });
+
+async function start() {
+  const params = new URLSearchParams(location.search);
+  state.status = await call('status');
+  state.demo = params.get('demo') === '1';
+  if (state.demo) state.status = await call('status');
+  if (!location.hash || location.hash === '#transfer') { state.loading = true; fromHash(); }
+  await Promise.all([refreshPlaylists(), refreshPairs(), refreshRecent()]);
+  state.loading = false;
+  fromHash();
+  for (const page of ['transfer', 'csv']) void restorePreview(page);
+  if (params.get('notice')) {
+    toast(params.get('notice'));
+    history.replaceState(null, '', modeUrl(false, 'settings'));
+  }
+  setInterval(async () => {
+    if (!['sync', 'transfer'].includes(state.page) || document.hidden) return;
+    try {
+      const previous = JSON.stringify(state.pairs);
+      const running = state.pairs.some(pair => pair.running);
+      state.pairs = await call('pairs');
+      if (previous !== JSON.stringify(state.pairs)) updatePairs();
+      if (running && !state.pairs.some(pair => pair.running)) {
+        await refreshPlaylists();
+        if (state.page === 'transfer' && !main.contains(document.activeElement)) render();
+      }
+    } catch { /* The next poll will retry. */ }
+  }, 2000);
+}
+start().catch(error => { main.innerHTML = notice(error.message, 'error'); });

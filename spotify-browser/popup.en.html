@@ -1,0 +1,28 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <title>Potok</title>
+  <style>
+    :root { color-scheme: dark; }
+    body { font: 14px/1.5 system-ui, sans-serif; width: 290px; margin: 18px; background: #181b20; color: #eef0f4; }
+    h1 { font-size: 18px; margin: 0 0 14px; }
+    input { width: 100%; box-sizing: border-box; padding: 8px; margin: 8px 0 12px; background: #12151a; color: #eef0f4; border: 1px solid #343a44; border-radius: 7px; }
+    button { font: inherit; font-weight: 600; background: #c1d5ff; color: #18253b; border: 0; border-radius: 7px; padding: 8px 11px; cursor: pointer; }
+    :focus-visible { outline: 2px solid #a5c3ff; outline-offset: 3px; }
+    #status:empty { display: none; }
+  </style>
+  <script type="module" src="popup.en.js"></script>
+</head>
+<body>
+  <nav><a href="popup.html?lang=ru">Русский</a> · <a href="popup.en.html?lang=en">English</a></nav><script src="language.js"></script>
+  <h1>Connect to Stream</h1>
+  <form id="pair">
+    <label for="code">Code from ”Connections”»</label>
+    <input id="code" required autocomplete="off" spellcheck="false">
+    <button>Link Spotify</button>
+    <button type="button" id="youtube">Upload public playlist to YouTube Music</button>
+  </form>
+  <p id="status" role="status"></p>
+</body>
+</html>
