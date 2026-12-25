@@ -30,6 +30,8 @@ async function start() {
   process.env.PYTHONDONTWRITEBYTECODE = '1';
   const python = join(process.resourcesPath,'python',mac?'bin/python3.13':'python.exe');
   process.env.POTOK_APPLE_PYTHON = process.env.POTOK_YTMUSIC_PYTHON = python;
+  const {installExtension} = await import(pathToFileURL(join(__dirname,'lib/extension-update.mjs')).href);
+  process.env.POTOK_EXTENSION_STATE = installExtension(join(__dirname,'spotify-browser'),local,app.getVersion());
   // Only reuse a running developer instance with the same frontend.
   const response = await fetch(origin+'/app.js',{signal:AbortSignal.timeout(1800)}).catch(()=>null);
   if (response) {
@@ -43,7 +45,7 @@ async function start() {
     ...(mac ? [{role:'appMenu'}] : []),
     {label:en?'Edit':'Правка',submenu:['undo','redo','separator','cut','copy','paste','selectAll'].map(role=>role==='separator'?{type:role}:{role})},
     {label:en?'Potok':'Поток',submenu:[
-      {label:en?'Show Chrome extension folder':'Папка расширения Chrome',click:()=>shell.showItemInFolder(join(__dirname,'spotify-browser'))},
+      {label:en?'Show Chrome extension folder':'Папка расширения Chrome',click:()=>shell.showItemInFolder(join(local,'spotify-browser'))},
       {label:en?'Reload':'Обновить',role:'reload'}, {label:en?'Close':'Закрыть',role:'close'}
     ]}
   ]));

@@ -71,6 +71,7 @@ const clients = Object.fromEntries(providers.map(provider => [provider, {
   live: makeProvider(provider, () => db.accounts[provider], account => { db.accounts[provider] = account; save(); }),
   demo: demoProvider(provider, () => db.demo, save),
 }]));
+let extensionVersion;
 const webSpotify = spotifyBrowser(() => db.spotifyBrowser, config => { db.spotifyBrowser = config; save(); }, () => db.accounts.spotify);
 const webYoutube = youtubeMusic(process.env.POTOK_YTMUSIC_PYTHON || resolve(root, '.data/ytmusic-venv/bin/python'),
   resolve(root, 'lib/youtube-music.py'), () => db.youtubeMusic?.headers);
@@ -660,7 +661,11 @@ const server = createServer(async (request, response) => {
       reject(browserOrigin && !/^chrome-extension:\/\/[a-p]{32}$/.test(browserOrigin), 'Запрос принимается только от расширения Потока.', 403);
       const token = request.headers.authorization;
       const body = await readJson(request);
-      if (path === '/bridge/spotify/hello') { webSpotify.hello(token); return json({ ok: true }); }
+      if (path === '/bridge/spotify/hello' || path === '/bridge/spotify/next') {
+        webSpotify.hello(token);
+        extensionVersion = typeof body.version === 'string' && /^\d+\.\d+\.\d+$/.test(body.version) ? body.version : null;
+        if (path.endsWith('/hello')) return json({ ok: true, version });
+      }
       if (path === '/bridge/spotify/next') return json({ job: await webSpotify.next(token) });
       if (path === '/bridge/spotify/result') { webSpotify.result(token, body); return json({ ok: true }); }
       if (path === '/bridge/spotify/progress') { webSpotify.progress(token, body); return json({ ok: true }); }
@@ -675,6 +680,8 @@ const server = createServer(async (request, response) => {
           : account ? { name: account.name, kind: account.kind } : null];
       })),
       youtubeApiConnected: !demo && Boolean(db.accounts.youtube),
+      extensionVersion: !demo && webSpotify.online() ? extensionVersion : null,
+      extensionState: process.env.POTOK_EXTENSION_STATE,
       spotifyBrowserOnline: !demo && webSpotify.online(),
     });
     if (method === 'GET' && path === '/api/playlists') {

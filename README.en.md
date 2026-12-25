@@ -4,17 +4,23 @@
 
 **Move playlists between Spotify and YouTube Music. Import Apple Music links and keep a CSV backup.**
 
-[![Release](https://img.shields.io/badge/Potok-v1.3.1-bda8ff?style=for-the-badge)](https://github.com/KirilsCode/potok-local/releases/tag/v1.3.1)
-[![macOS](https://img.shields.io/badge/macOS-Apple%20Silicon-242430?style=for-the-badge&logo=apple)](https://github.com/KirilsCode/potok-local/releases/download/v1.3.1/Potok-Mac-arm64.zip)
-[![Windows](https://img.shields.io/badge/Windows-x64-2266bb?style=for-the-badge)](https://github.com/KirilsCode/potok-local/releases/download/v1.3.1/Potok-Windows-x64.zip)
-[![Chrome](https://img.shields.io/badge/Chrome-Extension-24765b?style=for-the-badge&logo=googlechrome&logoColor=white)](https://github.com/KirilsCode/potok-local/releases/download/v1.3.1/Potok-Chrome.zip)
+[![Release](https://img.shields.io/badge/Potok-v1.4.0-bda8ff?style=for-the-badge)](https://github.com/KirilsCode/potok-local/releases/tag/v1.4.0)
+[![macOS](https://img.shields.io/badge/macOS-Apple%20Silicon-242430?style=for-the-badge&logo=apple)](https://github.com/KirilsCode/potok-local/releases/download/v1.4.0/Potok-Mac-arm64.zip)
+[![Windows](https://img.shields.io/badge/Windows-x64-2266bb?style=for-the-badge)](https://github.com/KirilsCode/potok-local/releases/download/v1.4.0/Potok-Windows-x64.zip)
+[![Chrome](https://img.shields.io/badge/Chrome-Extension-24765b?style=for-the-badge&logo=googlechrome&logoColor=white)](https://github.com/KirilsCode/potok-local/releases/download/v1.4.0/Potok-Chrome.zip)
 
 [Русский](README.md)　·　[Website](https://kirilscode.github.io/potok-local/en/)　·　[Quick start](https://kirilscode.github.io/potok-local/en/install.html)　·　[Privacy & limitations](https://kirilscode.github.io/potok-local/en/limitations.html)
 
 </div>
 
-> **[What’s new · 1.3.1](https://github.com/KirilsCode/potok-local/releases/tag/v1.3.1)**
-> Manual sync now retries missed tracks immediately. English guides include localized screenshots and setup diagrams.
+> **[What’s new · 1.4.0](https://github.com/KirilsCode/potok-local/releases/tag/v1.4.0)**
+> Choose the extension folder from the Potok menu once. Future app updates refresh the extension. Check its version and connection in Accounts.
+
+**Automatic extension updates**
+
+In the desktop app, choose Potok → Show Chrome extension folder. Open chrome://extensions, enable Developer mode and select that folder with Load unpacked. If switching folders, disable the old copy and pair once. Future app updates replace these files on launch. Standalone ZIPs require manual updates. Keep Developer mode on. If Chrome disables the extension, enable Developer mode and reload the extension.
+
+[Setup guide](https://kirilscode.github.io/potok-local/en/chrome.html)
 
 ![Transfer from Spotify to YouTube Music in demo mode](docs/en/transfer.png)
 

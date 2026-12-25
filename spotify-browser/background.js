@@ -5,6 +5,18 @@ const validId = id => typeof id === 'string' && /^[a-zA-Z0-9]{22}$/.test(id);
 let loop;
 let workTab;
 let activeJob;
+let importing = 0;
+const installedVersion = chrome.runtime.getManifest?.().version;
+async function reloadIfUpdated() {
+  if (!installedVersion || activeJob || importing) return false;
+  try {
+    const response = await fetch(chrome.runtime.getURL('manifest.json'), {cache:'no-store'});
+    const disk = await response.json();
+    if (disk.version === installedVersion || !/^\d+\.\d+\.\d+$/.test(disk.version) || activeJob || importing) return false;
+    chrome.runtime.reload();
+    return true;
+  } catch { return false; }
+}
 
 function parsePair(code) {
   let value;
@@ -147,12 +159,14 @@ export async function execute(job) {
 function listen() {
   if (loop) return;
   loop = (async () => {
+    if (await reloadIfUpdated()) return;
     const { potok } = await chrome.storage.local.get('potok');
     if (!potok) return;
     for (;;) {
+      if (await reloadIfUpdated()) return;
       const { potok: current } = await chrome.storage.local.get('potok');
       if (current?.token !== potok.token) return;
-      const { job } = await call(potok, 'next');
+      const { job } = await call(potok, 'next', { version: installedVersion });
       if (!job) {
         await closeWorkTab();
         continue;
@@ -172,7 +186,10 @@ function listen() {
 }
 
 chrome.runtime.onMessage.addListener((message, sender, respond) => {
-  if (message?.type === 'youtube-connect' && sender.url === chrome.runtime.getURL('popup.html')) {
+  const popup = !sender.tab && ['popup.html','popup.en.html'].some(file =>
+    sender.url?.split(/[?#]/)[0] === chrome.runtime.getURL(file));
+  if (message?.type === 'youtube-connect' && popup) {
+    importing++;
     void (async () => {
       const keepAlive = setInterval(() => { void chrome.runtime.getPlatformInfo().catch(() => {}); }, 20000);
       try {
@@ -184,7 +201,7 @@ chrome.runtime.onMessage.addListener((message, sender, respond) => {
       } catch (error) {
         await chrome.storage.local.set({ youtubeStatus: error.message || 'Ошибка подключения.' });
         respond({ error: error.message });
-      } finally { clearInterval(keepAlive); }
+      } finally { importing--; clearInterval(keepAlive); }
     })();
     return true;
   }
@@ -196,11 +213,11 @@ chrome.runtime.onMessage.addListener((message, sender, respond) => {
     void call(activeJob.config, 'progress', { id: activeJob.id, done: message.done, total: message.total }).catch(() => {});
     return;
   }
-  if (sender.url !== chrome.runtime.getURL('popup.html') || message?.type !== 'pair') return;
+  if (!popup || message?.type !== 'pair') return;
   void (async () => {
     try {
       const config = parsePair(message.code);
-      await call(config, 'hello');
+      await call(config, 'hello', { version: installedVersion });
       await chrome.storage.local.set({ potok: config });
       await chrome.alarms.create('potok-poll', { periodInMinutes: 0.5 });
       listen();

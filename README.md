@@ -4,17 +4,23 @@
 
 **Переносите плейлисты между Spotify и YouTube Music. Импортируйте ссылки Apple Music и сохраняйте копии в CSV.**
 
-[![Release](https://img.shields.io/badge/Potok-v1.3.1-bda8ff?style=for-the-badge)](https://github.com/KirilsCode/potok-local/releases/tag/v1.3.1)
-[![macOS](https://img.shields.io/badge/macOS-Apple%20Silicon-242430?style=for-the-badge&logo=apple)](https://github.com/KirilsCode/potok-local/releases/download/v1.3.1/Potok-Mac-arm64.zip)
-[![Windows](https://img.shields.io/badge/Windows-x64-2266bb?style=for-the-badge)](https://github.com/KirilsCode/potok-local/releases/download/v1.3.1/Potok-Windows-x64.zip)
-[![Chrome](https://img.shields.io/badge/Chrome-Extension-24765b?style=for-the-badge&logo=googlechrome&logoColor=white)](https://github.com/KirilsCode/potok-local/releases/download/v1.3.1/Potok-Chrome.zip)
+[![Release](https://img.shields.io/badge/Potok-v1.4.0-bda8ff?style=for-the-badge)](https://github.com/KirilsCode/potok-local/releases/tag/v1.4.0)
+[![macOS](https://img.shields.io/badge/macOS-Apple%20Silicon-242430?style=for-the-badge&logo=apple)](https://github.com/KirilsCode/potok-local/releases/download/v1.4.0/Potok-Mac-arm64.zip)
+[![Windows](https://img.shields.io/badge/Windows-x64-2266bb?style=for-the-badge)](https://github.com/KirilsCode/potok-local/releases/download/v1.4.0/Potok-Windows-x64.zip)
+[![Chrome](https://img.shields.io/badge/Chrome-Extension-24765b?style=for-the-badge&logo=googlechrome&logoColor=white)](https://github.com/KirilsCode/potok-local/releases/download/v1.4.0/Potok-Chrome.zip)
 
 [English](README.en.md)　·　[Сайт](https://kirilscode.github.io/potok-local/)　·　[Быстрый старт](https://kirilscode.github.io/potok-local/install.html)　·　[Данные и ограничения](https://kirilscode.github.io/potok-local/limitations.html)
 
 </div>
 
-> **[Что нового · 1.3.1](https://github.com/KirilsCode/potok-local/releases/tag/v1.3.1)**
-> Ручная синхронизация сразу повторяет поиск пропущенных треков. В английской справке обновлены снимки и схемы подключения.
+> **[Что нового · 1.4.0](https://github.com/KirilsCode/potok-local/releases/tag/v1.4.0)**
+> Один раз загрузите папку расширения из меню «Поток». При следующих обновлениях приложения расширение обновится вместе с ним. Версия и статус видны в подключениях.
+
+**Автообновление расширения**
+
+В приложении откройте «Поток → Папка расширения Chrome». На странице chrome://extensions включите режим разработчика и загрузите эту папку через «Загрузить распакованное расширение». При переходе со старой папки отключите предыдущую копию и один раз повторите подключение. При следующих запусках обновлённого приложения файлы заменяются автоматически. Отдельный ZIP обновляется вручную. Оставьте режим разработчика включённым. Если Chrome отключит расширение, включите этот режим и перезагрузите расширение.
+
+[Инструкция со снимками](https://kirilscode.github.io/potok-local/chrome.html)
 
 ![Перенос из Spotify в YouTube Music в деморежиме](docs/transfer.png)
 

@@ -238,11 +238,21 @@ function youtubeMusicSettings(account) {
   return `<div class="account-actions"><button type="button" class="btn ${browser ? 'secondary' : 'primary'}" data-action="youtube-music-connect">${browser ? 'Refresh session' : 'Connect via Chrome'}</button>
     ${browser && state.status.youtubeApiConnected ? '<button type="button" class="btn text" data-action="youtube-music-use-api">Switch to API</button>' : ''}</div>`;
 }
+function extensionStatus(status) {
+  const version = status.extensionVersion;
+  const update = ['retained','failed'].includes(status.extensionState)
+    ? 'Update failed. Check the extension folder.'
+    : !status.spotifyBrowserOnline ? 'Offline'
+    : version === status.version ? 'Connected · Up to date'
+    : 'Connected · Check the extension folder';
+  return 'Potok ' + status.version + ' · Chrome ' + (version || '—') + ' · ' + update;
+}
 function spotifyBrowserSettings(account) {
   const code = state.spotifyBrowserCode;
   const connected = account?.kind === 'browser';
   return `<div class="stack">
     <div class="account-actions"><button type="button" class="btn secondary" data-action="premium">Spotify Premium</button><a class="muted-link" href="#guides/premium">How to connect</a></div>
+    ${state.demo ? '' : '<div class="meta" role="status" id="extension-state">' + esc(extensionStatus(state.status)) + '</div><a class="muted-link" href="#guides/chrome">Set up automatic updates</a>'}
     ${connected ? spotifyPlaylistForm() : ''}
     <div class="account-actions"><button type="button" class="btn ${connected ? 'text' : 'primary'}" data-action="spotify-browser-start">${connected ? 'New extension code' : 'Get connection code'}</button>
       ${code ? '<button type="button" class="btn secondary" data-action="spotify-browser-connect" data-pending="Checking Spotify…">Check connection</button>' : ''}</div>
@@ -258,7 +268,7 @@ function guidesPage() {
       <li>Open <a href="#settings">Accounts</a>. For Spotify Free, connect <a href="#guides/chrome">Chrome extension</a>. For Spotify Premium you can use <a href="#guides/premium">Client ID</a>.</li>
       <li>Open <a href="#guides/transfer">first transfer</a>. It’s convenient to take a short playlist to check.</li></ol>`],
     ['chrome', 'Chrome extension', `<ol>
-      <li>Unpack Potok-Chrome.zip to a permanent folder. Find the folder inside spotify-browser with file manifest.json.</li>
+      <li>In the desktop app, choose Potok → Show Chrome extension folder. Open chrome://extensions, enable Developer mode and select that folder with Load unpacked. If switching folders, disable the old copy and pair once. Future app updates replace these files on launch. Standalone ZIPs require manual updates. Keep Developer mode on. If Chrome disables the extension, enable Developer mode and reload the extension.</li>
       <li>Open <code>chrome://extensions</code> in Chrome. Enable ”Developer Mode” at the top right.</li>
       <li>Click ”Load unpacked extension” and select the folder with manifest.json.</li>
       <li>Pin Potok to the extensions menu and open it. Go to connection <a href="#guides/spotify">Spotify Free</a> or <a href="#guides/youtube">YouTube Music</a>.</li></ol>`],
@@ -1045,6 +1055,11 @@ async function start() {
     history.replaceState(null, '', modeUrl(false, 'settings'));
   }
   setInterval(async () => {
+    const badge = document.getElementById('extension-state');
+    if (badge && !document.hidden) {
+      try { badge.textContent = extensionStatus(await call('status')); }
+      catch { badge.textContent = 'Connection lost'; }
+    }
     if (!['sync', 'transfer'].includes(state.page) || document.hidden) return;
     try {
       const previous = JSON.stringify(state.pairs);

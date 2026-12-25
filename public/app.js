@@ -238,11 +238,21 @@ function youtubeMusicSettings(account) {
   return `<div class="account-actions"><button type="button" class="btn ${browser ? 'secondary' : 'primary'}" data-action="youtube-music-connect">${browser ? 'Обновить сессию' : 'Подключить через Chrome'}</button>
     ${browser && state.status.youtubeApiConnected ? '<button type="button" class="btn text" data-action="youtube-music-use-api">Переключиться на API</button>' : ''}</div>`;
 }
+function extensionStatus(status) {
+  const version = status.extensionVersion;
+  const update = ['retained','failed'].includes(status.extensionState)
+    ? 'Не удалось обновить файлы. Проверьте папку расширения.'
+    : !status.spotifyBrowserOnline ? 'Нет связи'
+    : version === status.version ? 'Подключено · Актуальная версия'
+    : 'Подключено · Проверьте папку расширения';
+  return 'Potok ' + status.version + ' · Chrome ' + (version || '—') + ' · ' + update;
+}
 function spotifyBrowserSettings(account) {
   const code = state.spotifyBrowserCode;
   const connected = account?.kind === 'browser';
   return `<div class="stack">
     <div class="account-actions"><button type="button" class="btn secondary" data-action="premium">Spotify Premium</button><a class="muted-link" href="#guides/premium">Как подключить</a></div>
+    ${state.demo ? '' : '<div class="meta" role="status" id="extension-state">' + esc(extensionStatus(state.status)) + '</div><a class="muted-link" href="#guides/chrome">Настроить автообновление</a>'}
     ${connected ? spotifyPlaylistForm() : ''}
     <div class="account-actions"><button type="button" class="btn ${connected ? 'text' : 'primary'}" data-action="spotify-browser-start">${connected ? 'Новый код расширения' : 'Получить код подключения'}</button>
       ${code ? '<button type="button" class="btn secondary" data-action="spotify-browser-connect" data-pending="Проверяем Spotify…">Проверить подключение</button>' : ''}</div>
@@ -258,7 +268,7 @@ function guidesPage() {
       <li>Откройте <a href="#settings">Аккаунты</a>. Для Spotify Free подключите <a href="#guides/chrome">расширение Chrome</a>. Для Spotify Premium можно использовать <a href="#guides/premium">Client ID</a>.</li>
       <li>Откройте <a href="#guides/transfer">первый перенос</a>. Для проверки удобно взять короткий плейлист.</li></ol>`],
     ['chrome', 'Расширение Chrome', `<ol>
-      <li>Распакуйте Potok-Chrome.zip в постоянную папку. Внутри найдите папку spotify-browser с файлом manifest.json.</li>
+      <li>В приложении откройте «Поток → Папка расширения Chrome». На странице chrome://extensions включите режим разработчика и загрузите эту папку через «Загрузить распакованное расширение». При переходе со старой папки отключите предыдущую копию и один раз повторите подключение. При следующих запусках обновлённого приложения файлы заменяются автоматически. Отдельный ZIP обновляется вручную. Оставьте режим разработчика включённым. Если Chrome отключит расширение, включите этот режим и перезагрузите расширение.</li>
       <li>Откройте <code>chrome://extensions</code> в Chrome. Включите «Режим разработчика» вверху справа.</li>
       <li>Нажмите «Загрузить распакованное расширение» и выберите папку с manifest.json.</li>
       <li>Закрепите «Поток» в меню расширений и откройте его. Перейдите к подключению <a href="#guides/spotify">Spotify Free</a> или <a href="#guides/youtube">YouTube Music</a>.</li></ol>`],
@@ -1044,6 +1054,11 @@ async function start() {
     history.replaceState(null, '', modeUrl(false, 'settings'));
   }
   setInterval(async () => {
+    const badge = document.getElementById('extension-state');
+    if (badge && !document.hidden) {
+      try { badge.textContent = extensionStatus(await call('status')); }
+      catch { badge.textContent = 'Связь потеряна'; }
+    }
     if (!['sync', 'transfer'].includes(state.page) || document.hidden) return;
     try {
       const previous = JSON.stringify(state.pairs);
