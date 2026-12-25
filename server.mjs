@@ -10,11 +10,14 @@ import { defaultDemo, demoProvider } from './lib/demo.mjs';
 import { readWithRetry, appendTracks, primeSearches, resolveTrack, summarize, validateName } from './lib/operations.mjs';
 import { spotifyBrowser } from './lib/spotify-browser.mjs';
 import { youtubeMusic } from './lib/youtube-music.mjs';
+import { youtubePairing } from './lib/youtube-pairing.mjs';
 
 const root = dirname(fileURLToPath(import.meta.url));
+const version = JSON.parse(readFileSync(resolve(root, "package.json"), "utf8")).version;
 const port = Number(process.env.PORT || 4317);
 if (!Number.isInteger(port) || port < 1 || port > 65535) throw new Error('Проверьте PORT в .env.');
 const origin = `http://127.0.0.1:${port}`;
+const youtubePair = youtubePairing(origin);
 const dataDir = resolve(process.env.POTOK_DATA_DIR || resolve(root, '.data'));
 const dataFile = resolve(dataDir, 'state.json');
 const day = 86_400_000;
@@ -500,7 +503,8 @@ async function playlistsFor(provider,demo) {
   }
   return (await fallback.playlists()).map(item=>({...item,writable:false,backup:true}));
 }
-async function sourcePlaylist(job, provider, id, demo) {
+async function sourcePlaylist(job, provider, id, demo, allowPartial = false) {
+  let partial;
   if (provider === 'apple') {
     reportProgress(job, 'reading', provider);
     return applePlaylist(id, (done, total) => reportProgress(job, 'reading', provider, done, total));
@@ -508,14 +512,26 @@ async function sourcePlaylist(job, provider, id, demo) {
   const load = async client => {
     const playlist = await availablePlaylist(provider, id, demo, false, client);
     const tracks = await readTracks(job, provider, playlist, demo, client);
-    if (playlist.count > tracks.length) throw new AppError('Получена только часть плейлиста. Повторите чтение.',502);
+    if (playlist.count > tracks.length) {
+      if (allowPartial && provider === 'youtube' && tracks.length && tracks.length > (partial?.tracks.length || 0))
+        partial = {name:playlist.name, tracks, expected:playlist.count};
+      throw new AppError(`Получено ${tracks.length} из ${playlist.count} треков. Повторите чтение.`,502);
+    }
     return { name: playlist.name, tracks };
   };
   try { return await load(api(provider,demo)); }
   catch (error) {
     const backup = provider === 'youtube' && backupYouTube(demo);
-    if (!backup || ![401,404,502,503,504].includes(error.status)) throw error;
-    const result = await load(backup);
+    if (!backup || ![401,404,502,503,504].includes(error.status)) {
+      if (partial) return partial;
+      throw error;
+    }
+    let result;
+    try { result = await load(backup); }
+    catch (failure) {
+      if (partial) return partial;
+      throw failure;
+    }
     job.progress.via = 'youtube-data-api';
     return result;
   }
@@ -523,15 +539,17 @@ async function sourcePlaylist(job, provider, id, demo) {
 async function exportPlaylist(job) {
   const { provider, playlistId, demo } = job;
   reportProgress(job, 'validating', provider);
-  const { name, tracks } = await sourcePlaylist(job, provider, playlistId, demo);
-  job.name = name;
+  const { name, tracks, expected } = await sourcePlaylist(job, provider, playlistId, demo, Boolean(job.id));
+  job.expected = expected;
+  job.name = expected ? name + ' — ' + tracks.length + ' из ' + expected : name;
   job.count = tracks.length;
+  job.unavailable = tracks.filter(t=>t.unavailable).length;
   job.readVia = job.progress.via;
   reportProgress(job, 'formatting');
   return encodeCsv(tracks, provider);
 }
-function exportView({ id, name, progress, running, error, readVia, count }) {
-  return { id, name, progress, running, error, readVia, count };
+function exportView({ id, name, progress, running, error, readVia, count, expected, unavailable }) {
+  return { id, name, progress, running, error, readVia, count, expected, unavailable };
 }
 function startExport(provider, playlistId, demo) {
   const job = { id: randomUUID(), provider, playlistId, demo, account: accountFor(provider)?.userId, running: true };
@@ -578,6 +596,10 @@ const server = createServer(async (request, response) => {
       return send(response, 303, '', 'text/plain', { Location: `/?demo=0&notice=${encodeURIComponent(message)}#settings` });
     }
     const json = (body, status = 200) => send(response, status, body);
+    if (method === 'POST' && path === '/bridge/youtube/import') {
+      reject(!/^chrome-extension:\/\/[a-p]{32}$/.test(request.headers.origin || ''), 'Нужно расширение Потока.', 403);
+      return json(youtubePair.consume(request.headers.authorization, await readJson(request)));
+    }
     if (method === 'POST' && path.startsWith('/bridge/spotify/')) {
       const browserOrigin = request.headers.origin;
       reject(browserOrigin && !/^chrome-extension:\/\/[a-p]{32}$/.test(browserOrigin), 'Запрос принимается только от расширения Потока.', 403);
@@ -590,6 +612,7 @@ const server = createServer(async (request, response) => {
       throw new AppError('Маршрут не найден.', 404);
     }
     if (method === 'GET' && path === '/api/status') return json({
+      version,
       configured: Object.fromEntries(providers.map(provider => [provider, configured(provider)])),
       accounts: Object.fromEntries(providers.map(provider => {
         const account = accountFor(provider);
@@ -645,6 +668,8 @@ const server = createServer(async (request, response) => {
       }
       if (section === 'youtube-music' && !demo) {
         reject(active.has(false), 'Дождитесь завершения текущей операции.', 409);
+        if (id === 'pair') return json(youtubePair.start());
+        if (id === 'take') return json(youtubePair.take(body.id));
         if (id === 'connect') {
           reject(typeof body.copied !== 'string' || Buffer.byteLength(body.copied) > 100_000, 'Вставьте запрос browse из Chrome.');
           const account = await webYoutube.connect(body.copied);
@@ -680,7 +705,7 @@ const server = createServer(async (request, response) => {
         }
         throw new AppError('Маршрут не найден.', 404);
       }
-      if (section === 'connect' && !demo) return json({ url: authorize(providerKey(id), origin) });
+      if (section === 'connect' && !demo) return json({ url: authorize(providerKey(id), origin, body.clientId) });
       if (section === 'disconnect' && !demo) {
         reject(active.has(false), 'Дождитесь завершения текущей операции.', 409);
         delete db.accounts[providerKey(id)];

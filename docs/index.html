@@ -1,15 +1,30 @@
 <!doctype html>
-<html lang="ru"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Поток — перенос музыки</title><style>
-*{box-sizing:border-box}body{margin:0;background:#111116;color:#f5f2fc;font:16px/1.6 system-ui,sans-serif}main{max-width:920px;margin:auto;padding:64px 24px}h1{font-size:clamp(42px,8vw,82px);letter-spacing:-.06em;line-height:1;margin:24px 0}h2{font-size:25px;margin-top:0}p,li{color:#c3bfce}a{color:#c5b3ff} .tag{color:#c5b3ff;font-weight:650} .hero{font-size:22px;max-width:650px}.buttons{display:flex;gap:12px;flex-wrap:wrap;margin:28px 0 42px}.buttons a{background:#bda8ff;color:#201631;padding:12px 20px;text-decoration:none;border-radius:12px;font-weight:650}.grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(240px,1fr));gap:16px}section{border:1px solid #34313e;background:#1a1921;border-radius:18px;padding:24px;margin-bottom:16px}footer{margin-top:32px;color:#a49eb3}ul,ol{padding-left:22px}
-</style></head><body><main>
-<div class="tag">POTOK · LOCAL MUSIC TRANSFER</div>
-<h1>Поток</h1><p class="hero">Переносите плейлисты между музыкальными сервисами, проверяйте совпадения и сохраняйте списки в CSV.</p>
-<div class="buttons"><a href="../../releases/latest" id="download">Скачать приложение</a><a href="../../" id="source">Исходный код</a><a href="guide.html">Полный гайд</a></div>
-<div class="grid"><section><h2>Платформы</h2><p>Spotify, YouTube Music, Apple Music по публичной ссылке и CSV.</p></section><section><h2>Возможности</h2><ul><li>Проверка совпадений</li><li>Ручной выбор версий</li><li>История и прогресс</li><li>Локальная синхронизация</li></ul></section></div>
-<section><h2>Что потребуется</h2><p>Mac с Apple Silicon или Windows x64. Для браузерных подключений нужен Google Chrome. Spotify Free использует расширение, YouTube Music — подключённую сессию. Для публичной ссылки Apple Music подписка не нужна.</p></section>
-<section><h2>Как начать</h2><ol><li>Скачайте архив из Releases и распакуйте его.</li><li>Откройте приложение и подключите нужные аккаунты через меню.</li><li>Выберите источник, плейлист и назначение.</li><li>Проверьте спорные совпадения и подтвердите перенос.</li></ol></section>
-<section><h2>Локальная работа</h2><p>История и сессии хранятся на устройстве. Для чтения, поиска и записи требуется доступ к музыкальным платформам. Браузерные интеграции могут меняться. При сбое можно сохранить CSV и продолжить позже.</p></section>
-<section><h2>Подробная инструкция</h2><p>Установка на Mac и Windows, расширение Chrome, подключение YouTube Music, перенос, CSV и решение ошибок.</p><a href="guide.html">Читать гайд</a></section>
-<footer>Поток · открытый исходный код</footer>
-<script src="links.js"></script>
+<html lang="ru"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Поток — перенос плейлистов для macOS и Windows</title>
+<style>
+*{box-sizing:border-box}body{margin:0;background:#101014;color:#f5f4fc;font:16px/1.6 system-ui,sans-serif}
+main{width:min(1080px,91%);margin:auto}a{color:#c3afff;text-decoration:none}a:hover{text-decoration:underline}
+nav,footer,.actions{display:flex;align-items:center;gap:22px;flex-wrap:wrap}nav,footer{padding:24px 0;border-bottom:1px solid #ffffff20}nav b{margin-right:auto;font-size:24px;letter-spacing:-1px}i{color:#bca5ff}
+header{padding:clamp(44px,7vw,100px) 0 52px;text-align:center}small{color:#c1abff;font-weight:600;letter-spacing:.05em}
+h1,h2{line-height:1.07;letter-spacing:-.05em;margin:20px auto}h1{font-size:clamp(40px,6.8vw,82px);max-width:920px}h2{font-size:32px}p,footer{color:#bdbbc9}
+header p{max-width:620px;margin:22px auto 30px;font-size:19px}.actions{justify-content:center;gap:12px}.actions a{padding:12px 19px;border:1px solid #ffffff32;border-radius:12px;font-weight:650}.actions a:first-child{color:#211938;background:#c0aaff}
+figure{margin:0 0 44px;background:linear-gradient(125deg,#d4caff,#9074e6 52%,#483a75);padding:5%;border-radius:24px}
+img{display:block;width:100%;border-radius:12px;box-shadow:0 14px 36px #160e3640}article{display:grid;grid-template-columns:1fr 1.45fr;gap:6%;align-items:center;padding:44px 0;border-bottom:1px solid #ffffff20}
+article img{border:1px solid #ffffff20}footer{justify-content:space-between;font-size:14px}
+@media(max-width:720px){article{display:block;padding:28px 0}article img{margin-top:24px}nav{gap:12px}nav a{font-size:14px}.actions a{width:100%}}
+</style></head>
+<body><main>
+<nav><b>Поток<i>.</i></b><a href="guide.html">Инструкция</a><a id="source" href="https://github.com/KirilsCode/potok-local">GitHub</a></nav>
+<header><small>ВЕРСИЯ 1.2.0 · macOS И WINDOWS</small>
+<h1>Ваши плейлисты<br>на другой платформе</h1>
+<p>Переносите музыку между Spotify и YouTube Music. Добавляйте публичные плейлисты Apple Music по ссылке и проверяйте совпадения перед записью.</p>
+<div class="actions"><a href="https://github.com/KirilsCode/potok-local/releases/download/v1.2.0/Potok-Mac-arm64.zip">Скачать для Mac · Apple Silicon</a>
+<a href="https://github.com/KirilsCode/potok-local/releases/download/v1.2.0/Potok-Windows-x64.zip">Windows · x64</a>
+<a href="https://github.com/KirilsCode/potok-local/releases/download/v1.2.0/Potok-Chrome.zip">Расширение Chrome</a></div></header>
+<figure><a href="transfer.png"><img src="transfer.png" alt="Перенос демоплейлиста Ночное радио из Spotify в YouTube Music"></a></figure>
+<article><div><small>01 / ЭКСПОРТ</small><h2>Сохраните список в CSV</h2><p>Файл хранит названия, исполнителей и ссылки. Некоторые записи могут быть недоступны из-за региона, лицензий или удаления. Перед переносом сверьте количество треков.</p><a href="guide.html#csv">Импорт и экспорт CSV →</a></div><a href="csv.png"><img src="csv.png" alt="Формы экспорта и импорта CSV"></a></article>
+<article><div><small>02 / СИНХРОНИЗАЦИЯ</small><h2>Свяжите два плейлиста</h2><p>Выберите направление и расписание. Для автоматической синхронизации оставьте приложение открытым. Настройки и история хранятся на компьютере.</p><a href="guide.html#sync">Настроить синхронизацию →</a></div><a href="sync.png"><img src="sync.png" alt="Две связки демоплейлистов и расписание"></a></article>
+<section><h2>С чего начать</h2><p>Для Spotify Free установите расширение Chrome. Для Spotify Premium можно использовать собственный Client ID. Подключение Premium пока проверено только на имитации ответов API.</p>
+<p>Сборка Mac без нотариального заверения Apple. Архив Windows проверен без запуска на Windows.</p><a href="guide.html#install">Установка</a> · <a href="guide.html#spotify">Spotify</a> · <a href="guide.html#youtube">YouTube Music</a></section>
+<footer>Поток · демонстрационные плейлисты на снимках<a id="download" href="https://github.com/KirilsCode/potok-local/releases/latest">Все файлы релиза</a></footer>
 </main></body></html>

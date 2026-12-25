@@ -2,6 +2,7 @@
 from pathlib import Path
 import hashlib, json, shutil, subprocess, plistlib, zipfile
 run=lambda *args: subprocess.run(args,check=True)
+version=json.loads(Path('package.json').read_text())['version']
 out=Path('dist')
 out.mkdir(exist_ok=True)
 build=Path('.build')
@@ -30,7 +31,7 @@ for key,(platform,digest) in checks.items():
         plist=bundle/'Contents/Info.plist'
         info=plistlib.loads(plist.read_bytes())
         info.update(CFBundleDisplayName='Поток',CFBundleName='Potok',CFBundleIdentifier='app.potok.transfer',
-                    CFBundleShortVersionString='1.0.0',CFBundleVersion='100',LSApplicationCategoryType='public.app-category.music')
+                    CFBundleShortVersionString=version,CFBundleVersion=version,LSApplicationCategoryType='public.app-category.music')
         info.pop('ElectronAsarIntegrity',None)
         plist.write_bytes(plistlib.dumps(info))
         for filename in ['LICENSE','LICENSES.chromium.html']: shutil.copy2(temp/filename,resources)
@@ -46,7 +47,7 @@ for key,(platform,digest) in checks.items():
                 (app/folder).mkdir(exist_ok=True)
                 shutil.copy2(file,app/file)
     for file in ['desktop/main.cjs','server.mjs']: shutil.copy2(file,app)
-    (app/'package.json').write_text(json.dumps(dict(name='potok',productName='Potok',main='main.cjs',version='1.0.0',type='module')))
+    (app/'package.json').write_text(json.dumps(dict(name='potok',productName='Potok',main='main.cjs',version=version,type='module')))
     if mac:
         run('codesign','--force','--deep','--sign','-',bundle)
         run('codesign','--verify','--deep','--strict',bundle)

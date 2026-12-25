@@ -75,7 +75,8 @@ async function checkRead({ hiddenList }) {
     if (target.endsWith('/result')) result.resolve();
     return Response.json({ ok: true });
   };
-  runInNewContext(source.replace('export async function execute', 'async function execute'), {
+  runInNewContext(source.replace("import { connectYoutube } from './youtube-connect.js';", 'const connectYoutube = () => {};')
+    .replace('export async function execute', 'async function execute'), {
     chrome, fetch, URL, AbortSignal, setTimeout, clearTimeout, setInterval, clearInterval,
   });
   const timeout = setTimeout(() => result.reject(new Error('Worker did not report the result')), 1000);

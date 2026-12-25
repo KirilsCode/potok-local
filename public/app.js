@@ -67,6 +67,7 @@ function connectionsHint(...providers) {
     ? `<p class="notice">Подключите ${missing.map(provider => names[provider]).join(' и ')} в разделе <a href="#settings">«Аккаунты»</a>.</p>` : '');
 }
 function renderNavigation() {
+  document.querySelector('#app-version').textContent = state.status?.version ? 'v' + state.status.version : '';
   document.querySelector('#mode').innerHTML = `<a class="mode" href="${modeUrl(!state.demo, state.demo ? 'settings' : state.page)}">${state.demo ? 'Выйти из демо' : 'Демо'}</a>`;
   for (const link of document.querySelectorAll('.tools a')) {
     if (link.hash === '#' + state.page) link.setAttribute('aria-current', 'page');
@@ -145,7 +146,7 @@ function transferPage() {
     <div class="picker" role="group" aria-label="Куда">${Object.entries(targets).map(([key,name])=>`<button type="button" class="service" data-action="service" data-field="dest" data-id="${key}" aria-pressed="${key===id}">${name}</button>`).join('')}</div>` : '';
   if (target && id==='csv') return shell(prompt,`<form class="panel stack" data-form="export">${header}
     <input type="hidden" name="source" value="${f.source}"><input type="hidden" name="sourceId" value="${esc(f.sourceId)}">
-    <div id="export-progress">${exportProgress()}</div>
+    <p class="meta">Из-за региональных ограничений, удаления или изменения лицензий часть треков может отсутствовать в CSV.</p><div id="export-progress">${exportProgress()}</div>
     <div class="form-actions split">${back}<button type="submit" class="btn primary"${state.exportJob?.running?' disabled':''}>Скачать CSV</button></div></form>`);
   if (state.loading && !apple && id !== 'csv') return shell(prompt,operationProgress(null,'Загружаем плейлисты'));
   const ytLink = id==='youtube' && state.status.accounts.youtube?.kind==='browser';
@@ -173,7 +174,7 @@ function csvPage() {
     ${connectionsHint(form.source)}${select('source', 'Сервис', options(sources, form.source))}
     ${form.source === 'apple' ? appleInput(form) : select('sourceId', 'Плейлист', listOptions(form.source, form.sourceId, 'Выберите плейлист'), true)}
     <button class="btn primary"${!readyProvider(form.source) || state.exportJob?.running ? ' disabled' : ''}>Скачать CSV</button></form>
-    <div id="export-progress">${exportProgress()}</div></section>
+    <p class="meta">Из-за региональных ограничений, удаления или изменения лицензий часть треков может отсутствовать в CSV.</p><div id="export-progress">${exportProgress()}</div></section>
     <section class="panel" id="csv-import"><div class="panel-heading"><h2>Импорт</h2></div><form class="stack" data-form="import">
     ${connectionsHint(form.dest)}<label class="file-box"><span id="file-name">${esc(form.file?.name || 'Выбрать CSV')}</span><input type="file" name="file" accept=".csv,text/csv,text/tab-separated-values" aria-label="Выбрать CSV"></label>
     ${select('dest', 'Куда', options(names, form.dest))}${select('targetId', 'Плейлист', listOptions(form.dest, form.targetId, 'Создать плейлист', true))}
@@ -187,7 +188,9 @@ function exportProgress() {
   if (!job) return '';
   if (job.running) return operationProgress(job.progress, 'Запускаем экспорт');
   if (job.error) return notice(job.error, 'error');
-  return `<p class="meta" role="status">CSV готов${job.count ? ` · ${job.count} треков` : ''}. <a class="muted-link" href="/api/exports/${esc(job.id)}/file?demo=${Number(state.demo)}" download>Скачать ещё раз</a></p>`;
+  if (job.expected) return `<p class="meta" role="status">${esc(job.name)}. Сервис не вернул остальные треки. Возможны ограничения региона, изменения лицензий или удаление записей.</p>
+    <a class="muted-link" href="/api/exports/${esc(job.id)}/file?demo=${Number(state.demo)}" download>Скачать доступные треки (${job.count})</a>`;
+  return `<p class="meta" role="status">CSV готов${job.unavailable ? ` · недоступных позиций: ${job.unavailable} (возможны региональные ограничения или удаление)` : ''}${job.count ? ` · ${job.count} треков` : ''}. <a class="muted-link" href="/api/exports/${esc(job.id)}/file?demo=${Number(state.demo)}" download>Скачать ещё раз</a></p>`;
 }
 function updateExportProgress() {
   const slot = document.querySelector('#export-progress');
@@ -225,7 +228,7 @@ function settingsPage() {
         ${state.demo ? '' : `<a class="muted-link" href="#guides/${provider}">Гайд<span class="visually-hidden"> · ${names[provider]}</span></a>`}</div>
         ${state.errors[provider] ? notice(state.errors[provider], 'error') : ''}
         ${state.demo ? '' : provider === 'spotify' ? spotifyBrowserSettings(account) : youtubeMusicSettings(account)}
-        ${state.demo ? '' : `<div class="account-actions">${state.status.configured[provider] && (provider === 'spotify' || !browser)
+        ${state.demo ? '' : `<div class="account-actions">${state.status.configured[provider] && provider === 'youtube' && !browser
           ? `<button type="button" class="btn text" data-action="connect" data-id="${provider}">Подключить через API</button>` : ''}${account ? `<button type="button" class="btn text" data-action="disconnect" data-id="${provider}">Отключить</button>` : ''}</div>`}
       </section>`;
     }).join('')}</div>`;
@@ -238,7 +241,9 @@ function youtubeMusicSettings(account) {
 function spotifyBrowserSettings(account) {
   const code = state.spotifyBrowserCode;
   const connected = account?.kind === 'browser';
-  return `<div class="stack">${connected ? spotifyPlaylistForm() : ''}
+  return `<div class="stack">
+    <div class="account-actions"><button type="button" class="btn secondary" data-action="premium">Spotify Premium</button><a class="muted-link" href="#guides/premium">Как подключить</a></div>
+    ${connected ? spotifyPlaylistForm() : ''}
     <div class="account-actions"><button type="button" class="btn ${connected ? 'text' : 'primary'}" data-action="spotify-browser-start">${connected ? 'Новый код расширения' : 'Получить код подключения'}</button>
       ${code ? '<button type="button" class="btn secondary" data-action="spotify-browser-connect" data-pending="Проверяем Spotify…">Проверить подключение</button>' : ''}</div>
     ${code ? `<label class="field">Код для расширения<input type="text" autocomplete="off" readonly value="${esc(code)}"></label>` : ''}</div>`;
@@ -249,21 +254,30 @@ function spotifyPlaylistForm(field = '') {
 function guidesPage() {
   const guides = [
     ['youtube', 'Сессия YouTube Music', `
+      <h3>Из открытого плейлиста</h3>
+      <p>Установите расширение из папки spotify-browser. В «Аккаунтах» выберите YouTube Music → «Импорт открытого плейлиста». Откройте нужный плейлист в Chrome, вставьте код в расширение и передайте список. Вернитесь в Поток для скачивания CSV или переноса в Spotify. Для записи в YouTube Music используйте ручное подключение или API.</p>
+      <h3>Вручную</h3>
       <ol>
         <li>Откройте ${external('https://music.youtube.com/library', 'библиотеку YouTube Music')} в Chrome под нужным аккаунтом.</li>
         <li>Откройте DevTools сочетанием <kbd>⌘⌥I</kbd> на Mac или <kbd>Ctrl+Shift+I</kbd> на Windows. Перейдите в <strong>Network</strong>, введите <code>browse</code> в фильтре и обновите библиотеку.</li>
         <li>Нажмите правой кнопкой на строку <code>browse</code> со статусом <code>200</code>. Выберите <strong>Copy</strong>, затем <strong>Copy as fetch (Node.js)</strong>.</li>
-        <li>Откройте <a href="#settings">«Аккаунты»</a> и нажмите <strong>Подключить через Chrome</strong> или <strong>Обновить сессию</strong>. Вставьте запрос и нажмите <strong>Подключить</strong>.</li>
+        <li>В <a href="#settings">«Аккаунтах»</a> выберите подключение YouTube Music, затем <strong>Ввести запрос вручную</strong>. Вставьте запрос и нажмите <strong>Подключить</strong>.</li>
       </ol>
       <p>Если вход перестал работать, скопируйте свежий запрос тем же способом. Вставляйте его только в локальный «Поток».</p>
       <details class="disclosure"><summary>Установка библиотеки</summary><div class="disclosure-body"><p>Если Поток просит <code>ytmusicapi</code>, установите её из папки проекта.</p>
       <pre><code>python3 -m venv .data/ytmusic-venv
 .data/ytmusic-venv/bin/python -m pip install -r requirements-youtube.txt</code></pre></div></details>`],
+    ['premium', 'Spotify Premium · Web API', `<ol><li>Войдите в <a href="https://developer.spotify.com/dashboard" target="_blank" rel="noreferrer">Spotify Dashboard</a> и создайте приложение с Web API. Для Development Mode владельцу приложения нужен Premium.</li>
+<li>В Redirect URIs добавьте <code>http://127.0.0.1:4317/auth/spotify/callback</code> и сохраните настройки. При запуске на другом порту замените 4317.</li>
+<li>В «Меню → Аккаунты → Spotify Premium» вставьте Client ID. Client Secret не нужен. Подтвердите доступ в браузере и вернитесь в «Поток». При смене режима используйте тот же аккаунт.</li>
+<li>Откройте «Меню → Импорт и экспорт CSV». В «Экспорте» выберите Spotify, свой плейлист и «Скачать CSV». Файл содержит названия, исполнителей и ссылки. Аудио в него не входит.</li>
+<li>Для переноса выберите источник и назначение, проверьте спорные совпадения и подтвердите запись. Для импорта CSV выберите файл, Spotify и новый или существующий плейлист.</li></ol>
+<p>Приложение показывает собственные плейлисты. Доступность зависит от региона, лицензий и настроек аккаунта. Удалённые и локальные записи могут отсутствовать либо остаться в CSV без доступной ссылки. Точная причина пропуска не всегда известна.</p>`],
     ['spotify', 'Подключение Spotify через Chrome', `
       <ol>
         <li>В Chrome откройте <code>chrome://extensions</code>, включите <strong>Режим разработчика</strong> и нажмите <strong>Загрузить распакованное расширение</strong>. Выберите папку <code>spotify-browser</code> из проекта. В приложении её расположение можно открыть через меню «Поток» → «Папка расширения Spotify».</li>
         <li>Войдите в ${external('https://open.spotify.com/', 'Spotify')} в том же профиле Chrome. В <a href="#settings">«Аккаунтах»</a> нажмите <strong>Получить код подключения</strong>.</li>
-        <li>Откройте расширение <strong>Поток для Spotify</strong>, вставьте код и нажмите <strong>Связать с Потоком</strong>. Вернитесь в «Аккаунты» и нажмите <strong>Проверить подключение</strong>.</li>
+        <li>Откройте расширение <strong>Поток для Spotify</strong>, вставьте код и нажмите <strong>Связать Spotify</strong>. Вернитесь в «Аккаунты» и нажмите <strong>Проверить подключение</strong>.</li>
         <li>В Spotify скопируйте ссылку на плейлист через <strong>Поделиться</strong>. В «Потоке» вставьте её в «Аккаунтах» или нажмите <strong>Добавить по ссылке</strong> при переносе.</li>
       </ol>
       <p>Чужой плейлист можно использовать как источник. Для добавления треков выберите плейлист из своего аккаунта. Во время чтения расширение открывает служебное окно Spotify.</p>`],
@@ -561,6 +575,7 @@ main.addEventListener('change', event => {
   }
   if (form === 'export' || form === 'import') {
     if (field.name === 'file') { useFile(field.files[0]); return; }
+    if (form === 'export' && !state.exportJob?.running) { state.exportJob = null; updateExportProgress(); }
     state.csv[field.name] = field.value;
     if (field.name === 'source') state.csv.sourceId = '';
     if (field.name === 'dest') state.csv.targetId = '';
@@ -603,6 +618,24 @@ function downloadCsv(blob, name) {
 async function submit(form) {
   const kind = form.dataset.form;
   const formValues = Object.fromEntries(new FormData(form));
+  if (kind === 'premium') {
+    const {url} = await call('connect/spotify',{clientId:formValues.clientId.trim()});
+    modal.close();
+    const previous = state.status.accounts.spotify;
+    const check = async () => {
+      const current = await call('status');
+      if (current.accounts.spotify && current.accounts.spotify.kind !== 'browser' &&
+          (!previous || previous.kind === 'browser')) {
+        state.status = current;
+        await refreshPlaylists();
+        render();
+        toast('Spotify подключён через API.');
+      }
+    };
+    window.addEventListener('focus',()=>check().catch(e=>toast(e.message)),{once:true});
+    location.assign(url);
+    return;
+  }
   if (kind === 'search-track') {
     const index = Number(form.dataset.index);
     const draft = state.drafts[state.page];
@@ -674,7 +707,7 @@ async function submit(form) {
         await new Promise(resolve => setTimeout(resolve, 600));
         state.exportJob = await call(`exports/${state.exportJob.id}`);
       }
-      if (!state.exportJob.error) downloadCsv(await call(`exports/${state.exportJob.id}/file`), state.exportJob.name || 'playlist');
+      if (!state.exportJob.error && !state.exportJob.expected) downloadCsv(await call(`exports/${state.exportJob.id}/file`), state.exportJob.name || 'playlist');
     } catch (error) {
       state.exportJob = { error: error.message };
     }
@@ -757,6 +790,13 @@ async function action(button) {
     displayModal('Добавить плейлист Spotify', `<div class="stack">${help}${spotifyPlaylistForm(id)}<a class="muted-link" href="#guides/spotify">Как скопировать ссылку</a></div>`);
     modal.querySelector('[name="url"]')?.focus();
   }
+  if (action === 'premium') {
+    displayModal('Spotify Premium',`<form class="stack" data-form="premium">
+      <p>Создайте приложение в ${external('https://developer.spotify.com/dashboard','Spotify Dashboard')}. Укажите Redirect URI</p>
+      <input readonly aria-label="Redirect URI" value="${location.origin}/auth/spotify/callback">
+      <label class="field">Client ID<input name="clientId" autocomplete="off" maxlength="32" pattern="[A-Za-z0-9]{32}" ${state.status.configured.spotify?'placeholder="Из настроек .env"':'required'}></label>
+      <div class="form-actions split"><a class="muted-link" href="#guides/premium">Инструкция</a><button class="btn primary">Войти в Spotify</button></div></form>`);
+  }
   if (action === 'spotify-browser-start') {
     state.spotifyBrowserCode = (await call('spotify-browser/start', {})).code;
     render();
@@ -771,6 +811,44 @@ async function action(button) {
     toast(`Spotify подключён · ${account.name}`);
   }
   if (action === 'youtube-music-connect') {
+    displayModal('Подключение YouTube Music', `<div class="stack">
+      <button class="btn primary" data-action="youtube-auto">Импорт открытого плейлиста · Chrome</button>
+      <button class="btn secondary" data-action="youtube-manual">Ввести запрос вручную</button>
+    </div>`);
+  }
+  if (action === 'youtube-auto') {
+    const { code, id: ticket } = await call('youtube-music/pair', {});
+    displayModal('Импорт из Chrome', `<div class="stack">
+      <p>Откройте плейлист на music.youtube.com. В расширении «Поток» вставьте код и нажмите «Передать открытый плейлист YouTube Music».</p>
+      <label class="field">Код на 5 минут<input readonly value="${esc(code)}"></label>
+      <p role="status">Ждём список треков…</p>
+      <button class="btn secondary" data-action="youtube-manual">Ввести запрос вручную</button></div>`);
+    const status = modal.querySelector('[role=status]');
+    modal.querySelector('input').select();
+    while (modal.open && status.isConnected) {
+      await new Promise(resolve=>setTimeout(resolve,1500));
+      if (!modal.open || !status.isConnected) break;
+      const data = await call('youtube-music/take',{id:ticket});
+      if (data.waiting) continue;
+      if (!modal.open || !status.isConnected) break;
+      const csv = encodeCsv(data.tracks,'youtube');
+      const file = new File([csv],data.name+'.csv',{type:'text/csv;charset=utf-8'});
+      displayModal(esc(data.name),`<div class="stack"><p>Получено треков — ${data.tracks.length}.${data.total?'':' Сверьте количество с оригиналом. YouTube Music не показал размер списка.'}</p>
+        <button class="btn secondary" id="yt-save">Скачать CSV</button>
+        <button class="btn primary" id="yt-transfer">Перенести в Spotify</button></div>`);
+      modal.querySelector('#yt-save').onclick=()=>downloadCsv(file,data.name);
+      modal.querySelector('#yt-transfer').onclick=()=>{
+        if (file.size>4000000) return toast('Размер CSV превышает 4 МБ.');
+        Object.assign(state.csv,{dest:'spotify',targetId:'',name:data.name});
+        useFile(file);
+        modal.close();
+        location.hash='csv';
+        render();
+      };
+      break;
+    }
+  }
+  if (action === 'youtube-manual') {
     displayModal('Сессия YouTube Music', `<form class="stack" data-form="youtube-music">
       <label class="field">Запрос из Chrome<input type="password" name="copied" autocomplete="off" spellcheck="false" required></label>
       <div class="form-actions split"><a class="muted-link" href="#guides/youtube">Как скопировать запрос</a><button class="btn primary" data-pending="Проверяем сессию…">Подключить</button></div></form>`);

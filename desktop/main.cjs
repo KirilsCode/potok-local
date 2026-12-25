@@ -52,7 +52,7 @@ async function start() {
     webPreferences:{sandbox:true,contextIsolation:true,nodeIntegration:false}});
   const external = raw => {
     const u = new URL(raw);
-    if (u.protocol==='https:' && ['accounts.google.com','accounts.spotify.com','open.spotify.com','music.apple.com','music.youtube.com','www.youtube.com'].includes(u.hostname))
+    if (u.protocol==='https:' && ['accounts.google.com','accounts.spotify.com','developer.spotify.com','open.spotify.com','music.apple.com','music.youtube.com','www.youtube.com'].includes(u.hostname))
       void shell.openExternal(u.href);
   };
   win.webContents.session.setPermissionRequestHandler((_wc,_perm,callback)=>callback(false));

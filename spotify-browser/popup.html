@@ -2,7 +2,7 @@
 <html lang="ru">
 <head>
   <meta charset="utf-8">
-  <title>Поток для Spotify</title>
+  <title>Поток</title>
   <style>
     :root { color-scheme: dark; }
     body { font: 14px/1.5 system-ui, sans-serif; width: 290px; margin: 18px; background: #181b20; color: #eef0f4; }
@@ -15,11 +15,12 @@
   <script type="module" src="popup.js"></script>
 </head>
 <body>
-  <h1>Поток для Spotify</h1>
+  <h1>Подключение к Потоку</h1>
   <form id="pair">
     <label for="code">Код из «Подключений»</label>
     <input id="code" required autocomplete="off" spellcheck="false">
-    <button>Связать с Потоком</button>
+    <button>Связать Spotify</button>
+    <button type="button" id="youtube">Передать открытый плейлист YouTube Music</button>
   </form>
   <p id="status" role="status"></p>
 </body>

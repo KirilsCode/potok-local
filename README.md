@@ -2,7 +2,13 @@
 
 Локальное приложение для переноса музыкальных плейлистов между Spotify, YouTube Music и Apple Music.
 
-[Подробный гайд по установке и использованию](docs/guide.html)
+[Скачать для Mac и Windows](https://github.com/KirilsCode/potok-local/releases/latest) · [Страница проекта](https://kirilscode.github.io/potok-local/) · [Инструкция](https://kirilscode.github.io/potok-local/guide.html)
+
+![Перенос из Spotify в YouTube Music в деморежиме](docs/transfer.png)
+
+| Импорт и экспорт CSV | Синхронизация |
+| --- | --- |
+| [![Работа с CSV](docs/csv.png)](docs/csv.png) | [![Настройка связок](docs/sync.png)](docs/sync.png) |
 
 ## Скачать
 
@@ -17,6 +23,16 @@
 - История, прогресс и продолжение переноса.
 - Синхронизация Spotify и YouTube Music по расписанию, пока приложение запущено.
 - Чтение публичных плейлистов Apple Music по ссылке без подписки.
+
+## Spotify Premium
+
+В разделе «Аккаунты» выберите Spotify Premium. Для собственного приложения в Development Mode нужен Premium у владельца. Подробности в [инструкции](https://kirilscode.github.io/potok-local/guide.html#spotify) и [документации Spotify](https://developer.spotify.com/blog/2026-02-06-update-on-developer-access-and-platform-security).
+
+1. Создайте приложение Web API в [Spotify Dashboard](https://developer.spotify.com/dashboard). Сохраните Redirect URI `http://127.0.0.1:4317/auth/spotify/callback`.
+2. Введите Client ID в «Потоке» и подтвердите доступ в браузере. Client Secret не требуется.
+3. Откройте «Меню → Импорт и экспорт CSV», выберите Spotify и свой плейлист. Нажмите «Скачать CSV». Для переноса из файла выберите CSV в разделе «Импорт», укажите назначение и проверьте совпадения.
+
+CSV содержит метаданные и ссылки. Из-за региональных ограничений, удаления, локальных файлов или изменения лицензий отдельные треки могут отсутствовать. Для неполного экспорта YouTube Music проверяйте счётчик перед скачиванием. Интеграция Premium проверена на имитации ответов API, проверка с подпиской ещё предстоит.
 
 ## Требования
 

@@ -1,3 +1,5 @@
+import { connectYoutube } from './youtube-connect.js';
+
 const spotify = 'https://open.spotify.com';
 const validId = id => typeof id === 'string' && /^[a-zA-Z0-9]{22}$/.test(id);
 let loop;
@@ -170,6 +172,22 @@ function listen() {
 }
 
 chrome.runtime.onMessage.addListener((message, sender, respond) => {
+  if (message?.type === 'youtube-connect' && sender.url === chrome.runtime.getURL('popup.html')) {
+    void (async () => {
+      const keepAlive = setInterval(() => { void chrome.runtime.getPlatformInfo().catch(() => {}); }, 20000);
+      try {
+        const config = parsePair(message.code);
+        await chrome.storage.local.set({youtubeStatus:'Читаем плейлист…'});
+        const result = await connectYoutube(config);
+        await chrome.storage.local.set({ youtubeStatus: 'Передано треков: ' + result.count });
+        respond({ ok: true });
+      } catch (error) {
+        await chrome.storage.local.set({ youtubeStatus: error.message || 'Ошибка подключения.' });
+        respond({ error: error.message });
+      } finally { clearInterval(keepAlive); }
+    })();
+    return true;
+  }
   if (message?.type === 'potok-spotify-progress') {
     if (!activeJob || activeJob.id !== message.job || sender.tab?.id !== workTab
       || !/^https:\/\/open\.spotify\.com\/(?:intl-[a-z-]+\/)?playlist\//.test(sender.url || '')) return;
