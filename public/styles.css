@@ -301,3 +301,5 @@ dialog:has(.compare) { width:min(660px,calc(100% - 24px)); }
 dialog:has(.full-shot) {width:min(1160px,96vw)}
 .full-shot {display:block;max-width:100%;margin:auto}
 .step-head {scroll-margin-top:94px}
+
+.language-switch { white-space: nowrap; }

@@ -64,3 +64,5 @@ nav a[aria-current=page]{box-shadow:inset 3px 0 #c0aaff}
 .steps li{counter-increment:none}
 .walk figure,.steps figure{margin-bottom:12px}
 @media(max-width:800px){nav{flex-wrap:nowrap;overflow-x:auto;max-width:100%;padding-bottom:8px}nav a{white-space:nowrap}body{background:linear-gradient(#1b1826,#101014 350px)}}
+
+.lang-switch{font-size:14px!important;font-weight:650!important;color:#c6b4ff!important;letter-spacing:0!important}

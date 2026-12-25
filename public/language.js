@@ -20,6 +20,12 @@ if (location.pathname !== path) {
       target.pathname = next === 'en' ? '/en.html' : '/';
       location.assign(target);
     };
-    document.querySelector('#more nav').prepend(button);
+    const slot = document.querySelector('.language-switch');
+    if (slot) {
+      slot.textContent = button.textContent;
+      slot.lang = next;
+      slot.href = button.href;
+      slot.onclick = button.onclick;
+    }
   });
 }

@@ -42,7 +42,7 @@ function toast(input) {
   toastTimer = setTimeout(() => { element.textContent = ''; }, 6500);
 }
 async function call(path, body) {
-  const response = await fetch(`/api/${path}${path.includes('?') ? '&' : '?'}demo=${state.demo ? 1 : 0}`, body === undefined ? undefined : {
+  const response = await fetch(`/api/${path}${path.includes('?') ? '&' : '?'}demo=${state.demo ? 1 : 0}&lang=en`, body === undefined ? undefined : {
     method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body),
   });
   if (!response.ok) {

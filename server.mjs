@@ -86,6 +86,29 @@ const labelError = error => {
   console.error(error);
   return 'Произошла ошибка. Повторите попытку.';
 };
+const englishErrors = new Map([
+  ['Подключите расширение «Поток для Spotify» в Chrome.', 'Connect the “Potok for Spotify” extension in Chrome.'],
+  ['Подключите Spotify через расширение Chrome.', 'Connect Spotify through the Chrome extension.'],
+  ['Подключите YouTube Music через Chrome.', 'Connect YouTube Music through Chrome.'],
+  ['Выберите музыкальный сервис.', 'Select a music service.'],
+  ['Выберите плейлист.', 'Select a playlist.'],
+  ['Проверьте выбранные треки.', 'Check the selected tracks.'],
+  ['Ошибка подключения.', 'Connection error.'],
+  ['Маршрут не найден.', 'Route not found.'],
+  ['Страница не найдена.', 'Page not found.'],
+]);
+const localizedError = (error, language) =>
+  language === 'en' && englishErrors.has(error) ? englishErrors.get(error) : error;
+const englishDemoNames = new Map([
+  ['Ночное радио', 'Night Radio'],
+  ['Город в движении', 'City in Motion'],
+  ['Тихий час', 'Quiet Hour'],
+  ['Воскресное утро', 'Sunday Morning'],
+  ['Демо-библиотека', 'Demo library'],
+  ['Плейлист', 'Playlist'],
+]);
+const localizedName = (name, language) =>
+  language === 'en' ? englishDemoNames.get(name) || name : name;
 
 function startJob(demo, task) {
   reject(active.has(demo), 'Дождитесь завершения текущей операции.', 409);
@@ -628,7 +651,11 @@ const server = createServer(async (request, response) => {
       youtubeApiConnected: !demo && Boolean(db.accounts.youtube),
       spotifyBrowserOnline: !demo && webSpotify.online(),
     });
-    if (method === 'GET' && path === '/api/playlists') return json(await playlistsFor(url.searchParams.get('provider'), demo));
+    if (method === 'GET' && path === '/api/playlists') {
+      const language = url.searchParams.get('lang');
+      const lists = await playlistsFor(url.searchParams.get('provider'), demo);
+      return json(lists.map(item => ({ ...item, name: localizedName(item.name, language) })));
+    }
     if (method === 'GET' && path === '/api/export') {
       const provider = url.searchParams.get('provider') === 'apple' ? 'apple' : providerKey(url.searchParams.get('provider'));
       const job = { provider, playlistId: url.searchParams.get('id'), demo };
@@ -803,7 +830,10 @@ const server = createServer(async (request, response) => {
     }
     return json({ error: 'Страница не найдена.' }, 404);
   } catch (error) {
-    if (!response.headersSent) send(response, error instanceof AppError ? error.status : 500, { error: labelError(error) });
+    if (!response.headersSent) {
+      const language = new URL(request.url, origin).searchParams.get('lang');
+      send(response, error instanceof AppError ? error.status : 500, { error: localizedError(labelError(error), language) });
+    }
   }
 });
 server.on('close', () => webYoutube.close());
