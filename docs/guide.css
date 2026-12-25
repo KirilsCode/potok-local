@@ -31,3 +31,14 @@ figcaption{font-size:14px;color:#b7b6c5;margin-top:10px}
 .shortcuts a{padding:8px 14px;border:1px solid #514762;border-radius:30px;text-decoration:none;font-size:14px}
 .shortcuts a:hover{background:#302945}
 @media(max-width:800px){.layout{display:block;padding-top:20px}nav{display:flex;flex-wrap:wrap;position:static;margin-bottom:30px}nav small{display:none}nav a{padding:5px 8px;font-size:14px}section{padding:30px 0}main{width:90%}}
+.walk{padding:0;list-style:none}
+.walk li{padding:0;counter-increment:none;margin:28px 0}
+.walk li:before{display:none}
+.walk strong{display:block;font-size:20px;letter-spacing:-.02em;margin-bottom:8px}
+.walk figure{margin:16px 0}.walk figure a{padding:12px;background:#282436}
+.walk img{box-shadow:none}
+details{border-top:1px solid #ffffff20;padding:16px 0}
+summary{cursor:pointer;font-weight:600;color:#d9ceff}
+details p{margin-bottom:0}
+nav a[href="#session"]{padding-left:22px;font-size:14px}
+@media(max-height:570px){nav{position:static}}

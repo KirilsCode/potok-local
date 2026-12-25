@@ -22,6 +22,23 @@
 
 [![Окно подключения музыкальных сервисов](docs/accounts.png)](https://kirilscode.github.io/potok-local/guide.html#youtube)
 
+<details>
+<summary>Как добавить сессию YouTube Music в Chrome</summary>
+
+[Пять шагов со схемами для macOS и Windows](https://kirilscode.github.io/potok-local/guide.html#session)
+
+| 1. Открыть Network | 2. Ввести browse |
+| --- | --- |
+| ![Network](docs/chrome-1.png) | ![Фильтр](docs/chrome-2.png) |
+| **3. Проверить статус 200** | **4. Выбрать формат копирования** |
+| ![Статус](docs/chrome-3.png) | ![Меню Copy](docs/chrome-4.png) |
+
+**5.** Подтвердите подключение в локальном приложении. Запрос содержит данные входа. Никому его не отправляйте.
+
+![Поле сессии](docs/manual.png)
+
+</details>
+
 ## Возможности
 
 - Выбор источника и назначения, экспорт и импорт CSV.
