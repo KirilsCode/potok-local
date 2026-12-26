@@ -131,12 +131,16 @@ test('an incomplete destination read can confirm existing tracks but cannot auth
     assert.fail('Transfer did not settle');
   }
   assert.equal((await request('/verify', {})).status, 202);
-  assert.deepEqual((await settledDraft()).outcomes, ['added', 'unverified']);
+  const verified = await settledDraft();
+  assert.deepEqual(verified.outcomes, ['added', 'unverified']);
+  assert.ok(Number.isSafeInteger(verified.lastReadAt));
+  assert.equal(verified.canResume, false);
 
   assert.equal((await request('/apply', { retry: [1] })).status, 202);
   const result = await settledDraft();
   assert.equal(result.status, 'partial');
   assert.match(result.error, /1 из 2/);
   assert.deepEqual(result.outcomes, ['added', 'unverified']);
+  assert.ok(result.lastReadAt >= verified.lastReadAt);
   assert.ok(result.events.every(event => event.requested === undefined));
 });

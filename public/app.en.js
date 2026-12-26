@@ -49,8 +49,8 @@ function toast(input) {
   clearTimeout(toastTimer);
   toastTimer = setTimeout(() => { element.textContent = ''; }, 6500);
 }
-async function call(path, body) {
-  const response = await fetch(`/api/${path}${path.includes('?') ? '&' : '?'}demo=${state.demo ? 1 : 0}&lang=en`, body === undefined ? undefined : {
+async function call(path, body, signal) {
+  const response = await fetch(`/api/${path}${path.includes('?') ? '&' : '?'}demo=${state.demo ? 1 : 0}&lang=en`, body === undefined ? { signal } : {
     method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body),
   });
   if (!response.ok) {
@@ -613,7 +613,11 @@ function draftView(page) {
   const applying = status === 'applying' || status === 'preparing';
   const choices = state.choices[page] || {};
   const csvLink = draft.hasCsv ? `<a class="muted-link" href="/api/drafts/${esc(draft.id)}/csv?demo=${Number(state.demo)}" download>Download CSV · ${draft.total}</a>` : '';
-  if (applying) return `${top}<section class="panel stack"><h2>${heading}</h2>${route}${csvLink}${operationProgress(progress, 'Let’s start the operation')}</section>`;
+  if (applying) {
+    const lastRead = draft.lastReadAt ? `<p class="meta">Last playlist read response · ${date(draft.lastReadAt)}</p>` : '';
+    const recovery = draft.pollFailed ? `${notice('Could not refresh the transfer status.', 'error')}<button class="btn secondary" data-action="refresh-draft-status">Refresh status</button>` : '';
+    return `${top}<section class="panel stack"><h2>${heading}</h2>${route}${csvLink}${draft.pollFailed ? '' : operationProgress(progress, 'Let’s start the operation')}${lastRead}${recovery}</section>`;
+  }
   if (draft.outcomes && (status === 'done' || status === 'partial' && draft.outcomes.includes('unverified'))) {
     return top + transferResults(draft, reviewState(page), choices, {esc, external, trackCell, selectedId, outcomeLabels, csvLink, route, demo:state.demo});
   }
@@ -636,7 +640,7 @@ function draftView(page) {
   return `${top}<section class="panel stack"><div class="panel-heading"><div><h2>${heading}</h2>${route}</div><button class="btn text" data-action="close-draft">${status === 'done' ? 'New transfer' : 'Back to setup'}</button></div>
     ${csvLink}<div class="report-links"><button class="btn secondary" data-action="download-report">Download report</button>
     ${draft.events?.some(e=>e.reported != null && e.reported !== e.observed) ? '<span class="meta">The service count differs from the list. Tracks were checked by ID.</span>' : ''}</div>${error && draft.hasCsv ? '<p class="meta">The list has been saved. Continue here or download the CSV to import later.</p>' : ''}${error ? notice(error, status === 'partial' || status === 'paused' ? 'error' : '') : ''}${done}${outcomeReport(draft.outcomes,rows)}${summary}${table}
-    ${status === 'done' ? '' : `<div class="form-actions">${status === 'paused' ? '<button class="btn secondary" data-action="resume-draft">Continue checking</button>' : ''}${rows.some(row => row.options.length) ? `<button class="btn primary" data-action="apply-draft"${stats.selected ? '' : ' disabled'}>${status === 'partial' ? 'Continue transfer' : 'Transfer selected'}</button>` : ''}</div>`}</section>`;
+    ${status === 'done' ? '' : `<div class="form-actions">${draft.canResume ? '<button class="btn secondary" data-action="resume-draft">Continue checking</button>' : ''}${rows.some(row => row.options.length) ? `<button class="btn primary" data-action="apply-draft"${stats.selected ? '' : ' disabled'}>${status === 'partial' ? 'Continue transfer' : 'Transfer selected'}</button>` : ''}</div>`}</section>`;
 }
 async function watchDraft(page) {
   let current = state.drafts[page];
@@ -644,7 +648,19 @@ async function watchDraft(page) {
   if (state.page === page) document.querySelector('#draft-slot')?.scrollIntoView({ block: 'nearest' });
   while (['preparing', 'applying'].includes(current.status)) {
     await new Promise(resolve => setTimeout(resolve, 600));
-    current = await call(`drafts/${current.id}`);
+    if (state.drafts[page] !== current) return;
+    let updated;
+    try {
+      updated = await call(`drafts/${current.id}`, undefined, AbortSignal.timeout(10000));
+    } catch {
+      if (state.drafts[page] === current) {
+        current.pollFailed = true;
+        updateDraft(page);
+      }
+      return;
+    }
+    if (state.drafts[page] !== current) return;
+    current = updated;
     state.drafts[page] = current;
     discardUnsafeBulk(page);
     updateDraft(page);
@@ -926,6 +942,7 @@ async function action(button) {
     setTimeout(()=>URL.revokeObjectURL(url),1000);
     return;
   }
+  if (action === 'refresh-draft-status') return watchDraft(state.page);
   if (action === 'resume-preview') {
     const page = state.page;
     const saved = state.savedPreview[page];

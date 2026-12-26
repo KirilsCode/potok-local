@@ -169,8 +169,9 @@ function reportProgress(job, phase, provider, done = 0, total, track) {
 }
 async function readTracks(job, provider, playlist, demo, client = api(provider, demo)) {
   let method;
-  const update = (done, total = playlist.count, via = method) => {
+  const update = (done, total = playlist.count, via = method, received) => {
     method = via;
+    if (received) job.lastReadAt = Date.now();
     reportProgress(job, 'reading', provider, done, total);
     if (method) job.progress.via = method;
   };
@@ -184,9 +185,10 @@ function publicTrack(track, provider, demo) {
   const { id, title, artist, album, duration } = track;
   return { id, title, artist, album, duration, url: !demo && id && (provider === 'apple' || providers.includes(provider)) ? trackUrl(provider, id) : undefined };
 }
+const canResumeDraft = draft => draft.status === 'paused' && !(draft.tracks && draft.rows.length >= draft.total);
 function visibleDraft(draft) {
   const { id, status, error, source, dest, name, target, total, rows, added, progress } = draft;
-  return { events: draft.events, outcomes: draft.outcomes, hasCsv: Boolean(draft.snapshot), choices: draft.choices, id, status, error, source, dest, name, target, total, added, progress, processed: rows.length, counts: summarize(rows),
+  return { events: draft.events, outcomes: draft.outcomes, hasCsv: Boolean(draft.snapshot), choices: draft.choices, id, status, error, source, dest, name, target, total, added, progress, lastReadAt: draft.lastReadAt, canResume: canResumeDraft(draft), processed: rows.length, counts: summarize(rows),
     rows: ['preparing', 'applying'].includes(status) ? undefined : rows.map(row => ({
       status: row.status, source: { ...publicTrack(row.track, source, draft.demo), row: row.track.row },
       match: row.match && publicTrack(row.match, dest, draft.demo),
@@ -298,6 +300,10 @@ function applyDraft(draft, changes = {}, retry, verifyOnly = false) {
     draft.error = undefined;
     reportProgress(draft, 'validating', draft.dest);
     const client = api(draft.dest, draft.demo);
+    const verifying = (done, total, _via, received) => {
+      if (received) draft.lastReadAt = Date.now();
+      reportProgress(draft, 'verifying', draft.dest, done, total);
+    };
     try {
       saveDraft(draft);
       let existing = [];
@@ -310,8 +316,7 @@ function applyDraft(draft, changes = {}, retry, verifyOnly = false) {
         draft.target = await availablePlaylist(draft.dest, draft.target?.id || draft.targetId, draft.demo, true);
         // A read-only check can confirm present IDs despite a stale count.
         // A write requires a complete snapshot before treating any ID as absent.
-        existing = verifyOnly ? await readPlaylist(client, { id:draft.target.id },
-          (done,total) => reportProgress(draft,'verifying',draft.dest,done,total))
+        existing = verifyOnly ? await readPlaylist(client, { id:draft.target.id }, verifying)
           : await readTracks(draft, draft.dest, draft.target, draft.demo);
       }
       const present = new Set(existing.map(t => t.id));
@@ -346,8 +351,7 @@ function applyDraft(draft, changes = {}, retry, verifyOnly = false) {
         }
         reportProgress(draft, 'verifying', draft.dest);
         const fresh = await availablePlaylist(draft.dest, draft.target.id, draft.demo, true);
-        const verification = await verifyDestination(client, fresh, selectedById,
-          (done,total) => reportProgress(draft, 'verifying', draft.dest, done, total));
+        const verification = await verifyDestination(client, fresh, selectedById, verifying);
         recordEvent(draft, { phase: "verifying", targetId: fresh.id, ...verification });
         const missing = new Set(verification.missing);
         draft.pendingIds = [...missing];
@@ -632,7 +636,14 @@ async function sourcePlaylist(job, provider, id, demo, allowPartial = false) {
   let partial;
   if (provider === 'apple') {
     reportProgress(job, 'reading', provider);
-    return readWithRetry(() => applePlaylist(id, (done, total) => reportProgress(job, 'reading', provider, done, total)));
+    return readWithRetry(async () => {
+      const playlist = await applePlaylist(id, (done, total) => {
+        job.lastReadAt = Date.now();
+        reportProgress(job, 'reading', provider, done, total);
+      });
+      job.lastReadAt = Date.now();
+      return playlist;
+    });
   }
   const load = async client => {
     const playlist = await availablePlaylist(provider, id, demo, false, client);
@@ -914,7 +925,7 @@ const server = createServer(async (request, response) => {
       }
       if (section === 'drafts' && action === 'resume') {
         const draft = getDraft(id, demo);
-        reject(draft.status !== 'paused' || draft.tracks && draft.rows.length >= draft.total, 'Сейчас проверку продолжить нельзя.', 409);
+        reject(!canResumeDraft(draft), 'Сейчас проверку продолжить нельзя.', 409);
         prepareDraft(draft);
         return json(visibleDraft(draft), 202);
       }
