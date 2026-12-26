@@ -8,7 +8,7 @@ import { fileURLToPath } from 'node:url';
 import { AppError, youtubePlaylistId, spotifyId, youtubeId, encodeCsv, other, parseCsv, providers, serviceNames, trackUrl } from './lib/tracks.mjs';
 import { authorize, configured, exchange, makeProvider } from './lib/providers.mjs';
 import { defaultDemo, demoProvider } from './lib/demo.mjs';
-import { readWithRetry, appendTracks, primeSearches, resolveTrack, summarize, validateName } from './lib/operations.mjs';
+import { destinationIndex, readWithRetry, appendTracks, primeSearches, resolveTrack, summarize, validateName } from './lib/operations.mjs';
 import { spotifyBrowser } from './lib/spotify-browser.mjs';
 import { youtubeMusic } from './lib/youtube-music.mjs';
 import { youtubePairing } from './lib/youtube-pairing.mjs';
@@ -228,7 +228,7 @@ function prepareDraft(draft) {
         draft.target = await availablePlaylist(draft.dest, draft.target?.id || draft.targetId, draft.demo, true);
       }
       const client = api(draft.dest, draft.demo);
-      const existing = draft.target ? await readTracks(draft, draft.dest, draft.target, draft.demo) : [];
+      const existing = destinationIndex(draft.target ? await readTracks(draft, draft.dest, draft.target, draft.demo) : []);
       reportProgress(draft, 'matching', draft.dest, draft.rows.length, draft.total);
       for (let index = draft.rows.length; index < draft.tracks.length; index++) {
         reportProgress(draft, 'matching', draft.dest, index, draft.total, draft.tracks[index]);
@@ -438,6 +438,7 @@ function startSync(pair, retryMisses = false) {
         const searchCache = new Map();
         const queued = new Map();
         const destinationTracks = [...tracks[dest]];
+        const index = destinationIndex(destinationTracks);
         const client = api(dest, pair.demo);
         let unreadSearches = 0;
         let unverifiedWrites = 0;
@@ -485,6 +486,7 @@ function startSync(pair, retryMisses = false) {
               report.added[dest]++;
               memoFor(pair, source, item.track, id);
               destinationTracks.push(item.match);
+              index.add(item.match);
             }
           }
           queued.clear();
@@ -497,7 +499,7 @@ function startSync(pair, retryMisses = false) {
             const resolver = pair.misses[source][track.id] ? { search: async () => [] } : client;
             let result;
             try {
-              result = await resolveTrack(track, resolver, dest, destinationTracks, match?.id, resolver === client ? searchCache : new Map());
+              result = await resolveTrack(track, resolver, dest, index, match?.id, resolver === client ? searchCache : new Map());
             } catch (error) {
               const badSearch = /^(Spotify не (открыл поиск|показал результаты поиска)|В результатах поиска Spotify не удалось прочитать)/;
               if (client === webSpotify.provider && badSearch.test(error.message)) {
