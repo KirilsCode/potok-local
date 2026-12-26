@@ -4,17 +4,17 @@
 
 **Move playlists between Spotify and YouTube Music. Import Apple Music links and keep a CSV backup.**
 
-[![Release](https://img.shields.io/badge/Potok-v1.9.0-bda8ff?style=for-the-badge)](https://github.com/KirilsCode/potok-local/releases/tag/v1.9.0)
-[![macOS](https://img.shields.io/badge/macOS-Apple%20Silicon-242430?style=for-the-badge&logo=apple)](https://github.com/KirilsCode/potok-local/releases/download/v1.9.0/Potok-Mac-arm64.zip)
-[![Windows](https://img.shields.io/badge/Windows-x64-2266bb?style=for-the-badge)](https://github.com/KirilsCode/potok-local/releases/download/v1.9.0/Potok-Windows-x64.zip)
-[![Chrome](https://img.shields.io/badge/Chrome-Extension-24765b?style=for-the-badge&logo=googlechrome&logoColor=white)](https://github.com/KirilsCode/potok-local/releases/download/v1.9.0/Potok-Chrome.zip)
+[![Release](https://img.shields.io/badge/Potok-v1.9.1-bda8ff?style=for-the-badge)](https://github.com/KirilsCode/potok-local/releases/tag/v1.9.1)
+[![macOS](https://img.shields.io/badge/macOS-Apple%20Silicon-242430?style=for-the-badge&logo=apple)](https://github.com/KirilsCode/potok-local/releases/download/v1.9.1/Potok-Mac-arm64.zip)
+[![Windows](https://img.shields.io/badge/Windows-x64-2266bb?style=for-the-badge)](https://github.com/KirilsCode/potok-local/releases/download/v1.9.1/Potok-Windows-x64.zip)
+[![Chrome](https://img.shields.io/badge/Chrome-Extension-24765b?style=for-the-badge&logo=googlechrome&logoColor=white)](https://github.com/KirilsCode/potok-local/releases/download/v1.9.1/Potok-Chrome.zip)
 
 [Русский](README.md)　·　[Website](https://kirilscode.github.io/potok-local/en/)　·　[Quick start](https://kirilscode.github.io/potok-local/en/install.html)　·　[Privacy & limitations](https://kirilscode.github.io/potok-local/en/limitations.html)
 
 </div>
 
-> **[What’s new · 1.9.0](https://github.com/KirilsCode/potok-local/releases/tag/v1.9.0)**
-> The transfer wizard preserves playlists and manual choices when you go back to setup. Select **Unresolved first** to review tracks still waiting for a decision.
+> **[What’s new · 1.9.1](https://github.com/KirilsCode/potok-local/releases/tag/v1.9.1)**
+> The updated wizard shows transfer steps beside the form. Manual review, reports and history are easier to use in narrow windows.
 
 **Automatic extension updates**
 
