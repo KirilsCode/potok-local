@@ -1,4 +1,5 @@
 import { transferResults } from '/results.js';
+import { formatReport } from '/transfer-report.js';
 import { exactMetadata, matchReason, rankCandidates, encodeCsv, parseSpotifyArchive } from '/tracks.js';
 
 const main = document.querySelector('#main');
@@ -16,7 +17,7 @@ const state = {
   csv: { source: 'youtube', sourceId: '', dest: 'spotify', targetId: '', name: '', file: null },
   archive: { fileName: '', playlists: [], index: '0', error: '' }, exportJob: null,
   spotifyBrowserCode: '', guide: 'youtube',
-  savedPreview: {}, drafts: {}, choices: {}, reviews: {},
+  savedPreview: {}, drafts: {}, choices: {}, reviews: {}, historyFilters: { status: '', source: '' },
 };
 const other = provider => provider === 'spotify' ? 'youtube' : 'spotify';
 const esc = value => String(value ?? '').replace(/[&<>"']/g, char => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' })[char]);
@@ -124,12 +125,17 @@ const historyLabels = { preparing: 'Search in progress', ready: 'Under review', 
 function recentTransfers() {
   const recent = state.recent || [];
   if (!recent.length) return '';
+  const { status, source } = state.historyFilters;
+  const filtered = recent.filter(item => (!status || item.status === status) && (!source || item.source === source));
   const row = item => `<a class="recent-row" href="/?demo=${Number(state.demo)}&draft=${esc(item.id)}#transfer">
-    <strong>${esc(item.name)}</strong><span>${sources[item.source] || 'CSV'} → ${names[item.dest]}</span>
+    <strong>${esc(item.name)}</strong><span>${sources[item.source] || 'CSV'} → ${names[item.dest]}${item.createdAt ? '<small class="meta">' + date(item.createdAt) + '</small>' : ''}</span>
     <span class="recent-count">${item.status === 'done' ? 'Added ' + item.added : (item.total || 0) + ' on the list'}</span>
     <span class="status-chip ${item.status === 'done' ? 'green' : 'amber'}">${historyLabels[item.status]}</span></a>`;
-  return `<section class="recent"><h2>Latest transfers</h2>${recent.slice(0,3).map(row).join('')}
-    ${recent.length > 3 ? `<details><summary>More ${recent.length - 3}</summary>${recent.slice(3).map(row).join('')}</details>` : ''}</section>`;
+  return `<section class="recent"><h2>Latest transfers</h2><div class="report-links">
+    ${select('history-status', 'Status', option('', 'All statuses', status) + options(historyLabels, status))}
+    ${select('history-source', 'Source', option('', 'All sources', source) + options({...sources, csv:'CSV'}, source))}</div>
+    ${filtered.length ? filtered.slice(0,3).map(row).join('') : '<p class="meta">No transfers match these filters.</p>'}
+    ${filtered.length > 3 ? `<details><summary>More ${filtered.length - 3}</summary>${filtered.slice(3).map(row).join('')}</details>` : ''}</section>`;
 }
 async function refreshRecent() {
   state.recent = await call('drafts').catch(() => []);
@@ -233,7 +239,7 @@ function syncPage() {
   return `${title('Sync', `<button class="btn primary" data-action="new-pair"${!readyProvider('spotify') || !readyProvider('youtube') ? ' disabled' : ''}>Link playlists</button>`)}
     ${connectionsHint('spotify', 'youtube')}<section class="panel" aria-label="Related playlists"><div id="pair-list">${pairList()}</div></section>`;
 }
-const outcomeLabels = {"added":"Added","existing":"Already present","pending":"Not processed","missing":"Not found","review":"Needs review","unavailable":"Unavailable","duplicate":"Duplicate","skipped":"Skipped","searchFailed":"Search failed","unverified":"Not confirmed"};
+const outcomeLabels = {"addedAutomatic":"Added automatically","addedManual":"Added manually","writeError":"Write error","added":"Added","existing":"Already present","pending":"Not processed","missing":"Not found","review":"Needs review","unavailable":"Unavailable","duplicate":"Duplicate","skipped":"Skipped","searchFailed":"Search failed","unverified":"Not confirmed"};
 function outcomeReport(items, rows = []) {
   if (!items?.length) return '';
   const count = items.reduce((all,key) => { all[key] = (all[key] || 0) + 1; return all; }, {});
@@ -617,7 +623,7 @@ function draftView(page) {
   const heading = status === 'partial' ? 'Transfer verification' : status === 'done' ? 'Transfer complete' : status === 'applying' ? 'Transferring tracks' : 'Checking matches';
   const applying = status === 'applying' || status === 'preparing';
   const choices = state.choices[page] || {};
-  const csvLink = draft.hasCsv ? `<a class="muted-link" href="/api/drafts/${esc(draft.id)}/csv?demo=${Number(state.demo)}" download>Download CSV · ${draft.total}</a>` : '';
+  const csvLink = draft.hasCsv ? `<a class="muted-link" href="/api/drafts/${esc(draft.id)}/csv?demo=${Number(state.demo)}" download>Source CSV · ${draft.total}</a>` : '';
   if (draft.creationUnconfirmed) {
     return `${top}<section class="panel stack"><h2>${heading}</h2>${route}${csvLink}${notice(error, 'error')}<button class="btn secondary" data-action="close-draft">Back to transfer setup</button></section>`;
   }
@@ -646,7 +652,7 @@ function draftView(page) {
   }).join('')}</tbody></table></div>` : '';
   const done = status === 'done' ? `<p class="notice success">Added tracks: ${added}.${targetName ? ` Playlist «${esc(targetName)}».` : ''}${draft.target?.url ? ` ${external(draft.target.url, `Open in ${names[draft.dest]}`)}.` : ''}</p>` : '';
   return `${top}<section class="panel stack"><div class="panel-heading"><div><h2>${heading}</h2>${route}</div><button class="btn text" data-action="close-draft">${status === 'done' ? 'New transfer' : 'Back to setup'}</button></div>
-    ${csvLink}<div class="report-links"><button class="btn secondary" data-action="download-report">Download report</button>
+    ${csvLink}<div class="report-links">${['json','csv','md'].map(format => `<button type="button" class="btn secondary" data-action="download-report" data-id="${format}">Report ${format.toUpperCase()}</button>`).join('')}
     ${draft.events?.some(e=>e.reported != null && e.reported !== e.observed) ? '<span class="meta">The service count differs from the list. Tracks were checked by ID.</span>' : ''}</div>${error && draft.hasCsv ? '<p class="meta">The list has been saved. Continue here or download the CSV to import later.</p>' : ''}${error ? notice(error, status === 'partial' || status === 'paused' ? 'error' : '') : ''}${done}${outcomeReport(draft.outcomes,rows)}${summary}${table}
     ${status === 'done' ? '' : `<div class="form-actions">${draft.canResume ? '<button class="btn secondary" data-action="resume-draft">Continue checking</button>' : ''}${rows.some(row => row.options.length) ? `<button class="btn primary" data-action="apply-draft"${stats.selected ? '' : ' disabled'}>${status === 'partial' ? 'Continue transfer' : 'Transfer selected'}</button>` : ''}</div>`}</section>`;
 }
@@ -702,6 +708,12 @@ function useFile(file) {
 
 main.addEventListener('change', event => {
   const field = event.target;
+  if (field.name === 'history-status' || field.name === 'history-source') {
+    state.historyFilters[field.name.slice('history-'.length)] = field.value;
+    render();
+    main.querySelector(`[name="${field.name}"]`)?.focus();
+    return;
+  }
   if (field.id === 'archive-file') {
     const file = field.files[0];
     if (file) void readArchive(file);
@@ -934,20 +946,10 @@ async function action(button) {
   }
   if (action === 'download-report') {
     const draft = state.drafts[state.page];
-    const { id, source, dest, status, total, added, events, error } = draft;
-    const tracks = Array.from({length:total || draft.rows.length}, (_,i) => {
-      const row = draft.rows[i];
-      if (!row) return { position:i+1, result:"pending" };
-      const match = selectedId(row,i,draft.choices || {});
-      return { position:i+1, title:row.source.title, artist:row.source.artist, sourceId:row.source.id,
-        targetId:match, target:row.options.find(item=>item.id===match)?.title,
-        targetArtist:row.options.find(item=>item.id===match)?.artist,
-        result:draft.outcomes?.[i] || row.status };
-    });
-    const data = { id, source, dest, targetId:draft.target?.id, status, total, added, error, events, tracks };
-    const url = URL.createObjectURL(new Blob([JSON.stringify(data,null,2)],{type:'application/json'}));
-    Object.assign(document.createElement('a'), {href:url,download:'potok-'+id+'.json'}).click();
-    setTimeout(()=>URL.revokeObjectURL(url),1000);
+    const { type, ext, body } = formatReport(draft, id, outcomeLabels, 'en');
+    const url = URL.createObjectURL(new Blob([body], { type }));
+    Object.assign(document.createElement('a'), { href: url, download: `potok-${draft.id}.${ext}` }).click();
+    setTimeout(() => URL.revokeObjectURL(url), 1000);
     return;
   }
   if (action === 'refresh-draft-status') return watchDraft(state.page);

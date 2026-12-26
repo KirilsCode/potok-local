@@ -195,7 +195,10 @@ function publicTrack(track, provider, demo) {
 const canResumeDraft = draft => draft.status === 'paused' && !(draft.tracks && draft.rows.length >= draft.total);
 function visibleDraft(draft) {
   const { id, status, error, source, dest, name, target, total, rows, added, progress } = draft;
-  return { events: draft.events, outcomes: draft.outcomes, hasCsv: Boolean(draft.snapshot), choices: draft.choices, id, status, error, source, dest, name, target, total, added, progress, lastReadAt: draft.lastReadAt, canResume: canResumeDraft(draft), creationUnconfirmed: draft.creationUnconfirmed, processed: rows.length, counts: summarize(rows),
+  return { events: draft.events, outcomes: draft.outcomes, hasCsv: Boolean(draft.snapshot), choices: draft.choices,
+    id, status, error, source, sourceName: draft.sourceName, dest, name, target, total, added, progress,
+    createdAt: draft.expiresAt - draftLifetime, lastReadAt: draft.lastReadAt, canResume: canResumeDraft(draft),
+    creationUnconfirmed: draft.creationUnconfirmed, processed: rows.length, counts: summarize(rows),
     rows: ['preparing', 'applying'].includes(status) ? undefined : rows.map(row => ({
       status: row.status, source: { ...publicTrack(row.track, source, draft.demo), row: row.track.row },
       match: row.match && publicTrack(row.match, dest, draft.demo),
@@ -352,7 +355,7 @@ function applyDraft(draft, changes = {}, retry, verifyOnly = false) {
         for (const id of requested) pending.add(id);
         draft.pendingIds = check.missing.filter(id => pending.has(id));
         writing();
-        recordEvent(draft, { targetId: draft.target.id, requested: requested.length, before: existing.length });
+        recordEvent(draft, { targetId: draft.target.id, requested: requested.length, requestedIds: requested, before: existing.length });
         saveDraft(draft);
         let writeError;
         try {
@@ -597,6 +600,7 @@ const staticFiles = {
 
   '/': ['public/index.html', 'text/html; charset=utf-8'],
   '/results.js': ['public/results.js', 'text/javascript; charset=utf-8'],
+  '/transfer-report.js': ['lib/transfer-report.mjs', 'text/javascript; charset=utf-8'],
   '/app.js': ['public/app.js', 'text/javascript; charset=utf-8'],
   '/styles.css': ['public/styles.css', 'text/css; charset=utf-8'],
   '/tracks.js': ['lib/tracks.mjs', 'text/javascript; charset=utf-8'],
@@ -805,7 +809,7 @@ const server = createServer(async (request, response) => {
         && (demo || providers.every(key => d.accounts[key] === accountFor(key)?.userId)));
       return json(recent.map(d => ({
         id: d.id, name: d.target?.name || d.name || d.sourceName || 'Плейлист',
-        source: d.source, dest: d.dest, status: d.status, total: d.total, added: d.added,
+        source: d.source, dest: d.dest, status: d.status, total: d.total, added: d.added, createdAt: d.expiresAt - draftLifetime,
       })));
     }
     if (method === 'GET' && path === '/api/pairs') return json(db.pairs.filter(pair => pair.demo === demo).map(pairView));
