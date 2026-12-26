@@ -4,20 +4,17 @@
 
 **Переносите плейлисты между Spotify и YouTube Music. Импортируйте ссылки Apple Music и сохраняйте копии в CSV.**
 
-[![Release](https://img.shields.io/badge/Potok-v1.4.1-bda8ff?style=for-the-badge)](https://github.com/KirilsCode/potok-local/releases/tag/v1.4.1)
-[![macOS](https://img.shields.io/badge/macOS-Apple%20Silicon-242430?style=for-the-badge&logo=apple)](https://github.com/KirilsCode/potok-local/releases/download/v1.4.1/Potok-Mac-arm64.zip)
-[![Windows](https://img.shields.io/badge/Windows-x64-2266bb?style=for-the-badge)](https://github.com/KirilsCode/potok-local/releases/download/v1.4.1/Potok-Windows-x64.zip)
-[![Chrome](https://img.shields.io/badge/Chrome-Extension-24765b?style=for-the-badge&logo=googlechrome&logoColor=white)](https://github.com/KirilsCode/potok-local/releases/download/v1.4.1/Potok-Chrome.zip)
+[![Release](https://img.shields.io/badge/Potok-v1.5.0-bda8ff?style=for-the-badge)](https://github.com/KirilsCode/potok-local/releases/tag/v1.5.0)
+[![macOS](https://img.shields.io/badge/macOS-Apple%20Silicon-242430?style=for-the-badge&logo=apple)](https://github.com/KirilsCode/potok-local/releases/download/v1.5.0/Potok-Mac-arm64.zip)
+[![Windows](https://img.shields.io/badge/Windows-x64-2266bb?style=for-the-badge)](https://github.com/KirilsCode/potok-local/releases/download/v1.5.0/Potok-Windows-x64.zip)
+[![Chrome](https://img.shields.io/badge/Chrome-Extension-24765b?style=for-the-badge&logo=googlechrome&logoColor=white)](https://github.com/KirilsCode/potok-local/releases/download/v1.5.0/Potok-Chrome.zip)
 
 [English](README.en.md)　·　[Сайт](https://kirilscode.github.io/potok-local/)　·　[Быстрый старт](https://kirilscode.github.io/potok-local/install.html)　·　[Данные и ограничения](https://kirilscode.github.io/potok-local/limitations.html)
 
 </div>
 
-> **1.5.0 · Обновление исходного кода**
-> Выберите Spotify, YouTube Music, Apple Music или CSV. К сохранённой проверке можно вернуться через историю. После записи «Поток» сверяет ID треков. Отчёт доступен локально вместе с черновиком 14 дней. Перед отправкой проверьте названия треков и ID плейлистов. Ниже доступны сборки 1.4.1.
-
-> **[Что нового · 1.4.1](https://github.com/KirilsCode/potok-local/releases/tag/v1.4.1)**
-> Potok Engine сверяет количество треков при чтении и проверяет результат после записи. Отчёт показывает результат по каждой позиции. CSV сохраняет порядок, ID Apple Music и признак недоступности. Диагностика подключений доступна в разделе «Аккаунты».
+> **[Что нового · 1.5.0](https://github.com/KirilsCode/potok-local/releases/tag/v1.5.0)**
+> Выберите Spotify, YouTube Music, Apple Music или CSV. Следите за текущим треком и возвращайтесь к сохранённой проверке. После записи «Поток» сверяет ID треков. Отчёт JSON можно скачать из истории в течение 14 дней.
 
 **Автообновление расширения**
 
