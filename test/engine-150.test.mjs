@@ -1,5 +1,11 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
+import { mkdtemp, rm, writeFile } from 'node:fs/promises';
+import { Server } from 'node:http';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { Readable } from 'node:stream';
+import { setTimeout as delay } from 'node:timers/promises';
 import { parseAppleTrack } from '../lib/parser-apple.mjs';
 import { parseSpotifyTrack, parseSpotifyBrowserTrack } from '../lib/parser-spotify.mjs';
 import { parseYouTubeVideo, parseYouTubeMusicTrack } from '../lib/parser-youtube.mjs';
@@ -72,4 +78,65 @@ test('a different channel label does not hide an exact match to the original son
   const picks = new Map([['video',{title:'Song (Lyrics)',artist:'Channel',original}]]);
   assert.deepEqual(reconcileSelections(picks,[{...original,id:'audio',duration:181000}]),
     {missing:[],alternatives:{video:'audio'}});
+});
+
+test('an incomplete destination read can confirm existing tracks but cannot authorize a retry write', async t => {
+  const dir = await mkdtemp(join(tmpdir(), 'potok-retry-'));
+  const previous = process.env.POTOK_DATA_DIR;
+  process.env.POTOK_DATA_DIR = dir;
+  t.after(async () => {
+    if (previous === undefined) delete process.env.POTOK_DATA_DIR;
+    else process.env.POTOK_DATA_DIR = previous;
+    await rm(dir, { recursive: true, force: true });
+  });
+  const known = { id: 'YT000000000', title: 'Midnight City', artist: 'M83' };
+  const unseen = { id: 'YT000000001', title: 'Intro', artist: 'The xx' };
+  await writeFile(join(dir, 'state.json'), JSON.stringify({
+    accounts: {}, pairs: [],
+    demo: { youtube: [{ id: 'dest', name: 'Destination', ids: [known.id, 'unreadable'] }] },
+    drafts: { draft: {
+      id: 'draft', demo: true, source: 'csv', dest: 'youtube', status: 'partial',
+      expiresAt: Date.now() + 60_000, target: { id: 'dest' },
+      rows: [known, unseen].map(track => ({ track, match: track, options: [track], status: 'matched' })),
+      added: 0, total: 2, searches: [], outcomes: ['unverified', 'unverified'],
+      pendingIds: [known.id, unseen.id],
+    } },
+  }));
+  let handler;
+  let port;
+  t.mock.method(Server.prototype, 'listen', function (value, _host, onListening) {
+    handler = this.listeners('request')[0];
+    port = value;
+    onListening();
+    return this;
+  });
+  await import('../server.mjs');
+  const request = (action = '', body) => new Promise(resolve => {
+    const req = Readable.from(body ? [Buffer.from(JSON.stringify(body))] : []);
+    req.url = '/api/drafts/draft' + action + '?demo=1';
+    req.method = body ? 'POST' : 'GET';
+    req.headers = { host: '127.0.0.1:' + port, 'content-type': 'application/json' };
+    handler(req, {
+      writeHead(status) { this.status = status; },
+      end(data) { resolve({ status: this.status, draft: JSON.parse(data) }); },
+    });
+  });
+  async function settledDraft() {
+    const deadline = Date.now() + 4000;
+    while (Date.now() < deadline) {
+      const { draft } = await request();
+      if (draft.status !== 'applying') return draft;
+      await delay(20);
+    }
+    assert.fail('Transfer did not settle');
+  }
+  assert.equal((await request('/verify', {})).status, 202);
+  assert.deepEqual((await settledDraft()).outcomes, ['added', 'unverified']);
+
+  assert.equal((await request('/apply', { retry: [1] })).status, 202);
+  const result = await settledDraft();
+  assert.equal(result.status, 'partial');
+  assert.match(result.error, /1 из 2/);
+  assert.deepEqual(result.outcomes, ['added', 'unverified']);
+  assert.ok(result.events.every(event => event.requested === undefined));
 });

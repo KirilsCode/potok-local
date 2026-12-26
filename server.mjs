@@ -308,7 +308,9 @@ function applyDraft(draft, changes = {}, retry, verifyOnly = false) {
         saveDraft(draft);
       } else {
         draft.target = await availablePlaylist(draft.dest, draft.target?.id || draft.targetId, draft.demo, true);
-        existing = partial ? await readPlaylist(client, { id:draft.target.id },
+        // A read-only check can confirm present IDs despite a stale count.
+        // A write requires a complete snapshot before treating any ID as absent.
+        existing = verifyOnly ? await readPlaylist(client, { id:draft.target.id },
           (done,total) => reportProgress(draft,'verifying',draft.dest,done,total))
           : await readTracks(draft, draft.dest, draft.target, draft.demo);
       }
