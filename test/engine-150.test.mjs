@@ -91,6 +91,23 @@ test('a different channel label does not hide an exact match to the original son
     {missing:[],alternatives:{video:'audio'}});
 });
 
+test('duplicate occurrences of an alternate ID cannot confirm two different selections', () => {
+  const song = { title: 'Track', artist: 'Artist' };
+  const picks = new Map([['first', song], ['second', song]]);
+  const alternate = { ...song, id: 'alternate' };
+  assert.deepEqual(reconcileSelections(picks, [alternate, { ...alternate }]), {
+    missing: ['second'], alternatives: { first: 'alternate' },
+  });
+});
+
+test('an original recording cannot verify an alternate version with a different title', () => {
+  const original = { title: 'Song', artist: 'Artist' };
+  const picks = new Map([['remix', { ...original, title: 'Song (Remix)', original }]]);
+  assert.deepEqual(reconcileSelections(picks, [{ ...original, id: 'studio' }]), {
+    missing: ['remix'], alternatives: {},
+  });
+});
+
 test('interrupted drafts recover from their saved phase without repeating uncertain writes', async t => {
   const dir = await mkdtemp(join(tmpdir(), 'potok-retry-'));
   const previous = process.env.POTOK_DATA_DIR;
@@ -103,6 +120,7 @@ test('interrupted drafts recover from their saved phase without repeating uncert
   const known = { id: 'YT000000000', title: 'Midnight City', artist: 'M83' };
   const unseen = { id: 'YT000000001', title: 'Intro', artist: 'The xx' };
   const unapproved = { id: 'YT000000002', title: 'Nightcall', artist: 'Kavinsky' };
+  const manual = { ...known, id: 'manual-cover', artist: 'Another artist' };
   const rows = [known, unseen].map(track => ({ track, match: track, options: [track], status: 'matched' }));
   const saved = { demo: true, source: 'csv', dest: 'youtube', expiresAt: Date.now() + 60_000,
     rows, added: 0, total: 2, searches: [] };
@@ -120,6 +138,9 @@ test('interrupted drafts recover from their saved phase without repeating uncert
         rows: [{ track: unseen, match: unseen }, { track: unapproved, match: unapproved }]
           .map(row => ({ ...row, options: [row.match], status: 'matched' })),
         outcomes: ['unverified', 'unverified'] },
+      manual: { ...saved, id: 'manual', status: 'partial', target: { id: 'dest' },
+        rows: [{ track: known, match: known, options: [known, manual], status: 'matched' }],
+        total: 1, outcomes: ['unverified'], pendingIds: [manual.id], choices: { 0: manual.id } },
     },
   }));
   let handler;
@@ -187,4 +208,9 @@ test('interrupted drafts recover from their saved phase without repeating uncert
   const state = JSON.parse(await readFile(join(dir, 'state.json'), 'utf8'));
   assert.deepEqual(state.demo.youtube.find(item => item.id === 'complete').ids, [unseen.id]);
   assert.deepEqual(state.drafts.review.pendingIds, []);
+
+  assert.equal((await request('/verify', {}, 'manual')).status, 202);
+  const manualResult = await settledDraft('manual');
+  assert.deepEqual(manualResult.outcomes, ['unverified']);
+  assert.equal(manualResult.added, 0);
 });

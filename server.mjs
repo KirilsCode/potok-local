@@ -304,13 +304,17 @@ function applyDraft(draft, changes = {}, retry, verifyOnly = false) {
   }
   reject(verifyOnly && (!partial || !draft.target?.id), 'Сейчас проверку продолжить нельзя.', 409);
   const choices = { ...draft.choices, ...changes };
+  const manualIds = new Set(draft.rows.map((_, i) => choices[i]).filter(Boolean));
   const selectedTracks = draft.rows.flatMap((row, i) => {
     const selected = choices[i];
     if (selected === null) return [];
-    if (selected === undefined) return row.match ? [{ ...row.match, original:row.track }] : [];
+    if (selected === undefined) {
+      if (!row.match) return [];
+      return [manualIds.has(row.match.id) ? row.match : { ...row.match, original: row.track }];
+    }
     const track = row.options.find(option => option.id === selected);
     reject(!track, 'Выберите трек из предложенных совпадений.');
-    return [{ ...track, original:row.track }];
+    return [track];
   });
   const selectedById = new Map(selectedTracks.map(track => [track.id, track]));
   const ids = [...selectedById.keys()];
