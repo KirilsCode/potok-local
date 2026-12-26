@@ -205,7 +205,7 @@ const connectionRecovery = new Map([
 function visibleDraft(draft) {
   const { id, status, error, source, dest, name, target, total, rows, added, progress } = draft;
   return { events: draft.events, outcomes: draft.outcomes, hasCsv: Boolean(draft.snapshot), choices: draft.choices,
-    id, status, error, source, sourceName: draft.sourceName, dest, name, target, total, added, progress,
+    id, status, error, source, sourceId: draft.sourceId, sourceName: draft.sourceName, dest, targetId: draft.targetId, name, target, total, added, progress,
     createdAt: draft.expiresAt - draftLifetime, lastReadAt: draft.lastReadAt, canResume: canResumeDraft(draft),
     creationUnconfirmed: draft.creationUnconfirmed, connectionRecovery: connectionRecovery.get(error),
     processed: rows.length, counts: summarize(rows),
@@ -615,6 +615,7 @@ const staticFiles = {
   '/': ['public/index.html', 'text/html; charset=utf-8'],
   '/results.js': ['public/results.js', 'text/javascript; charset=utf-8'],
   '/transfer-report.js': ['lib/transfer-report.mjs', 'text/javascript; charset=utf-8'],
+  '/transfer-wizard.js': ['lib/transfer-wizard.mjs', 'text/javascript; charset=utf-8'],
   '/app.js': ['public/app.js', 'text/javascript; charset=utf-8'],
   '/styles.css': ['public/styles.css', 'text/css; charset=utf-8'],
   '/tracks.js': ['lib/tracks.mjs', 'text/javascript; charset=utf-8'],

@@ -1,5 +1,6 @@
 import { transferResults } from '/results.js';
 import { formatReport } from '/transfer-report.js';
+import { setupFromDraft, sameTransferSetup, reviewOrder } from '/transfer-wizard.js';
 import { exactMetadata, matchReason, rankCandidates, encodeCsv, parseSpotifyArchive } from '/tracks.js';
 
 const main = document.querySelector('#main');
@@ -159,7 +160,7 @@ function transferPage() {
   const prompt = target ? 'Куда перенести?' : sources[id];
   const targets = { ...names, csv:'CSV-файл' };
   delete targets[f.source];
-  const header = target ? `<p class="origin-label">${sources[f.source]} · ${esc(f.source === 'apple' ? 'По ссылке' : state.playlists[f.source].find(p=>p.id===f.sourceId)?.name)}</p>
+  const header = target ? `<p class="origin-label">${sources[f.source]} · ${esc(f.source === 'apple' ? 'По ссылке' : (state.playlists[f.source].find(p=>p.id===f.sourceId)?.name || f.sourceName || f.sourceId))}</p>
     <div class="picker" role="group" aria-label="Куда">${Object.entries(targets).map(([key,name])=>`<button type="button" class="service" data-action="service" data-field="dest" data-id="${key}" aria-pressed="${key===id}">${name}</button>`).join('')}</div>` : '';
   if (target && id==='csv') return shell(prompt,`<form class="panel stack" data-form="export">${header}
     <input type="hidden" name="source" value="${f.source}"><input type="hidden" name="sourceId" value="${esc(f.sourceId)}">
@@ -172,8 +173,10 @@ function transferPage() {
     ${id==='spotify' ? spotifyBrowserSettings(state.status.accounts[id]) : youtubeMusicSettings(state.status.accounts[id])}
     <a class="muted-link" href="#guides/${id}">Как подключить ${names[id]}</a>
     ${!target ? '<a href="#csv" class="muted-link">Загрузить CSV или архив Spotify</a>' : ''}${back}</div>`);
+  const savedOption = !apple && f[field] && !state.playlists[id].some(item => item.id === f[field])
+    ? option(f[field], (target ? f.targetName : f.sourceName) || f[field], f[field]) : '';
   const playlist = apple ? appleInput(f) : select(field,target?'Плейлист в '+names[id]:'Плейлист',
-      listOptions(id,f[field],target?'Создать новый плейлист':'Выберите плейлист',target),!target);
+      listOptions(id,f[field],target?'Создать новый плейлист':'Выберите плейлист',target) + savedOption,!target);
   const link = ytLink ? `<button type="button" class="btn text" data-action="youtube-link" data-id="${field}">Добавить по ссылке</button>` : id==='spotify' && state.status.accounts.spotify?.kind==='browser'
     ? `<button type="button" class="btn text" data-action="open-spotify-playlist" data-id="${field}">Добавить по ссылке</button>` : '';
   return shell(prompt,`<form class="panel stack" data-form="${target?'transfer':'choose-playlist'}">
@@ -383,6 +386,7 @@ function guidesPage() {
     <summary>${name}</summary><div class="disclosure-body guide-body">${content}</div></details>`).join('')}</div>`;
 }
 function setTransferSourceName(name) {
+  state.transfer.sourceName = name;
   state.transfer.name = [...name].slice(0, other(state.transfer.source) === 'spotify' ? 100 : 150).join('');
 }
 const renderers = { history: () => recentTransfers() || title('Здесь появятся ваши переносы'), transfer: transferPage, csv: csvPage, sync: syncPage, settings: settingsPage, guides: guidesPage };
@@ -435,7 +439,7 @@ function setupGuides() {
 function render() {
   renderNavigation();
   const saved = state.savedPreview[state.page];
-  main.innerHTML = (saved && !state.drafts[state.page] ? `<div class="resume-panel"><button class="btn secondary" data-action="resume-preview">Вернуться к переносу · ${esc(saved.draft.target?.name || saved.draft.name || saved.draft.source)}</button></div>` : '') + renderers[state.page]();
+  main.innerHTML = (saved && !state.drafts[state.page] ? `<div class="resume-panel"><button class="btn secondary" data-action="resume-preview">Вернуться к переносу · ${esc(saved.draft.target?.name || saved.draft.name || saved.draft.source)}</button><p class="meta">Если изменить плейлист или назначение, начнётся новая проверка. Этот черновик останется в истории.</p></div>` : '') + renderers[state.page]();
   filterResults();
   if (state.page === 'guides') setupGuides();
 }
@@ -482,30 +486,56 @@ const reviewState = page => state.reviews[page] ??= { onlyReview: false, bulk: n
 const previewKey = page => `potok:${state.demo ? 'demo' : 'live'}:preview:${page}`;
 function savePreview(page) {
   try {
-    const draft = state.drafts[page];
-    const { onlyReview, bulk } = reviewState(page);
-    if (draft) { const data = JSON.stringify({
-      id: draft.id, choices: state.choices[page], onlyReview, bulk: [...bulk], reviewed:[...(reviewState(page).reviewed || [])],
+    const saved = state.savedPreview[page];
+    const draft = state.drafts[page] || saved?.draft;
+    if (!draft) {
+      localStorage.removeItem(previewKey(page));
+      return;
+    }
+    const editing = !state.drafts[page];
+    const review = editing ? saved.review : reviewState(page);
+    const data = JSON.stringify({
+      id: draft.id, editing, choices: editing ? saved.choices : state.choices[page],
+      onlyReview: review.onlyReview, pendingFirst: review.pendingFirst,
+      filter: review.filter, sorted: review.sorted, query: review.query,
+      bulk: [...review.bulk], reviewed: [...(review.reviewed || [])],
     });
-      localStorage.setItem(previewKey(page),data);
-      localStorage.setItem(previewKey(page)+':'+draft.id,data);
-    } else localStorage.removeItem(previewKey(page));
+    localStorage.setItem(previewKey(page), data);
+    localStorage.setItem(previewKey(page) + ':' + draft.id, data);
   } catch { /* The preview remains available in the current page. */ }
+}
+function editPreview(page) {
+  const draft = state.drafts[page];
+  const setup = setupFromDraft(draft);
+  state.savedPreview[page] = { draft, choices: state.choices[page], review: reviewState(page), file: state.csvDraftFile?.id === draft.id ? state.csvDraftFile.file : undefined };
+  const form = draft.source === 'csv' ? state.csv : state.transfer;
+  if (draft.source === 'csv') Object.assign(form, { dest: setup.dest, targetId: setup.targetId, name: setup.name });
+  else Object.assign(form, setup);
+  if (page === 'transfer') {
+    state.stage = draft.source === 'csv' ? 'csv' : setup.sourceId ? 'target' : 'source';
+    history.replaceState(null, '', modeUrl(state.demo));
+  }
+  delete state.drafts[page];
+  savePreview(page);
+  if (state.page === page) render();
 }
 async function restorePreview(page) {
   try {
     const id = page === 'transfer' && new URLSearchParams(location.search).get('draft');
     const local = JSON.parse(localStorage.getItem(previewKey(page)));
-    const saved = id && /^[a-f0-9-]{36}$/.test(id) && local?.id !== id ? JSON.parse(localStorage.getItem(previewKey(page)+':'+id)) || { id } : local;
+    const saved = id && /^[a-f0-9-]{36}$/.test(id) && local?.id !== id ? JSON.parse(localStorage.getItem(previewKey(page) + ':' + id)) || { id } : local;
     if (!saved) return;
     const draft = await call(`drafts/${saved.id}`);
-    if (draft.status === 'done' && !id) return;
+    if (state.drafts[page] || draft.status === 'done' && !id) return;
     state.drafts[page] = draft;
-    state.choices[page] = saved.choices || state.drafts[page].choices || {};
-    state.reviews[page] = { onlyReview: saved.onlyReview === true, bulk: new Set(saved.bulk || []), reviewed:new Set((saved.reviewed || []).filter(i=>draft.outcomes?.[i]==="unverified")) };
+    state.choices[page] = saved.choices || draft.choices || {};
+    state.reviews[page] = { onlyReview: saved.onlyReview === true, pendingFirst: saved.pendingFirst === true,
+      filter: saved.filter, sorted: saved.sorted, query: saved.query, bulk: new Set(saved.bulk || []),
+      reviewed: new Set((saved.reviewed || []).filter(i => draft.outcomes?.[i] === 'unverified')) };
     discardUnsafeBulk(page);
+    if (!id && saved.editing && !['preparing', 'applying'].includes(draft.status)) return editPreview(page);
     await watchDraft(page);
-  } catch { savePreview(page); }
+  } catch { /* Keep saved choices if the status request failed. */ }
 }
 function trackCell(track) {
   const title = track.title || (track.row ? `Строка ${track.row}` : 'Трек без названия');
@@ -557,9 +587,10 @@ function previewCounts({ selected, pending, skipped, duplicates }) {
 }
 function previewActions(page, { review, pending, pickable }, status) {
   if (!review || status === 'done') return '';
-  const { onlyReview, bulk } = reviewState(page);
+  const { onlyReview, bulk, pendingFirst } = reviewState(page);
   return `${pending ? '<button type="button" class="btn primary" data-action="review-next">Разобрать по одному · '+pending+'</button>' : ''}
     <button type="button" class="btn secondary" data-action="filter-review" aria-pressed="${onlyReview}">Только спорные</button>
+    <button type="button" class="btn secondary" data-action="order-review" aria-pressed="${Boolean(pendingFirst)}">Спорные сначала</button>
     ${pickable ? `<button type="button" class="btn secondary" data-action="pick-first">Выбрать совпадения (${pickable})</button>` : ''}
     ${bulk.size ? '<button type="button" class="btn text" data-action="undo-pick-first">Отменить массовый выбор</button>' : ''}
     ${pending > pickable ? `<span class="meta">Нужно проверить вручную: ${pending - pickable}</span>` : ''}`;
@@ -651,7 +682,7 @@ function draftView(page) {
     <div class="preview-actions" data-preview-actions>${previewActions(page, stats, status)}</div></div>`;
   const targetName = draft.target?.name || draft.name;
   const onlyReview = status !== 'done' && stats.review && reviewState(page).onlyReview;
-  const table = rows.length ? `<div class="preview-scroll" tabindex="0" aria-label="Найденные треки"><table class="tracks-table"><thead><tr><th>Исходный трек</th><th>Совпадение</th></tr></thead><tbody>${rows.map((row, i) => {
+  const table = rows.length ? `<div class="preview-scroll" tabindex="0" aria-label="Найденные треки"><table class="tracks-table"><thead><tr><th>Исходный трек</th><th>Совпадение</th></tr></thead><tbody>${reviewOrder(rows, choices, reviewState(page).pendingFirst).map(([i, row]) => {
     if (onlyReview && !uncertain(row)) return '';
     const selected = selectedId(row, i, choices);
     const selectedTrack = row.options.find(track => track.id === selected);
@@ -887,18 +918,18 @@ async function submit(form) {
     return;
   }
   const page = state.page;
-  if (kind === 'import' && !state.csv.file) throw new Error('Выберите CSV-файл.');
+  const csvFile = kind === 'import' ? state.csv.file : null;
+  if (kind === 'import' && !csvFile) throw new Error('Выберите CSV-файл.');
   const body = kind === 'transfer' ? { ...formValues, source: state.transfer.source, dest: destination(state.transfer) }
-    : { ...formValues, source: 'csv', csv: await state.csv.file.text() };
+    : { ...formValues, source: 'csv', csv: await csvFile.text() };
   delete body.file;
   const saved = state.savedPreview[page];
-  if (saved?.request && ['source','sourceId','dest','targetId','name','csv'].every(key =>
-    (saved.request[key] || '') === (body[key] || ''))) {
-    return action({dataset:{action:'resume-preview'}});
+  if (saved && sameTransferSetup(setupFromDraft(saved.draft), body)
+    && (body.source !== 'csv' || saved.file === csvFile)) {
+    return action({ dataset: { action: 'resume-preview' } });
   }
   state.drafts[page] = await call('drafts', body);
-  state.requests ??= {};
-  state.requests[page] = body;
+  if (body.source === 'csv') state.csvDraftFile = { id: state.drafts[page].id, file: csvFile };
   delete state.savedPreview[page];
   render();
   state.choices[page] = {};
@@ -972,7 +1003,8 @@ async function action(button) {
   if (action === 'resume-preview') {
     const page = state.page;
     const saved = state.savedPreview[page];
-    state.drafts[page] = saved.draft;
+    if (!saved) return;
+    state.drafts[page] = await call(`drafts/${saved.draft.id}`);
     state.choices[page] = saved.choices;
     state.reviews[page] = saved.review;
     delete state.savedPreview[page];
@@ -1035,11 +1067,12 @@ async function action(button) {
     if (button.dataset.field === 'source' && id === 'csv') { state.stage = 'csv'; return render(); }
     const f = state.transfer;
     if (button.dataset.field === 'source') {
-      if (f.source !== id) Object.assign(f, { source:id, sourceId:'', name:'', targetId:'', dest:id==='apple'?'youtube':other(id) });
+      if (f.source !== id) Object.assign(f, { source:id, sourceId:'', sourceName:'', name:'', targetId:'', targetName:'', dest:id==='apple'?'youtube':other(id) });
       state.stage = 'playlist';
     } else if (f.dest !== id) {
       f.dest = id;
       f.targetId = '';
+      f.targetName = '';
       f.name = [...f.name].slice(0,id==='spotify'?100:150).join('');
     }
     return render();
@@ -1148,21 +1181,7 @@ async function action(button) {
   if (action === 'close-draft') {
     const page = state.page;
     const draft = state.drafts[page];
-    if (draft.status !== 'done') {
-      if (draft.target?.id) {
-        const form = draft.source === 'csv' ? state.csv : state.transfer;
-        form.dest = draft.dest;
-        form.targetId = draft.target.id;
-      }
-      savePreview(page);
-      state.savedPreview[page] = { draft, request: state.requests?.[page], choices: state.choices[page], review: reviewState(page) };
-      if (page === 'transfer') {
-        state.stage = draft.source === 'csv' && state.csv.file ? 'csv' : state.transfer.sourceId ? 'target' : 'source';
-        history.replaceState(null, '', modeUrl(state.demo));
-      }
-      delete state.drafts[page];
-      return render();
-    }
+    if (draft.status !== 'done') return editPreview(page);
     if (state.page === 'transfer') {
       state.stage = state.drafts.transfer?.status === 'done' || !state.transfer.sourceId ? 'source' : 'target';
       if (state.stage === 'source') Object.assign(state.transfer,{sourceId:'',targetId:'',name:'',dest:state.transfer.source==='youtube'?'spotify':'youtube'});
@@ -1176,12 +1195,13 @@ async function action(button) {
     savePreview(state.page);
     updateDraft(state.page);
   }
-  if (['filter-review', 'pick-first', 'undo-pick-first'].includes(action)) {
+  if (['filter-review', 'order-review', 'pick-first', 'undo-pick-first'].includes(action)) {
     const page = state.page;
     const review = reviewState(page);
     const choices = state.choices[page];
     let focus = action;
     if (action === 'filter-review') review.onlyReview = !review.onlyReview;
+    if (action === 'order-review') review.pendingFirst = !review.pendingFirst;
     if (action === 'pick-first') {
       for (const [index, row] of state.drafts[page].rows.entries()) {
         if (!awaitingChoice(row, index, choices)) continue;
@@ -1199,7 +1219,7 @@ async function action(button) {
     }
     savePreview(page);
     updateDraft(page);
-    if (action === 'filter-review') document.querySelector('.preview-scroll')?.scrollTo(0, 0);
+    if (action === 'filter-review' || action === 'order-review') document.querySelector('.preview-scroll')?.scrollTo(0, 0);
     document.querySelector(`[data-action="${focus}"]`)?.focus();
   }
   if (action === 'apply-draft' && previewStats(state.drafts[state.page].rows,state.choices[state.page]).pending) {
