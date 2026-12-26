@@ -4,17 +4,17 @@
 
 **Переносите плейлисты между Spotify и YouTube Music. Импортируйте ссылки Apple Music и сохраняйте копии в CSV.**
 
-[![Release](https://img.shields.io/badge/Potok-v1.7.0-bda8ff?style=for-the-badge)](https://github.com/KirilsCode/potok-local/releases/tag/v1.7.0)
-[![macOS](https://img.shields.io/badge/macOS-Apple%20Silicon-242430?style=for-the-badge&logo=apple)](https://github.com/KirilsCode/potok-local/releases/download/v1.7.0/Potok-Mac-arm64.zip)
-[![Windows](https://img.shields.io/badge/Windows-x64-2266bb?style=for-the-badge)](https://github.com/KirilsCode/potok-local/releases/download/v1.7.0/Potok-Windows-x64.zip)
-[![Chrome](https://img.shields.io/badge/Chrome-Extension-24765b?style=for-the-badge&logo=googlechrome&logoColor=white)](https://github.com/KirilsCode/potok-local/releases/download/v1.7.0/Potok-Chrome.zip)
+[![Release](https://img.shields.io/badge/Potok-v1.8.0-bda8ff?style=for-the-badge)](https://github.com/KirilsCode/potok-local/releases/tag/v1.8.0)
+[![macOS](https://img.shields.io/badge/macOS-Apple%20Silicon-242430?style=for-the-badge&logo=apple)](https://github.com/KirilsCode/potok-local/releases/download/v1.8.0/Potok-Mac-arm64.zip)
+[![Windows](https://img.shields.io/badge/Windows-x64-2266bb?style=for-the-badge)](https://github.com/KirilsCode/potok-local/releases/download/v1.8.0/Potok-Windows-x64.zip)
+[![Chrome](https://img.shields.io/badge/Chrome-Extension-24765b?style=for-the-badge&logo=googlechrome&logoColor=white)](https://github.com/KirilsCode/potok-local/releases/download/v1.8.0/Potok-Chrome.zip)
 
 [English](README.en.md)　·　[Сайт](https://kirilscode.github.io/potok-local/)　·　[Быстрый старт](https://kirilscode.github.io/potok-local/install.html)　·　[Данные и ограничения](https://kirilscode.github.io/potok-local/limitations.html)
 
 </div>
 
-> **[Что нового · 1.7.0](https://github.com/KirilsCode/potok-local/releases/tag/v1.7.0)**
-> В истории можно фильтровать переносы по статусу и источнику. Результаты разделяют автоматические и ручные добавления, а отчёт можно скачать в CSV, JSON или Markdown.
+> **[Что нового · 1.8.0](https://github.com/KirilsCode/potok-local/releases/tag/v1.8.0)**
+> Из предупреждения о подключении можно сразу открыть нужный аккаунт и затем вернуться к тому же переносу. Кнопка пропуска теперь наверху окна ручной проверки.
 
 **Автообновление расширения**
 
