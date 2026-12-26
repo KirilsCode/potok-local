@@ -1,9 +1,52 @@
-<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><title>CSV Import and Export · Potok</title><link rel="stylesheet" href="../guide.css"></head>
-<body><main><header><a class="lang-switch" href="../csv.html">RU</a><a href="index.html">Potok<i>.</i></a><a href="https://github.com/KirilsCode/potok-local/releases/latest">Download the application</a></header>
-<div class="layout"><nav aria-label="Sections"><small>GUIDE</small><a href="install.html">Installation</a><a href="chrome.html">Chrome extension</a><a href="free.html">Spotify Free</a><a href="premium.html">Spotify Premium</a><a href="youtube.html">YouTube Music</a><a href="apple.html">Apple Music</a><a href="transfer.html">First transfer</a><a aria-current="page" href="csv.html">CSV import and export</a><a href="sync.html">Sync</a><a href="errors.html">Frequently asked questions</a><a href="limitations.html">Limits and recovery</a></nav>
-<article><small>POTOK / 1.9.2</small><h1>CSV import and export</h1>
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="theme-color" content="#f5f4ef">
+  <title>CSV Import and Export · Potok</title>
+  <link rel="stylesheet" href="../site.css">
+  <script defer src="../site.js"></script>
+</head>
+<body>
+<header class="site-header">
+  <div class="frame site-bar">
+    <a class="wordmark" href="index.html">Potok</a>
+    <nav class="site-nav" aria-label="Main navigation">
+      <a href="install.html">Guides</a>
+      <a class="site-source" href="https://github.com/KirilsCode/potok-local">GitHub</a>
+      <details class="language-menu" data-language-menu>
+        <summary>English</summary>
+        <ul>
+          <li><a href="../csv.html" hreflang="ru" lang="ru">Русский</a></li>
+          <li><a href="csv.html" hreflang="en" lang="en" aria-current="true">English</a></li>
+        </ul>
+      </details>
+    </nav>
+  </div>
+</header>
+<main class="frame guide-layout">
+<nav class="guide-nav" aria-label="Guide topics">
+  <a href="install.html">Installation</a>
+  <a href="chrome.html">Chrome extension</a>
+  <a href="free.html">Spotify Free</a>
+  <a href="premium.html">Spotify Premium</a>
+  <a href="youtube.html">YouTube Music</a>
+  <a href="apple.html">Apple Music</a>
+  <a href="transfer.html">First transfer</a>
+  <a href="csv.html" aria-current="page">CSV import and export</a>
+  <a href="sync.html">Sync</a>
+  <a href="errors.html">Frequently asked questions</a>
+  <a href="limitations.html">Limits and recovery</a>
+</nav>
+<article class="guide-content">
+<h1>CSV import and export</h1>
 <h2>Save a playlist</h2><p>Open Menu → CSV import and export. Under Export, select a service and playlist, then choose Download CSV. If YouTube Music returns only part of the list, Potok shows how many tracks are available and lets you download them separately.</p>
 <h2>Import a playlist</h2><p>Under Import, choose a CSV up to 4 MB, a service and a destination. Use a Potok export or a UTF-8 CSV with <code>title</code> and <code>artist</code> columns. Select Review matches.</p>
 <h2>Use a Spotify archive</h2><p>Request your data from <a href="https://www.spotify.com/account/privacy/">Spotify</a>. Extract the archive and open <code>Playlist*.json</code> under Spotify archive.</p>
 <p>Source CSV can be imported again. The report in History explains the transfer outcome and is available as CSV, JSON or Markdown.</p>
-<footer><span>Next</span><a href="sync.html">Sync →</a></footer></article></div></main></body></html>
+<footer><span>Next</span><a href="sync.html">Sync →</a></footer>
+</article>
+</main>
+</body>
+</html>

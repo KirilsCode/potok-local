@@ -1,7 +1,46 @@
-<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><title>YouTube Music · Potok</title><link rel="stylesheet" href="../guide.css"></head>
-<body><main><header><a class="lang-switch" href="../youtube.html">RU</a><a href="index.html">Potok<i>.</i></a><a href="https://github.com/KirilsCode/potok-local/releases/latest">Download the application</a></header>
-<div class="layout"><nav aria-label="Sections"><small>GUIDE</small><a href="install.html">Installation</a><a href="chrome.html">Chrome extension</a><a href="free.html">Spotify Free</a><a href="premium.html">Spotify Premium</a><a aria-current="page" href="youtube.html">YouTube Music</a><a href="apple.html">Apple Music</a><a href="transfer.html">First transfer</a><a href="csv.html">CSV import and export</a><a href="sync.html">Sync</a><a href="errors.html">Frequently asked questions</a><a href="limitations.html">Limits and recovery</a></nav>
-<article><small>POTOK / 1.9.2</small><h1>YouTube Music</h1>
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="theme-color" content="#f5f4ef">
+  <title>YouTube Music · Potok</title>
+  <link rel="stylesheet" href="../site.css">
+  <script defer src="../site.js"></script>
+</head>
+<body>
+<header class="site-header">
+  <div class="frame site-bar">
+    <a class="wordmark" href="index.html">Potok</a>
+    <nav class="site-nav" aria-label="Main navigation">
+      <a href="install.html">Guides</a>
+      <a class="site-source" href="https://github.com/KirilsCode/potok-local">GitHub</a>
+      <details class="language-menu" data-language-menu>
+        <summary>English</summary>
+        <ul>
+          <li><a href="../youtube.html" hreflang="ru" lang="ru">Русский</a></li>
+          <li><a href="youtube.html" hreflang="en" lang="en" aria-current="true">English</a></li>
+        </ul>
+      </details>
+    </nav>
+  </div>
+</header>
+<main class="frame guide-layout">
+<nav class="guide-nav" aria-label="Guide topics">
+  <a href="install.html">Installation</a>
+  <a href="chrome.html">Chrome extension</a>
+  <a href="free.html">Spotify Free</a>
+  <a href="premium.html">Spotify Premium</a>
+  <a href="youtube.html" aria-current="page">YouTube Music</a>
+  <a href="apple.html">Apple Music</a>
+  <a href="transfer.html">First transfer</a>
+  <a href="csv.html">CSV import and export</a>
+  <a href="sync.html">Sync</a>
+  <a href="errors.html">Frequently asked questions</a>
+  <a href="limitations.html">Limits and recovery</a>
+</nav>
+<article class="guide-content">
+<h1>YouTube Music</h1>
 <p>Use one-time import to read a single playlist. Connect your channel to add tracks or sync playlists.</p>
 <h2 id="once">Import one playlist from Chrome</h2>
 <ol><li><a href="chrome.html">Install the extension</a>. In Potok, open Menu → Accounts → YouTube Music → Connect via Chrome → Import open playlist.</li>
@@ -13,4 +52,8 @@
 <li>In Potok’s YouTube Music card, select Connect via Chrome or Refresh session. Choose Enter request manually, paste it and select Connect.</li></ol>
 <aside>The request contains sign-in data. Paste it only into your local Potok app. After connecting, replace the clipboard contents with ordinary text.</aside>
 <p>If <code>browse</code> is missing, make sure you are on the library page. For a session error, refresh it under the same channel.</p>
-<footer><span>Next</span><a href="transfer.html">First transfer →</a></footer></article></div></main></body></html>
+<footer><span>Next</span><a href="transfer.html">First transfer →</a></footer>
+</article>
+</main>
+</body>
+</html>

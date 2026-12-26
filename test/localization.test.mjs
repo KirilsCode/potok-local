@@ -7,7 +7,21 @@ test('English site uses English text', () => {
   const files = readdirSync(new URL('../docs/en/', import.meta.url));
   for (const file of files.filter(f => f.endsWith('.html'))) {
     const html = read('docs/en/' + file).toString();
-    assert.doesNotMatch(html, /[а-яё]/i, file);
+    const prose = html.replace(/<a\b[^>]*\bhreflang="ru"[^>]*>Русский<\/a>/g, '');
+    assert.doesNotMatch(prose, /[а-яё]/i, file);
+  }
+});
+
+test('every page offers both languages in the top navigation', () => {
+  for (const directory of ['docs/', 'docs/en/']) {
+    for (const file of readdirSync(new URL('../' + directory, import.meta.url)).filter(name => name.endsWith('.html'))) {
+      const html = read(directory + file).toString();
+      const topbar = html.match(/<header class="site-header">([\s\S]*?)<\/header>/)?.[1];
+      assert.ok(topbar?.includes('data-language-menu'), directory + file);
+      assert.match(topbar, /hreflang="ru"[^>]*>Русский<\/a>/, directory + file);
+      assert.match(topbar, /hreflang="en"[^>]*>English<\/a>/, directory + file);
+      assert.equal(topbar.match(/aria-current="true"/g)?.length, 1, directory + file);
+    }
   }
 });
 
