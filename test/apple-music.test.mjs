@@ -104,7 +104,7 @@ test('Apple Music → saved CSV → new YouTube demo playlist, without duplicate
   assert.equal(pending.rows[7].status,'missing');
   assert.equal(parseCsv(await api(route+'/csv')).length,8);
   const search = (query,index=7)=>api(route+'/search',{index,query});
-  const options = await search('Roads');
+  const options = await search('Roads Portishead');
   assert.equal(options[0].artist,'Portishead');
   assert.equal((await api(route)).rows[7].match,null);
   await assert.rejects(search('https://example.com/song'));
@@ -121,6 +121,19 @@ test('Apple Music → saved CSV → new YouTube demo playlist, without duplicate
 });
 
 const nextUrl = offset => '/v1/catalog/ua/playlists/' + id + '/tracks?l=ru&offset=' + offset;
+test('Apple Music recognizes localized thousands and retains a track with incomplete credit links', () => {
+  const intent = { id, url: nextUrl(300) };
+  for (const footer of ['Песен: 1,751, 14 ч.', '1.751 songs', '1\u202f751 пісень']) {
+    const html = fixture().replace('Песен: 300, 14 ч.', footer)
+      .replace('"sections":', '"nextIntent":' + JSON.stringify(intent) + ',"sections":')
+      .replace('[{"title":"A"},{"title":"B"}]', '[null,{"title":" B "}]');
+    const result = parseApplePage(html, id);
+    assert.equal(result.expected, 1751);
+    assert.equal(result.tracks[0].artist, 'B');
+    assert.equal(result.tracks[299].id, result.tracks[0].id);
+  }
+});
+
 function paginatedFixture() {
   const intent = { id, url: nextUrl(300), $kind: 'PlaylistPaginationIntent' };
   return parseApplePage(fixture().replace('"sections":', '"nextIntent":' + JSON.stringify(intent) + ',"sections":'), id);

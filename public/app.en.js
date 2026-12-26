@@ -302,16 +302,16 @@ function guidesPage() {
   const guides = [
     ['install', 'Install and get started', `
       <h3 id="mac">Mac with Apple Silicon</h3>
-      <ol><li><a href="https://github.com/KirilsCode/potok-local/releases/download/v1.9.3/Potok-Mac-arm64.zip">Download the Mac archive</a> and unpack it.</li>
+      <ol><li><a href="https://github.com/KirilsCode/potok-local/releases/download/v1.9.4/Potok-Mac-arm64.zip">Download the Mac archive</a> and unpack it.</li>
       <li>Quit the previous version if it is open. Move the Potok app to Applications and open it.</li></ol>
       <h3 id="win">Windows x64</h3>
-      <ol><li><a href="https://github.com/KirilsCode/potok-local/releases/download/v1.9.3/Potok-Windows-x64.zip">Download the Windows archive</a> and choose Extract All.</li>
+      <ol><li><a href="https://github.com/KirilsCode/potok-local/releases/download/v1.9.4/Potok-Windows-x64.zip">Download the Windows archive</a> and choose Extract All.</li>
       <li>Run <code>Potok.exe</code> from the extracted folder. Keep the other files alongside it.</li></ol>
       <h3>First launch</h3>
       <p>Select Menu → Demo to <a href="#guides/transfer">try a transfer</a> without signing in. For your own playlists, open Menu → Accounts.</p>
       <aside>Apple has not notarized the Mac build. The Windows archive passed integrity checks. Running it on Windows still needs verification.</aside>`],
     ['chrome', 'Chrome extension', `
-      <ol><li>In the desktop menu, choose Potok → Show Chrome extension folder. For a standalone install, download and extract the <a href="https://github.com/KirilsCode/potok-local/releases/download/v1.9.3/Potok-Chrome.zip">extension archive</a>.</li>
+      <ol><li>In the desktop menu, choose Potok → Show Chrome extension folder. For a standalone install, download and extract the <a href="https://github.com/KirilsCode/potok-local/releases/download/v1.9.4/Potok-Chrome.zip">extension archive</a>.</li>
       <li>Open <code>chrome://extensions</code> in Chrome and turn on Developer mode.</li>
       <li>Select Load unpacked. Pick the folder containing <code>manifest.json</code>.</li>
       <li>Make sure the extension is enabled. If there is an older copy, disable it and pair the new one with Potok.</li></ol>

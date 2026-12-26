@@ -302,16 +302,16 @@ function guidesPage() {
   const guides = [
     ['install', 'Установка и первый запуск', `
       <h3 id="mac">Mac с Apple Silicon</h3>
-      <ol><li><a href="https://github.com/KirilsCode/potok-local/releases/download/v1.9.3/Potok-Mac-arm64.zip">Скачайте архив для Mac</a> и распакуйте его.</li>
+      <ol><li><a href="https://github.com/KirilsCode/potok-local/releases/download/v1.9.4/Potok-Mac-arm64.zip">Скачайте архив для Mac</a> и распакуйте его.</li>
       <li>Закройте предыдущую версию, если она открыта. Перенесите «Поток.app» в «Программы» и откройте его.</li></ol>
       <h3 id="win">Windows x64</h3>
-      <ol><li><a href="https://github.com/KirilsCode/potok-local/releases/download/v1.9.3/Potok-Windows-x64.zip">Скачайте архив для Windows</a> и выберите «Извлечь всё».</li>
+      <ol><li><a href="https://github.com/KirilsCode/potok-local/releases/download/v1.9.4/Potok-Windows-x64.zip">Скачайте архив для Windows</a> и выберите «Извлечь всё».</li>
       <li>Запустите <code>Potok.exe</code> из распакованной папки. Оставьте остальные файлы рядом.</li></ol>
       <h3>Первый запуск</h3>
       <p>Выберите «Меню → Демо», чтобы попробовать <a href="#guides/transfer">перенос</a> без подключения аккаунтов. Для своих плейлистов откройте «Меню → Аккаунты».</p>
       <aside>Сборка Mac не нотариально заверена Apple. Целостность архива Windows проверена. Запуск на Windows ещё требует проверки.</aside>`],
     ['chrome', 'Расширение Chrome', `
-      <ol><li>В системном меню «Поток» выберите «Папка расширения Chrome». Для отдельной установки скачайте и распакуйте <a href="https://github.com/KirilsCode/potok-local/releases/download/v1.9.3/Potok-Chrome.zip">архив расширения</a>.</li>
+      <ol><li>В системном меню «Поток» выберите «Папка расширения Chrome». Для отдельной установки скачайте и распакуйте <a href="https://github.com/KirilsCode/potok-local/releases/download/v1.9.4/Potok-Chrome.zip">архив расширения</a>.</li>
       <li>Откройте <code>chrome://extensions</code> в Chrome и включите «Режим разработчика».</li>
       <li>Нажмите «Загрузить распакованное расширение». Выберите папку, в которой лежит <code>manifest.json</code>.</li>
       <li>Убедитесь, что расширение включено. Если установлена старая копия, отключите её и заново свяжите расширение с Потоком.</li></ol>

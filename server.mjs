@@ -127,6 +127,7 @@ const localizedError = (error, language) =>
   language !== 'en' || !/[а-яё]/i.test(error) ? error :
     error.startsWith('Spotify не подтвердил запись: ') ? error.replace('Spotify не подтвердил запись: ', 'Spotify could not confirm these additions: ').replace(/ и ещё (\d+)\.$/, ' and $1 more.') :
     /^Получено \d+ из \d+ треков/.test(error) ? error.replace(/Получено (\d+) из (\d+) треков.*/, 'Read $1 of $2 tracks. Retry or export available tracks to CSV.') :
+    /^В строке трека №\d+ больше полей/.test(error) ? error.replace(/^В строке трека №(\d+).*$/, 'Track row $1 has more fields than the CSV header. Check delimiters and quotes.') :
     englishErrors.get(error) ?? (/квот|лимит запросов/i.test(error) ? 'Request limit reached. Try again after the quota resets.'
       : /сесси|подключите|авторизац/i.test(error) ? 'Check your connection in Accounts and reconnect the service.'
       : /плейлист/i.test(error) ? 'Playlist operation failed. Check access to the playlist and try again.'

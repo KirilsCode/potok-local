@@ -2,6 +2,8 @@ import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import { encodeCsv, matchReason, parseCsv, parseSpotifyArchive, rankCandidates, youtubeTrack } from '../lib/tracks.mjs';
 import { appendTracks } from '../lib/operations.mjs';
+import { parseSpotifyTrack } from '../lib/parser-spotify.mjs';
+import { parseYouTubeMusicTrack } from '../lib/parser-youtube.mjs';
 
 test('CSV preserves IDs and escaped metadata on export and reimport', () => {
   const id = 'sp12345678901234567890';
@@ -41,6 +43,7 @@ test('Spotify account exports convert to importable CSV without access to Spotif
     { name: 'Плейлист', items: [
       { track: { trackName: 'Come a Little Closer', artistName: 'Cage the Elephant', trackUri: uri } },
       { track: null, localTrack: { uri: 'spotify:local:Local+Band:Demo:Local+Song:184' } },
+      { track: {}, localTrack: { trackName: 'Local with only metadata', artistName: 'Local Band' } },
       { episode: { episodeName: 'Podcast' } },
     ] },
     { name: 'Пустой', items: [] },
@@ -52,8 +55,19 @@ test('Spotify account exports convert to importable CSV without access to Spotif
   assert.equal(rows[0].ids.spotify, uri.split(':').at(-1));
   assert.equal(rows[1].title, 'Local Song');
   assert.equal(rows[1].artist, 'Local Band');
+  assert.equal(rows[2].title, 'Local with only metadata');
   assert.equal(empty.tracks.length, 0);
   assert.throws(() => parseSpotifyArchive('{"tracks":[]}'), /Playlist1\.json/);
+});
+
+test('provider parsers retain positions when artist metadata is missing or malformed', () => {
+  const spotify = parseSpotifyTrack({ id: 'song', name: 'Song', type: 'track', artists: {} }, 12);
+  assert.equal(spotify.position, 12);
+  assert.equal(spotify.title, 'Song');
+  assert.deepEqual(spotify.artists, []);
+  const youtube = parseYouTubeMusicTrack({ id: 'abcdefghijk', title: 'Song', artists: 'unexpected', artist: 'Band' }, 13);
+  assert.equal(youtube.position, 13);
+  assert.deepEqual(youtube.artists, ['Band']);
 });
 
 test('a repeated transfer skips IDs in the destination and duplicates in the input', async () => {
