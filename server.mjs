@@ -283,10 +283,10 @@ function applyDraft(draft, changes = {}, retry, verifyOnly = false) {
   const selectedTracks = draft.rows.flatMap((row, i) => {
     const selected = choices[i];
     if (selected === null) return [];
-    if (selected === undefined) return row.match ? [row.match] : [];
+    if (selected === undefined) return row.match ? [{ ...row.match, original:row.track }] : [];
     const track = row.options.find(option => option.id === selected);
     reject(!track, 'Выберите трек из предложенных совпадений.');
-    return [track];
+    return [{ ...track, original:row.track }];
   });
   const selectedById = new Map(selectedTracks.map(track => [track.id, track]));
   const ids = [...selectedById.keys()];

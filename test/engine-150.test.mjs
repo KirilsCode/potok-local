@@ -66,3 +66,10 @@ test('changed IDs are confirmed once, with priority for actual IDs', () => {
   rows.push({...song,id:'d',duration:181000});
   assert.deepEqual(reconcileSelections(picks,rows),{missing:[],alternatives:{a:'d'}});
 });
+
+test('a different channel label does not hide an exact match to the original song', () => {
+  const original = {title:'Song',artist:'Artist',duration:180000};
+  const picks = new Map([['video',{title:'Song (Lyrics)',artist:'Channel',original}]]);
+  assert.deepEqual(reconcileSelections(picks,[{...original,id:'audio',duration:181000}]),
+    {missing:[],alternatives:{video:'audio'}});
+});
