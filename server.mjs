@@ -193,12 +193,22 @@ function publicTrack(track, provider, demo) {
     url: !demo && id && (provider === 'apple' || providers.includes(provider)) ? trackUrl(provider, id) : undefined };
 }
 const canResumeDraft = draft => draft.status === 'paused' && !(draft.tracks && draft.rows.length >= draft.total);
+const connectionRecovery = new Map([
+  ...providers.flatMap(provider => [
+    [`Подключите ${serviceNames[provider]}.`, provider],
+    [`Подключите ${serviceNames[provider]} заново.`, provider],
+  ]),
+  ['Подключите расширение «Поток для Spotify» в Chrome.', 'spotify'],
+  ['Подключите Spotify через расширение Chrome.', 'spotify'],
+  ['Подключите YouTube Music через Chrome.', 'youtube'],
+]);
 function visibleDraft(draft) {
   const { id, status, error, source, dest, name, target, total, rows, added, progress } = draft;
   return { events: draft.events, outcomes: draft.outcomes, hasCsv: Boolean(draft.snapshot), choices: draft.choices,
     id, status, error, source, sourceName: draft.sourceName, dest, name, target, total, added, progress,
     createdAt: draft.expiresAt - draftLifetime, lastReadAt: draft.lastReadAt, canResume: canResumeDraft(draft),
-    creationUnconfirmed: draft.creationUnconfirmed, processed: rows.length, counts: summarize(rows),
+    creationUnconfirmed: draft.creationUnconfirmed, connectionRecovery: connectionRecovery.get(error),
+    processed: rows.length, counts: summarize(rows),
     rows: ['preparing', 'applying'].includes(status) ? undefined : rows.map(row => ({
       status: row.status, source: { ...publicTrack(row.track, source, draft.demo), row: row.track.row },
       match: row.match && publicTrack(row.match, dest, draft.demo),

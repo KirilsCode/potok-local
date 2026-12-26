@@ -248,12 +248,14 @@ function outcomeReport(items, rows = []) {
     items.map((key,i) => '<li>' + esc(rows[i]?.source?.title || '') + ' · ' + esc(outcomeLabels[key] || key) + '</li>').join('') + '</ol></div></details>';
 }
 function settingsPage() {
+  const returnLink = state.connectionDraftPage && state.drafts[state.connectionDraftPage]
+    ? `<a class="btn secondary" href="#${state.connectionDraftPage}">Вернуться к переносу</a>` : '';
   return `${title('Аккаунты', '<button class="btn secondary" data-action="diagnostics">Диагностика</button>')}
-    <div class="split-panels">${Object.keys(names).map(provider => {
+    ${returnLink}<div class="split-panels">${Object.keys(names).map(provider => {
       const account = state.status.accounts[provider];
       const browser = account?.kind === 'browser';
       const login = account ? esc(account.name) + (state.demo ? '' : ` · ${browser ? 'Chrome' : 'API'}`) : 'Не подключён';
-      return `<section class="panel stack"><div class="account-title"><div><h2>${names[provider]}</h2><span class="meta">${login}</span></div>
+      return `<section class="panel stack" id="account-${provider}" tabindex="-1"><div class="account-title"><div><h2>${names[provider]}</h2><span class="meta">${login}</span></div>
         ${state.demo ? '' : `<a class="muted-link" href="#guides/${provider}">Гайд<span class="visually-hidden"> · ${names[provider]}</span></a>`}</div>
         ${state.errors[provider] ? notice(state.errors[provider], 'error') : ''}
         ${state.demo ? '' : provider === 'spotify' ? spotifyBrowserSettings(account) : youtubeMusicSettings(account)}
@@ -271,7 +273,7 @@ function extensionStatus(status) {
   const version = status.extensionVersion;
   const update = ['retained','failed'].includes(status.extensionState)
     ? 'Не удалось обновить файлы. Проверьте папку расширения.'
-    : !status.spotifyBrowserOnline ? 'Нет связи'
+    : !status.spotifyBrowserOnline ? (status.accounts.spotify?.kind === 'browser' ? 'Аккаунт сохранён · Нет связи с расширением' : 'Расширение не вышло на связь')
     : version === status.version ? 'Подключено · Актуальная версия'
     : 'Подключено · Проверьте папку расширения';
   return 'Potok ' + status.version + ' · Chrome ' + (version || '—') + ' · ' + update;
@@ -440,12 +442,17 @@ function render() {
 function fromHash() {
   const [page, guide] = location.hash.slice(1).split('/');
   state.page = Object.hasOwn(renderers, page) ? page : 'transfer';
+  if (state.page === state.connectionDraftPage) delete state.connectionDraftPage;
   if (state.page === 'history') void refreshRecent().then(()=>{ if(state.page==='history') render(); });
   if (state.page === 'guides') state.guide = guide || 'transfer';
   if (modal.open) modal.close();
   render();
   const topic = state.page === 'guides' && guide && document.getElementById(`guide-${guide}`);
-  if (topic) topic.scrollIntoView({ block: 'nearest' });
+  const account = state.page === 'settings' && Object.hasOwn(names, guide) && document.getElementById(`account-${guide}`);
+  if (account) {
+    account.scrollIntoView({ block: 'nearest' });
+    account.focus({ preventScroll: true });
+  } else if (topic) topic.scrollIntoView({ block: 'nearest' });
   else window.scrollTo(0, 0);
 }
 function updatePairs() {
@@ -595,14 +602,16 @@ function compare(index, queue=false) {
   const remaining = draft.status === "partial" && draft.outcomes ? remainingResults(page).length : draft.rows.filter((row,i)=>awaitingChoice(row,i,state.choices[page])).length;
   if (index < 0) { modal.close(); return; }
   const row = draft.rows[index];
+  const keepSkipFocus = document.activeElement?.matches('[data-action="choose"][data-id=""]');
   displayModal(queue ? 'Осталось проверить · '+remaining : 'Выбор трека',`<div class="compare stack" data-queue="${Number(queue)}">
     <div class="original"><small>Оригинал</small>${recording(row.source)}</div>
     <form class="search-track" data-form="search-track" data-index="${index}">
       <input type="search" aria-label="Название или ссылка на трек" placeholder="Название или ссылка" maxlength="500" required value="${esc([row.source.title,row.source.artist].filter(Boolean).join(' '))}">
       <button class="btn secondary" data-pending="Ищем…">Найти</button></form>
-    <div class="panel-heading"><h3>${names[draft.dest]}</h3><small class="meta">1–9 выбрать · 0 пропустить</small></div><div class="candidates" aria-live="polite">${candidateList(row,index,row.options)}</div>
-    <button type="button" class="btn text" data-action="choose" data-index="${index}" data-id="">Пропустить${queue?' и продолжить':''}</button></div>`);
+    <div class="panel-heading"><h3>${names[draft.dest]}</h3><small class="meta">1–9 выбрать · 0 пропустить</small></div><div class="candidates" aria-live="polite">${candidateList(row,index,row.options)}</div></div>`,
+    `<button type="button" class="btn secondary" data-action="choose" data-index="${index}" data-id="">Пропустить${queue?' и продолжить':''}</button>`);
   modal.scrollTop = 0;
+  if (keepSkipFocus) modal.querySelector('[data-action="choose"][data-id=""]')?.focus();
 }
 function nextReview() {
   const page=state.page;
@@ -622,6 +631,8 @@ function draftView(page) {
   const route = `<p class="meta">${sources[draft.source] || 'CSV'} → ${names[draft.dest]}${draft.target?.id ? " · ID " + esc(draft.target.id) : ""}</p>`;
   const heading = status === 'partial' ? 'Проверка переноса' : status === 'done' ? 'Перенос завершён' : status === 'applying' ? 'Переносим треки' : 'Проверка совпадений';
   const applying = status === 'applying' || status === 'preparing';
+  const connectionLink = !applying && Object.hasOwn(names, draft.connectionRecovery)
+    ? `<div class="notice error recovery-notice"><span>${esc(error)}</span><button type="button" class="btn secondary" data-action="draft-connections" data-id="${draft.connectionRecovery}">Открыть подключения</button></div>` : '';
   const choices = state.choices[page] || {};
   const csvLink = draft.hasCsv ? `<a class="muted-link" href="/api/drafts/${esc(draft.id)}/csv?demo=${Number(state.demo)}" download>Исходный CSV · ${draft.total}</a>` : '';
   if (draft.creationUnconfirmed) {
@@ -633,7 +644,7 @@ function draftView(page) {
     return `${top}<section class="panel stack"><h2>${heading}</h2>${route}${csvLink}${draft.pollFailed ? '' : operationProgress(progress, 'Запускаем операцию')}${lastRead}${recovery}</section>`;
   }
   if (draft.outcomes && (status === 'done' || status === 'partial' && draft.outcomes.includes('unverified'))) {
-    return top + transferResults(draft, reviewState(page), choices, {esc, external, trackCell, selectedId, outcomeLabels, csvLink, route, demo:state.demo});
+    return top + transferResults(draft, reviewState(page), choices, {esc, external, trackCell, selectedId, outcomeLabels, csvLink, route, demo:state.demo, connectionLink});
   }
   const stats = previewStats(rows, choices, status === 'done');
   const summary = `<div class="preview-tools"><div class="preview-counts" data-preview-counts role="status">${previewCounts(stats)}</div>
@@ -653,7 +664,7 @@ function draftView(page) {
   const done = status === 'done' ? `<p class="notice success">Добавлено треков: ${added}.${targetName ? ` Плейлист «${esc(targetName)}».` : ''}${draft.target?.url ? ` ${external(draft.target.url, `Открыть в ${names[draft.dest]}`)}.` : ''}</p>` : '';
   return `${top}<section class="panel stack"><div class="panel-heading"><div><h2>${heading}</h2>${route}</div><button class="btn text" data-action="close-draft">${status === 'done' ? 'Новый перенос' : 'К настройке'}</button></div>
     ${csvLink}<div class="report-links">${['json','csv','md'].map(format => `<button type="button" class="btn secondary" data-action="download-report" data-id="${format}">Отчёт ${format.toUpperCase()}</button>`).join('')}
-    ${draft.events?.some(e=>e.reported != null && e.reported !== e.observed) ? '<span class="meta">Счётчик сервиса расходится со списком. Треки сверены по ID.</span>' : ''}</div>${error && draft.hasCsv ? '<p class="meta">Список сохранён. Продолжите здесь или скачайте CSV для импорта позже.</p>' : ''}${error ? notice(error, status === 'partial' || status === 'paused' ? 'error' : '') : ''}${done}${outcomeReport(draft.outcomes,rows)}${summary}${table}
+    ${draft.events?.some(e=>e.reported != null && e.reported !== e.observed) ? '<span class="meta">Счётчик сервиса расходится со списком. Треки сверены по ID.</span>' : ''}</div>${error && draft.hasCsv ? '<p class="meta">Список сохранён. Продолжите здесь или скачайте CSV для импорта позже.</p>' : ''}${connectionLink || (error ? notice(error, status === 'partial' || status === 'paused' ? 'error' : '') : '')}${done}${outcomeReport(draft.outcomes,rows)}${summary}${table}
     ${status === 'done' ? '' : `<div class="form-actions">${draft.canResume ? '<button class="btn secondary" data-action="resume-draft">Продолжить проверку</button>' : ''}${rows.some(row => row.options.length) ? `<button class="btn primary" data-action="apply-draft"${stats.selected ? '' : ' disabled'}>${status === 'partial' ? 'Продолжить перенос' : 'Перенести выбранные'}</button>` : ''}</div>`}</section>`;
 }
 async function watchDraft(page) {
@@ -681,8 +692,8 @@ async function watchDraft(page) {
   }
   if (['done', 'partial', 'paused'].includes(current.status) && current.target) await refreshPlaylists();
 }
-function displayModal(title, content) {
-  modal.innerHTML = `<div class="panel-heading"><h2 id="modal-title">${title}</h2><button class="btn text" type="button" data-action="close-modal">Закрыть</button></div>${content}`;
+function displayModal(title, content, headerAction = '') {
+  modal.innerHTML = `<div class="panel-heading${headerAction ? ' compare-heading' : ''}"><h2 id="modal-title">${title}</h2><div class="account-actions">${headerAction}<button class="btn text" type="button" data-action="close-modal">Закрыть</button></div></div>${content}`;
   if (!modal.open) modal.showModal();
 }
 function pairModal(pair) {
@@ -950,6 +961,11 @@ async function action(button) {
     const url = URL.createObjectURL(new Blob([body], { type }));
     Object.assign(document.createElement('a'), { href: url, download: `potok-${draft.id}.${ext}` }).click();
     setTimeout(() => URL.revokeObjectURL(url), 1000);
+    return;
+  }
+  if (action === 'draft-connections' && Object.hasOwn(names, id)) {
+    state.connectionDraftPage = state.page;
+    location.hash = 'settings/' + id;
     return;
   }
   if (action === 'refresh-draft-status') return watchDraft(state.page);

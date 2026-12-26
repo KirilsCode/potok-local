@@ -151,6 +151,8 @@ pre { margin: 9px 0 0; padding: 10px; overflow: auto; border: 1px solid var(--bo
 
 dialog { width: min(565px, calc(100% - 32px)); max-height: calc(100dvh - 34px); overflow: auto; border: 1px solid var(--border); border-radius: var(--radius); padding: 20px; background: var(--surface); color: var(--text); }
 dialog::backdrop { background: #000a; }
+.compare-heading { position: sticky; top: -20px; z-index: 1; background: var(--surface); padding: 8px 0; }
+.recovery-notice { display: flex; align-items: center; flex-wrap: wrap; justify-content: space-between; gap: 8px 16px; }
 #toast { position: fixed; right: 18px; bottom: 18px; z-index: 2; width: max-content; max-width: min(460px, calc(100% - 36px)); padding: 11px 14px; border: 1px solid var(--border); border-radius: 10px; background: var(--raised); color: var(--text); overflow-wrap: anywhere; }
 #toast:empty { display: none; }
 

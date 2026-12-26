@@ -248,12 +248,14 @@ function outcomeReport(items, rows = []) {
     items.map((key,i) => '<li>' + esc(rows[i]?.source?.title || '') + ' · ' + esc(outcomeLabels[key] || key) + '</li>').join('') + '</ol></div></details>';
 }
 function settingsPage() {
+  const returnLink = state.connectionDraftPage && state.drafts[state.connectionDraftPage]
+    ? `<a class="btn secondary" href="#${state.connectionDraftPage}">Back to transfer</a>` : '';
   return `${title('Accounts', '<button class="btn secondary" data-action="diagnostics">Run diagnostics</button>')}
-    <div class="split-panels">${Object.keys(names).map(provider => {
+    ${returnLink}<div class="split-panels">${Object.keys(names).map(provider => {
       const account = state.status.accounts[provider];
       const browser = account?.kind === 'browser';
       const login = account ? esc(account.name) + (state.demo ? '' : ` · ${browser ? 'Chrome' : 'API'}`) : 'Not connected';
-      return `<section class="panel stack"><div class="account-title"><div><h2>${names[provider]}</h2><span class="meta">${login}</span></div>
+      return `<section class="panel stack" id="account-${provider}" tabindex="-1"><div class="account-title"><div><h2>${names[provider]}</h2><span class="meta">${login}</span></div>
         ${state.demo ? '' : `<a class="muted-link" href="#guides/${provider}">Guide<span class="visually-hidden"> · ${names[provider]}</span></a>`}</div>
         ${state.errors[provider] ? notice(state.errors[provider], 'error') : ''}
         ${state.demo ? '' : provider === 'spotify' ? spotifyBrowserSettings(account) : youtubeMusicSettings(account)}
@@ -271,7 +273,7 @@ function extensionStatus(status) {
   const version = status.extensionVersion;
   const update = ['retained','failed'].includes(status.extensionState)
     ? 'Update failed. Check the extension folder.'
-    : !status.spotifyBrowserOnline ? 'Offline'
+    : !status.spotifyBrowserOnline ? (status.accounts.spotify?.kind === 'browser' ? 'Account saved · Extension offline' : 'Extension has not connected')
     : version === status.version ? 'Connected · Up to date'
     : 'Connected · Check the extension folder';
   return 'Potok ' + status.version + ' · Chrome ' + (version || '—') + ' · ' + update;
@@ -440,12 +442,17 @@ function render() {
 function fromHash() {
   const [page, guide] = location.hash.slice(1).split('/');
   state.page = Object.hasOwn(renderers, page) ? page : 'transfer';
+  if (state.page === state.connectionDraftPage) delete state.connectionDraftPage;
   if (state.page === 'history') void refreshRecent().then(()=>{ if(state.page==='history') render(); });
   if (state.page === 'guides') state.guide = guide || 'transfer';
   if (modal.open) modal.close();
   render();
   const topic = state.page === 'guides' && guide && document.getElementById(`guide-${guide}`);
-  if (topic) topic.scrollIntoView({ block: 'nearest' });
+  const account = state.page === 'settings' && Object.hasOwn(names, guide) && document.getElementById(`account-${guide}`);
+  if (account) {
+    account.scrollIntoView({ block: 'nearest' });
+    account.focus({ preventScroll: true });
+  } else if (topic) topic.scrollIntoView({ block: 'nearest' });
   else window.scrollTo(0, 0);
 }
 function updatePairs() {
@@ -595,14 +602,16 @@ function compare(index, queue=false) {
   const remaining = draft.status === "partial" && draft.outcomes ? remainingResults(page).length : draft.rows.filter((row,i)=>awaitingChoice(row,i,state.choices[page])).length;
   if (index < 0) { modal.close(); return; }
   const row = draft.rows[index];
+  const keepSkipFocus = document.activeElement?.matches('[data-action="choose"][data-id=""]');
   displayModal(queue ? 'It remains to check · '+remaining : 'Track selection',`<div class="compare stack" data-queue="${Number(queue)}">
     <div class="original"><small>Original</small>${recording(row.source)}</div>
     <form class="search-track" data-form="search-track" data-index="${index}">
       <input type="search" aria-label="Track title or link" placeholder="Title or link" maxlength="500" required value="${esc([row.source.title,row.source.artist].filter(Boolean).join(' '))}">
       <button class="btn secondary" data-pending="Looking for…">Find</button></form>
-    <div class="panel-heading"><h3>${names[draft.dest]}</h3><small class="meta">1–9 select · 0 skip</small></div><div class="candidates" aria-live="polite">${candidateList(row,index,row.options)}</div>
-    <button type="button" class="btn text" data-action="choose" data-index="${index}" data-id="">Skip${queue?' and continue':''}</button></div>`);
+    <div class="panel-heading"><h3>${names[draft.dest]}</h3><small class="meta">1–9 select · 0 skip</small></div><div class="candidates" aria-live="polite">${candidateList(row,index,row.options)}</div></div>`,
+    `<button type="button" class="btn secondary" data-action="choose" data-index="${index}" data-id="">Skip${queue?' and continue':''}</button>`);
   modal.scrollTop = 0;
+  if (keepSkipFocus) modal.querySelector('[data-action="choose"][data-id=""]')?.focus();
 }
 function nextReview() {
   const page=state.page;
@@ -622,6 +631,8 @@ function draftView(page) {
   const route = `<p class="meta">${sources[draft.source] || 'CSV'} → ${names[draft.dest]}${draft.target?.id ? " · ID " + esc(draft.target.id) : ""}</p>`;
   const heading = status === 'partial' ? 'Transfer verification' : status === 'done' ? 'Transfer complete' : status === 'applying' ? 'Transferring tracks' : 'Checking matches';
   const applying = status === 'applying' || status === 'preparing';
+  const connectionLink = !applying && Object.hasOwn(names, draft.connectionRecovery)
+    ? `<div class="notice error recovery-notice"><span>${esc(error)}</span><button type="button" class="btn secondary" data-action="draft-connections" data-id="${draft.connectionRecovery}">Open connections</button></div>` : '';
   const choices = state.choices[page] || {};
   const csvLink = draft.hasCsv ? `<a class="muted-link" href="/api/drafts/${esc(draft.id)}/csv?demo=${Number(state.demo)}" download>Source CSV · ${draft.total}</a>` : '';
   if (draft.creationUnconfirmed) {
@@ -633,7 +644,7 @@ function draftView(page) {
     return `${top}<section class="panel stack"><h2>${heading}</h2>${route}${csvLink}${draft.pollFailed ? '' : operationProgress(progress, 'Let’s start the operation')}${lastRead}${recovery}</section>`;
   }
   if (draft.outcomes && (status === 'done' || status === 'partial' && draft.outcomes.includes('unverified'))) {
-    return top + transferResults(draft, reviewState(page), choices, {esc, external, trackCell, selectedId, outcomeLabels, csvLink, route, demo:state.demo});
+    return top + transferResults(draft, reviewState(page), choices, {esc, external, trackCell, selectedId, outcomeLabels, csvLink, route, demo:state.demo, connectionLink});
   }
   const stats = previewStats(rows, choices, status === 'done');
   const summary = `<div class="preview-tools"><div class="preview-counts" data-preview-counts role="status">${previewCounts(stats)}</div>
@@ -653,7 +664,7 @@ function draftView(page) {
   const done = status === 'done' ? `<p class="notice success">Added tracks: ${added}.${targetName ? ` Playlist «${esc(targetName)}».` : ''}${draft.target?.url ? ` ${external(draft.target.url, `Open in ${names[draft.dest]}`)}.` : ''}</p>` : '';
   return `${top}<section class="panel stack"><div class="panel-heading"><div><h2>${heading}</h2>${route}</div><button class="btn text" data-action="close-draft">${status === 'done' ? 'New transfer' : 'Back to setup'}</button></div>
     ${csvLink}<div class="report-links">${['json','csv','md'].map(format => `<button type="button" class="btn secondary" data-action="download-report" data-id="${format}">Report ${format.toUpperCase()}</button>`).join('')}
-    ${draft.events?.some(e=>e.reported != null && e.reported !== e.observed) ? '<span class="meta">The service count differs from the list. Tracks were checked by ID.</span>' : ''}</div>${error && draft.hasCsv ? '<p class="meta">The list has been saved. Continue here or download the CSV to import later.</p>' : ''}${error ? notice(error, status === 'partial' || status === 'paused' ? 'error' : '') : ''}${done}${outcomeReport(draft.outcomes,rows)}${summary}${table}
+    ${draft.events?.some(e=>e.reported != null && e.reported !== e.observed) ? '<span class="meta">The service count differs from the list. Tracks were checked by ID.</span>' : ''}</div>${error && draft.hasCsv ? '<p class="meta">The list has been saved. Continue here or download the CSV to import later.</p>' : ''}${connectionLink || (error ? notice(error, status === 'partial' || status === 'paused' ? 'error' : '') : '')}${done}${outcomeReport(draft.outcomes,rows)}${summary}${table}
     ${status === 'done' ? '' : `<div class="form-actions">${draft.canResume ? '<button class="btn secondary" data-action="resume-draft">Continue checking</button>' : ''}${rows.some(row => row.options.length) ? `<button class="btn primary" data-action="apply-draft"${stats.selected ? '' : ' disabled'}>${status === 'partial' ? 'Continue transfer' : 'Transfer selected'}</button>` : ''}</div>`}</section>`;
 }
 async function watchDraft(page) {
@@ -681,8 +692,8 @@ async function watchDraft(page) {
   }
   if (['done', 'partial', 'paused'].includes(current.status) && current.target) await refreshPlaylists();
 }
-function displayModal(title, content) {
-  modal.innerHTML = `<div class="panel-heading"><h2 id="modal-title">${title}</h2><button class="btn text" type="button" data-action="close-modal">Close</button></div>${content}`;
+function displayModal(title, content, headerAction = '') {
+  modal.innerHTML = `<div class="panel-heading${headerAction ? ' compare-heading' : ''}"><h2 id="modal-title">${title}</h2><div class="account-actions">${headerAction}<button class="btn text" type="button" data-action="close-modal">Close</button></div></div>${content}`;
   if (!modal.open) modal.showModal();
 }
 function pairModal(pair) {
@@ -950,6 +961,11 @@ async function action(button) {
     const url = URL.createObjectURL(new Blob([body], { type }));
     Object.assign(document.createElement('a'), { href: url, download: `potok-${draft.id}.${ext}` }).click();
     setTimeout(() => URL.revokeObjectURL(url), 1000);
+    return;
+  }
+  if (action === 'draft-connections' && Object.hasOwn(names, id)) {
+    state.connectionDraftPage = state.page;
+    location.hash = 'settings/' + id;
     return;
   }
   if (action === 'refresh-draft-status') return watchDraft(state.page);

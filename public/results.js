@@ -1,7 +1,7 @@
 import { playlistUrl } from '/tracks.js';
 import { reportTracks } from '/transfer-report.js';
 
-export function transferResults(draft, review, choices, {esc, external, trackCell, selectedId, outcomeLabels, csvLink, route, demo}) {
+export function transferResults(draft, review, choices, {esc, external, trackCell, selectedId, outcomeLabels, csvLink, route, demo, connectionLink}) {
   const t = (ru,en) => document.documentElement.lang === 'en' ? en : ru;
   const counts = {};
   const items = reportTracks(draft).map(({ result: status }, i) => {
@@ -28,7 +28,8 @@ export function transferResults(draft, review, choices, {esc, external, trackCel
       <div class="report-links">${button('verify-result',t('Проверить ещё раз','Check again'))}
       ${(['unverified', 'writeError', 'all'].includes(filter) && selected.size < pending ? button('review-result',t('Разобрать по одному','Review one by one')) : '')}
       ${selected.size ? button('retry-result',t('Применить выбор','Apply selection')+' · '+selected.size,true):''}</div>` : ''}
-    ${draft.error && !['Не все треки подтверждены. Проверьте отчёт.', 'Some tracks could not be verified. Check the report.'].includes(draft.error) ? '<p class="meta">'+esc(draft.error)+'</p>':''}
+    ${!connectionLink && draft.error && !['Не все треки подтверждены. Проверьте отчёт.', 'Some tracks could not be verified. Check the report.'].includes(draft.error) ? '<p class="meta">'+esc(draft.error)+'</p>':''}
+    ${connectionLink}
     <div class="report-links">${keys.map(key=>`<button type="button" class="btn secondary" data-action="result-filter" data-id="${key}" aria-pressed="${filter===key}">${esc(label(key))} · ${key==='all'?items.length:counts[key]}</button>`).join('')}</div>
     <div class="report-links"><input type="search" class="result-query" placeholder="${t('Трек или исполнитель','Track or artist')}" value="${esc(review.query || '')}">
     ${button('sort-result',review.sorted?t('По порядку','Original order'):t('По статусу','By status'))}</div>
