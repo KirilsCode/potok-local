@@ -81,14 +81,14 @@ test('Spotify sync reads the full playlist, retries stale searches and reports p
   async function playlistInfo() {
     const { job } = await bridge('next');
     assert.equal(job.method, 'playlist');
-    await bridge('result', { id: job.id, data: { id, name: 'Test 506', owner: 'test-spotify', count: 506 } });
+    await bridge('result', { id: job.id, data: { id, name: 'Test 506', owner: 'test-spotify', count: tracks.length } });
   }
   async function reading(getProgress) {
     const { job } = await bridge('next');
     assert.equal(job.method, 'tracks');
-    for (const done of [28, 506]) {
-      await bridge('progress', { id: job.id, done, total: 506 });
-      assert.deepEqual(await getProgress(), { phase: 'reading', provider: 'spotify', done, total: 506 });
+    for (const done of [28, tracks.length]) {
+      await bridge('progress', { id: job.id, done, total: tracks.length });
+      assert.deepEqual(await getProgress(), { phase: 'reading', provider: 'spotify', done, total: tracks.length });
     }
     await bridge('result', { id: job.id, data: tracks });
   }
@@ -114,15 +114,19 @@ test('Spotify sync reads the full playlist, retries stale searches and reports p
   assert.equal(add.method, 'add');
   assert.equal(add.data.trackId, newTrack.id);
   await bridge('result', { id: add.id, data: { id: newTrack.id, playlistId: id, added: true } });
+  tracks.push(newTrack);
+  await playlistInfo();
+  await reading(async () => (await request('/api/pairs'))[0].progress);
   const pair = await finished(async () => (await request('/api/pairs'))[0]);
   assert.deepEqual(pair.last.errors, []);
   assert.equal(pair.last.added.spotify, 1);
   assert.equal(pair.last.skipped, 0);
+  assert.deepEqual(pair.last.outcomes.youtube, ['existing','added']);
 
   const job = await request('/api/exports', { provider: 'spotify', playlistId: id });
   assert.equal(job.running, true);
   await playlistInfo();
   await reading(async () => (await request(`/api/exports/${job.id}`)).progress);
   assert.equal((await finished(() => request(`/api/exports/${job.id}`))).error, undefined);
-  assert.equal(parseCsv(await request(`/api/exports/${job.id}/file`)).length, 506);
+  assert.equal(parseCsv(await request(`/api/exports/${job.id}/file`)).length, 507);
 });

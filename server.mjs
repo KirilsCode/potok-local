@@ -1,4 +1,5 @@
-import { applePlaylist } from './lib/apple-music.mjs';
+import { readPlaylist, snapshotRows, reconcile, transferReport, diagnosticSummary } from './lib/potok-engine.mjs';
+import { applePlaylist, appleLink } from './lib/apple-music.mjs';
 import { createServer } from 'node:http';
 import { randomUUID } from 'node:crypto';
 import { mkdirSync, readFileSync, renameSync, writeFileSync } from 'node:fs';
@@ -88,6 +89,8 @@ const labelError = error => {
   return 'Произошла ошибка. Повторите попытку.';
 };
 const englishErrors = new Map([
+  ['Размер плейлиста изменился. Обновите список.', 'Playlist size changed. Refresh the list and retry.'],
+  ['Не все треки подтверждены. Проверьте отчёт.', 'Some tracks could not be verified. Check the report.'],
   ['Предпросмотр истёк. Запустите проверку повторно.', 'Preview expired. Check matches again.'],
   ['Проверьте направление и расписание.', 'Check the sync direction and schedule.'],
   ['Подключите исходные аккаунты.', 'Reconnect the accounts used to link these playlists.'],
@@ -110,6 +113,7 @@ const englishErrors = new Map([
 const localizedError = (error, language) =>
   language !== 'en' || !/[а-яё]/i.test(error) ? error :
     error.startsWith('Spotify не подтвердил запись: ') ? error.replace('Spotify не подтвердил запись: ', 'Spotify could not confirm these additions: ').replace(/ и ещё (\d+)\.$/, ' and $1 more.') :
+    /^Получено \d+ из \d+ треков/.test(error) ? error.replace(/Получено (\d+) из (\d+) треков.*/, 'Read $1 of $2 tracks. Retry or export available tracks to CSV.') :
     englishErrors.get(error) ?? (/квот|лимит запросов/i.test(error) ? 'Request limit reached. Try again after the quota resets.'
       : /сесси|подключите|авторизац/i.test(error) ? 'Check your connection in Accounts and reconnect the service.'
       : /плейлист/i.test(error) ? 'Playlist operation failed. Check access to the playlist and try again.'
@@ -163,10 +167,7 @@ async function readTracks(job, provider, playlist, demo, client = api(provider, 
     reportProgress(job, 'reading', provider, done, total);
     if (method) job.progress.via = method;
   };
-  update(0);
-  const tracks = await readWithRetry(() => client.tracks(playlist.id, { onProgress: update }));
-  update(tracks.length, tracks.length);
-  return tracks;
+  return readPlaylist(client, playlist, update);
 }
 function nameForDraft(source, dest) {
   return [...source].slice(0, dest === 'youtube' ? 150 : 100).join('');
@@ -178,7 +179,7 @@ function publicTrack(track, provider, demo) {
 }
 function visibleDraft(draft) {
   const { id, status, error, source, dest, name, target, total, rows, added, progress } = draft;
-  return { hasCsv: Boolean(draft.snapshot), choices: draft.choices, id, status, error, source, dest, name, target, total, added, progress, processed: rows.length, counts: summarize(rows),
+  return { outcomes: draft.outcomes, hasCsv: Boolean(draft.snapshot), choices: draft.choices, id, status, error, source, dest, name, target, total, added, progress, processed: rows.length, counts: summarize(rows),
     rows: ['preparing', 'applying'].includes(status) ? undefined : rows.map(row => ({
       status: row.status, source: { ...publicTrack(row.track, source, draft.demo), row: row.track.row },
       match: row.match && publicTrack(row.match, dest, draft.demo),
@@ -191,16 +192,6 @@ function getDraft(id, demo) {
     'Предпросмотр истёк. Запустите проверку повторно.', 404);
   if (!demo) reject(providers.some(provider => draft.accounts[provider] !== accountFor(provider)?.userId), 'Аккаунт изменился. Создайте новый предпросмотр.', 409);
   return draft;
-}
-// A service ID, availability and alternate channel metadata are needed for
-// sync and review even when the file contains only portable metadata.
-function snapshotRows(csv, original) {
-  if (!original.length) return [];
-  const rows = parseCsv(csv);
-  reject(rows.length !== original.length, 'Число строк в CSV не совпадает с плейлистом.');
-  return rows.map((row, i) => ({
-    ...row, id: original[i].id, unavailable: original[i].unavailable, alternative: original[i].alternative,
-  }));
 }
 function prepareDraft(draft) {
   startJob(draft.demo, async () => {
@@ -224,9 +215,9 @@ function prepareDraft(draft) {
         draft.total = draft.tracks.length;
         saveDraft(draft);
       }
-      if (draft.targetId && !draft.target) {
+      if (draft.targetId || draft.target) {
         reportProgress(draft, 'validating', draft.dest);
-        draft.target = await availablePlaylist(draft.dest, draft.targetId, draft.demo, true);
+        draft.target = await availablePlaylist(draft.dest, draft.target?.id || draft.targetId, draft.demo, true);
       }
       const client = api(draft.dest, draft.demo);
       const existing = draft.target ? await readTracks(draft, draft.dest, draft.target, draft.demo) : [];
@@ -296,28 +287,34 @@ function applyDraft(draft, changes = {}) {
         reportProgress(draft, 'creating', draft.dest);
         draft.target = await client.create(draft.name);
         saveDraft(draft);
-      } else existing = await readTracks(draft, draft.dest, draft.target, draft.demo);
-      let checked = 0;
-      let total;
-      const unverified = [];
-      await appendTracks(client, draft.target.id, existing, ids, () => {
-        draft.added++;
-        reportProgress(draft, 'writing', draft.dest, ++checked, total);
-        if (draft.added % searchBatchSize === 0) saveDraft(draft);
-      }, count => {
-        total = count;
-        reportProgress(draft, 'writing', draft.dest, 0, count);
-      }, id => {
-        unverified.push(selectedById.get(id).title);
-        reportProgress(draft, 'writing', draft.dest, ++checked, total);
-      });
-      if (unverified.length) {
-        draft.status = 'partial';
-        const names = unverified.slice(0, 3).map(title => `«${title}»`).join(', ');
-        draft.error = `Spotify не подтвердил запись: ${names}${unverified.length > 3 ? ` и ещё ${unverified.length - 3}` : ''}.`;
       } else {
-        draft.status = draft.rows.length < draft.total ? 'paused' : 'done';
+        draft.target = await availablePlaylist(draft.dest, draft.target.id, draft.demo, true);
+        existing = await readTracks(draft, draft.dest, draft.target, draft.demo);
       }
+      const present = new Set(existing.map(t => t.id));
+      const requested = ids.filter(id => !present.has(id));
+      const added = new Set(draft.confirmedIds || []);
+      let checked = 0;
+      const tick = () => reportProgress(draft, 'writing', draft.dest, ++checked, requested.length);
+      const outcomes = missing => transferReport(draft.rows, choices, present, added, missing, draft.total);
+      draft.outcomes = outcomes(new Set(requested));
+      if (requested.length) {
+        let writeError;
+        try {
+          await appendTracks(client, draft.target.id, existing, ids, tick,
+            count => reportProgress(draft,'writing',draft.dest,0,count), tick);
+        } catch (error) { writeError = error; }
+        const fresh = await availablePlaylist(draft.dest, draft.target.id, draft.demo, true);
+        const actual = await readTracks(draft, draft.dest, fresh, draft.demo);
+        const missing = new Set(reconcile(ids, actual));
+        for (const id of requested) if (!missing.has(id)) added.add(id);
+        draft.confirmedIds = [...added];
+        draft.added = added.size;
+        draft.outcomes = outcomes(missing);
+        if (writeError) throw writeError;
+        if (missing.size) throw new AppError('Не все треки подтверждены. Проверьте отчёт.', 409);
+      }
+      draft.status = draft.rows.length < draft.total ? 'paused' : 'done';
     } catch (error) {
       draft.error = labelError(error);
       draft.status = 'partial';
@@ -366,7 +363,7 @@ function startSync(pair, retryMisses = false) {
   startJob(pair.demo, async () => {
     pair.running = true;
     reportProgress(pair, 'validating');
-    const report = { at: Date.now(), added: { spotify: 0, youtube: 0 }, skipped: 0, unresolved: [], errors: [] };
+    const report = { outcomes: {}, at: Date.now(), added: { spotify: 0, youtube: 0 }, skipped: 0, unresolved: [], errors: [] };
     try {
       reject(!pair.demo && providers.some(provider => pair.accounts[provider] !== accountFor(provider)?.userId), 'Подключите исходные аккаунты.');
       const lists = await Promise.all(providers.map(provider => syncPlaylist(pair, provider)));
@@ -376,7 +373,15 @@ function startSync(pair, retryMisses = false) {
       for (const provider of readOrder) {
         const { client, playlist, via } = lists[providers.indexOf(provider)];
         if (via) report.sourceReadVia = via;
-        const items = await readTracks(pair, provider, playlist, pair.demo, client);
+        let items;
+        try { items = await readTracks(pair, provider, playlist, pair.demo, client); }
+        catch (error) {
+          const backup = provider === 'youtube' && pair.mode === 'youtube' && backupYouTube(pair.demo);
+          if (!backup || client === backup || ![401,404,502,503,504].includes(error.status)) throw error;
+          const fresh = await availablePlaylist(provider, playlist.id, false, false, backup);
+          items = await readTracks(pair, provider, fresh, false, backup);
+          report.sourceReadVia = 'youtube-data-api';
+        }
         tracks[provider] = snapshotRows(encodeCsv(items, provider), items);
       }
       pair.matches ??= { spotify: {}, youtube: {} };
@@ -387,6 +392,7 @@ function startSync(pair, retryMisses = false) {
       }
       for (const source of providers.filter(provider => pair.mode === 'both' || pair.mode === provider)) {
         const dest = other(source);
+        const outcomes = report.outcomes[source] = tracks[source].map(() => 'pending');
         const searchCache = new Map();
         const queued = new Map();
         const destinationTracks = [...tracks[dest]];
@@ -402,31 +408,44 @@ function startSync(pair, retryMisses = false) {
         const total = tracks[source].length;
         const showMatching = () => reportProgress(pair, 'matching', dest, checked, total);
         showMatching();
-        const markSkipped = track => {
+        const markSkipped = (track, reason = "missing") => {
+          outcomes[track.position - 1] = reason;
           report.skipped++;
-          if (report.unresolved.length < 50) report.unresolved.push({ ...publicTrack(track, source, pair.demo), source });
+          report.unresolved.push({ position: track.position, reason, ...publicTrack(track, source, pair.demo), source });
         };
         async function flush() {
           const batch = [...queued.keys()];
           let written = 0;
           let batchSize;
-          await appendTracks(client, pair.playlists[dest], destinationTracks, batch, id => {
-            report.added[dest]++;
-            reportProgress(pair, 'writing', dest, ++written, batchSize);
-            const item = queued.get(id);
-            memoFor(pair, source, item.track, id);
-            destinationTracks.push(item.match);
-            queued.delete(id);
-          }, count => {
-            batchSize = count;
-            reportProgress(pair, 'writing', dest, 0, count);
-          }, id => {
-            unverifiedWrites++;
-            reportProgress(pair, 'writing', dest, ++written, batchSize);
-            markSkipped(queued.get(id).track);
-            queued.delete(id);
-          });
+          const tick = () => reportProgress(pair, 'writing', dest, ++written, batchSize);
+          let failure;
+          try {
+            await appendTracks(client, pair.playlists[dest], destinationTracks, batch, tick, count => {
+              batchSize = count;
+              reportProgress(pair, 'writing', dest, 0, count);
+            }, tick);
+          } catch (error) { failure = error; }
+          let missing;
+          try {
+            const fresh = await availablePlaylist(dest, pair.playlists[dest], pair.demo, true);
+            missing = new Set(reconcile(batch, await readTracks(pair, dest, fresh, pair.demo)));
+          } catch (error) {
+            failure ||= error;
+            missing = new Set(batch);
+          }
+          for (const [id,item] of queued) {
+            if (missing.has(id)) {
+              unverifiedWrites++;
+              markSkipped(item.track, 'unverified');
+            } else {
+              outcomes[item.track.position - 1] = 'added';
+              report.added[dest]++;
+              memoFor(pair, source, item.track, id);
+              destinationTracks.push(item.match);
+            }
+          }
           queued.clear();
+          if (failure) throw failure;
         }
         try {
           for (const track of tracks[source]) {
@@ -440,7 +459,7 @@ function startSync(pair, retryMisses = false) {
               const badSearch = /^(Spotify не (открыл поиск|показал результаты поиска)|В результатах поиска Spotify не удалось прочитать)/;
               if (client === webSpotify.provider && badSearch.test(error.message)) {
                 unreadSearches++;
-                markSkipped(track);
+                markSkipped(track, 'searchFailed');
                 checked++;
                 showMatching();
                 continue;
@@ -448,11 +467,16 @@ function startSync(pair, retryMisses = false) {
               if (queued.size) await flush();
               throw error;
             }
-            if (result.status === 'existing') memoFor(pair, source, track, result.match.id);
-            else if (result.match) queued.set(result.match.id, { track, match: result.match });
+            if (result.status === 'existing') {
+              outcomes[checked] = 'existing';
+              memoFor(pair, source, track, result.match.id);
+            } else if (result.match) {
+              if (queued.has(result.match.id)) outcomes[checked] = 'duplicate';
+              else queued.set(result.match.id, { track, match: result.match });
+            }
             else {
               if (track.id && !track.unavailable) pair.misses[source][track.id] ??= Date.now();
-              markSkipped(track);
+              markSkipped(track, result.status);
             }
             checked++;
             if (queued.size >= 25) await flush();
@@ -461,8 +485,8 @@ function startSync(pair, retryMisses = false) {
           if (queued.size) await flush();
         } catch (error) { report.errors.push(labelError(error)); }
         finally {
-          if (unreadSearches) report.searchFailures = unreadSearches;
-          if (unverifiedWrites) report.unverifiedWrites = unverifiedWrites;
+          if (unreadSearches) report.searchFailures = (report.searchFailures || 0) + unreadSearches;
+          if (unverifiedWrites) report.unverifiedWrites = (report.unverifiedWrites || 0) + unverifiedWrites;
         }
       }
     } catch (error) { report.errors.push(labelError(error)); }
@@ -562,17 +586,17 @@ async function sourcePlaylist(job, provider, id, demo, allowPartial = false) {
   let partial;
   if (provider === 'apple') {
     reportProgress(job, 'reading', provider);
-    return applePlaylist(id, (done, total) => reportProgress(job, 'reading', provider, done, total));
+    return readWithRetry(() => applePlaylist(id, (done, total) => reportProgress(job, 'reading', provider, done, total)));
   }
   const load = async client => {
     const playlist = await availablePlaylist(provider, id, demo, false, client);
-    const tracks = await readTracks(job, provider, playlist, demo, client);
-    if (playlist.count > tracks.length) {
-      if (allowPartial && provider === 'youtube' && tracks.length && tracks.length > (partial?.tracks.length || 0))
-        partial = {name:playlist.name, tracks, expected:playlist.count};
-      throw new AppError(`Получено ${tracks.length} из ${playlist.count} треков. Повторите чтение.`,502);
+    try {
+      return { name: playlist.name, tracks: await readTracks(job, provider, playlist, demo, client) };
+    } catch (error) {
+      if (allowPartial && error.partial && error.partial.tracks.length > (partial?.tracks.length || 0))
+        partial = { name: playlist.name, ...error.partial };
+      throw error;
     }
-    return { name: playlist.name, tracks };
   };
   try { return await load(api(provider,demo)); }
   catch (error) {
@@ -584,7 +608,7 @@ async function sourcePlaylist(job, provider, id, demo, allowPartial = false) {
     let result;
     try { result = await load(backup); }
     catch (failure) {
-      if (partial) return partial;
+      if (partial && [502,503,504].includes(failure.status)) return partial;
       throw failure;
     }
     job.progress.via = 'youtube-data-api';
@@ -723,6 +747,26 @@ const server = createServer(async (request, response) => {
       reject(request.headers.origin && request.headers.origin !== origin || request.headers['sec-fetch-site'] === 'cross-site', 'Запрос с другого сайта заблокирован.', 403);
       const body = await readJson(request);
       const [, , section, id, action] = path.split('/');
+      if (section === 'diagnostics' && !id) {
+        const checks = {};
+        for (const provider of providers) {
+          if (active.has(demo)) { checks[provider] = 'busy'; continue; }
+          if (!demo && !accountFor(provider)) continue;
+          try {
+            const client = api(provider,demo);
+            if (client === webSpotify.provider) {
+              if (!webSpotify.online()) continue;
+              await webSpotify.profile();
+            } else await client.playlists();
+            checks[provider] = 'ok';
+          } catch { checks[provider] = 'failed'; }
+        }
+        const online = !demo && webSpotify.online();
+        const result = diagnosticSummary(version,demo,online,online ? extensionVersion : null,checks);
+        try { result.apple = appleLink('https://music.apple.com/us/playlist/test/pl.example123').id === 'pl.example123'; }
+        catch { result.apple = false; }
+        return json(result);
+      }
       if (section === 'exports' && !id) {
         reject(typeof body.playlistId !== 'string' || !body.playlistId, 'Выберите плейлист.');
         return json(exportView(startExport(body.provider === 'apple' ? 'apple' : providerKey(body.provider), body.playlistId, demo)), 202);

@@ -85,7 +85,7 @@ function operationProgress(progress, fallback) {
     writing: `Adding tracks to ${service}`,
     formatting: 'Generating CSV',
   };
-  const counts = total ? ` · ${done} from ${total}` : done ? ` · ${done}` : '';
+  const counts = total ? ` · ${done} of ${total}` : done ? ` · ${done}` : '';
   return `<div class="operation-progress" role="status"><p>${messages[phase] || fallback}${counts}</p><progress${total ? ` max="${total}" value="${done}"` : ''} aria-label="${messages[phase] || fallback}"></progress></div>`;
 }
 function pairStatus(pair) {
@@ -189,7 +189,7 @@ function exportProgress() {
   if (job.running) return operationProgress(job.progress, 'Launching export');
   if (job.error) return notice(job.error, 'error');
   if (job.expected) return `<p class="meta" role="status">${esc(job.name)}. The service did not return the remaining tracks. Possible region restrictions, license changes or deletion of entries.</p>
-    <a class="muted-link" href="/api/exports/${esc(job.id)}/file?demo=${Number(state.demo)}" download>Download available tracks (${job.count})</a>`;
+    <a class="muted-link" href="/api/exports/${esc(job.id)}/file?demo=${Number(state.demo)}" download>Download available tracks (${job.count})</a> <button class="btn text" data-action="retry-export">Read again</button>`;
   return `<p class="meta" role="status">CSV ready${job.unavailable ? ` · unavailable positions: ${job.unavailable} (Possible regional restrictions or deletion)` : ''}${job.count ? ` · ${job.count} tracks` : ''}. <a class="muted-link" href="/api/exports/${esc(job.id)}/file?demo=${Number(state.demo)}" download>Download again</a></p>`;
 }
 function updateExportProgress() {
@@ -218,8 +218,16 @@ function syncPage() {
   return `${title('Sync', `<button class="btn primary" data-action="new-pair"${!readyProvider('spotify') || !readyProvider('youtube') ? ' disabled' : ''}>Link playlists</button>`)}
     ${connectionsHint('spotify', 'youtube')}<section class="panel" aria-label="Related playlists"><div id="pair-list">${pairList()}</div></section>`;
 }
+const outcomeLabels = {"added":"Added","existing":"Already present","pending":"Not processed","missing":"Not found","review":"Needs review","unavailable":"Unavailable","duplicate":"Duplicate","skipped":"Skipped","searchFailed":"Search failed","unverified":"Not confirmed"};
+function outcomeReport(items, rows = []) {
+  if (!items?.length) return '';
+  const count = items.reduce((all,key) => { all[key] = (all[key] || 0) + 1; return all; }, {});
+  const summary = Object.entries(count).map(([key,n]) => esc(outcomeLabels[key] || key) + ' · ' + n).join(' / ');
+  return '<details class="disclosure"><summary>Track report (' + items.length + ')</summary><div class="disclosure-body"><p>' + summary + '</p><ol style="max-height:18rem;overflow:auto">' +
+    items.map((key,i) => '<li>' + esc(rows[i]?.source?.title || '') + ' · ' + esc(outcomeLabels[key] || key) + '</li>').join('') + '</ol></div></details>';
+}
 function settingsPage() {
-  return `${title('Accounts')}
+  return `${title('Accounts', '<button class="btn secondary" data-action="diagnostics">Run diagnostics</button>')}
     <div class="split-panels">${Object.keys(names).map(provider => {
       const account = state.status.accounts[provider];
       const browser = account?.kind === 'browser';
@@ -584,7 +592,7 @@ function draftView(page) {
   }).join('')}</tbody></table></div>` : '';
   const done = status === 'done' ? `<p class="notice success">Added tracks: ${added}.${targetName ? ` Playlist «${esc(targetName)}».` : ''}${draft.target?.url ? ` ${external(draft.target.url, `Open in ${names[draft.dest]}`)}.` : ''}</p>` : '';
   return `${top}<section class="panel stack"><div class="panel-heading"><div><h2>${heading}</h2>${route}</div><button class="btn text" data-action="close-draft">${status === 'done' ? 'New transfer' : 'To setup'}</button></div>
-    ${csvLink}${error && draft.hasCsv ? '<p class="meta">The list has been saved. Continue here or download the CSV to import later.</p>' : ''}${error ? notice(error, status === 'partial' || status === 'paused' ? 'error' : '') : ''}${done}${summary}${table}
+    ${csvLink}${error && draft.hasCsv ? '<p class="meta">The list has been saved. Continue here or download the CSV to import later.</p>' : ''}${error ? notice(error, status === 'partial' || status === 'paused' ? 'error' : '') : ''}${done}${outcomeReport(draft.outcomes,rows)}${summary}${table}
     ${status === 'done' ? '' : `<div class="form-actions">${status === 'paused' ? '<button class="btn secondary" data-action="resume-draft">Continue checking</button>' : ''}${rows.some(row => row.options.length) ? `<button class="btn primary" data-action="apply-draft"${stats.selected ? '' : ' disabled'}>${status === 'partial' ? 'Continue transfer' : 'Transfer selected'}</button>` : ''}</div>`}</section>`;
 }
 async function watchDraft(page) {
@@ -607,7 +615,8 @@ function displayModal(title, content) {
 function pairModal(pair) {
   const last = pair?.last;
   const detail = last ? `<div class="details"><h3>Last run · ${date(last.at)}</h3><p>Added to Spotify: ${last.added.spotify}. On YouTube Music: ${last.added.youtube}. Missed: ${last.skipped}.</p>
-    ${last.errors.map(text => notice(text, 'error')).join('')}${last.unresolved.length ? `<details><summary>Missed tracks</summary><ul>${last.unresolved.map(track => `<li>${track.url ? external(track.url, track.title) : esc(track.title)}${track.artist ? ` — ${esc(track.artist)}` : ''} <span class="meta">${names[track.source]}</span></li>`).join('')}</ul></details>` : ''}</div>` : '';
+    ${Object.entries(last.outcomes || {}).map(([source,items]) => '<p>' + names[source] + '</p>' + outcomeReport(items)).join('')}
+    ${last.errors.map(text => notice(text, 'error')).join('')}${last.unresolved.length ? `<details><summary>Missed tracks</summary><ul>${last.unresolved.map(track => `<li>${track.position ? track.position + ". " : ""}${esc(outcomeLabels[track.reason] || "")} · ${track.url ? external(track.url, track.title) : esc(track.title)}${track.artist ? ` — ${esc(track.artist)}` : ''} <span class="meta">${names[track.source]}</span></li>`).join('')}</ul></details>` : ''}</div>` : '';
   const fields = pair ? `<dl class="pair-summary"><dt>Spotify</dt><dd>${esc(pair.names.spotify)}</dd><dt>YouTube Music</dt><dd>${esc(pair.names.youtube)}</dd></dl>`
     : Object.keys(names).map(provider => select(provider, `Playlist in ${names[provider]}`, listOptions(provider, '', 'Select a playlist'), true)).join('');
   displayModal(pair ? 'Bundle settings' : 'Link playlists', `<form class="stack" data-form="pair" data-id="${esc(pair?.id)}">${fields}
@@ -808,6 +817,25 @@ document.addEventListener('submit', event => {
 
 async function action(button) {
   const { action, id } = button.dataset;
+  if (action === 'retry-export') return main.querySelector('[data-form="export"]')?.requestSubmit();
+  if (action === 'diagnostics') {
+    const data = await call('diagnostics',{});
+    const labels = {"ok":"OK","offline":"Not connected","failed":"Check failed","busy":"Busy"};
+    const check = value => labels[value ? 'ok' : 'failed'];
+    displayModal('Diagnostics', `<div class="stack">
+      <p>Potok ${esc(data.version)} ${data.demo ? ' · Demo' : ''}</p>
+      <p>Spotify · ${labels[data.spotify]}<br>YouTube Music · ${labels[data.youtube]}<br>
+      Chrome · ${data.chromeOnline ? esc(data.extension || labels.ok) : labels.offline}<br>
+      Apple Music link parser · ${check(data.apple)}<br>CSV · ${check(data.csv)}</p>
+      <p class="meta">Apple Music and CSV use local samples. No playlists are modified.</p>
+      <button class="btn secondary" id="save-diagnostics">Save report</button></div>`);
+    modal.querySelector('#save-diagnostics').onclick = () => {
+      const url = URL.createObjectURL(new Blob([JSON.stringify(data,null,2)],{type:'application/json'}));
+      Object.assign(document.createElement('a'), {href:url,download:'potok-diagnostics.json'}).click();
+      setTimeout(()=>URL.revokeObjectURL(url),1000);
+    };
+    return;
+  }
   if (action === 'archive-download' || action === 'archive-import') {
     const playlist = state.archive.playlists[state.archive.index];
     if (!playlist?.tracks.length) return;
