@@ -86,6 +86,7 @@ function operationProgress(progress, fallback) {
   const { phase, provider, done, total } = progress || {};
   const service = sources[provider];
   const messages = {
+    retrying: `Повторяем чтение в ${service}`,
     validating: service ? `Открываем плейлист в ${service}` : provider === 'csv' ? 'Читаем CSV' : 'Проверяем плейлисты',
     reading: provider === 'apple' && done ? 'Загружено из Apple Music' : `Читаем треки в ${service}`,
     verifying: 'Сверяем треки в плейлисте',

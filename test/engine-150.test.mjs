@@ -64,6 +64,17 @@ test('a delayed write is verified with a second read only', async () => {
   assert.equal(reads,2);
 });
 
+test('a temporary playlist read failure reports a retry before reading again', async () => {
+  const phases = [];
+  let attempts = 0;
+  const client = { tracks: async () => ++attempts === 1 ? [] : [{ id: 'song' }] };
+  const tracks = await readPlaylist(client, { id: 'dest', count: 1 },
+    (_done, _total, _via, received, retrying) => phases.push(retrying ? 'retrying' : received ? 'received' : 'reading'),
+    async () => {});
+  assert.deepEqual(tracks, [{ id: 'song' }]);
+  assert.deepEqual(phases, ['reading', 'received', 'retrying', 'reading', 'received']);
+});
+
 test('changed IDs are confirmed once, with priority for actual IDs', () => {
   const song = {title:'Example',artist:'Artist',duration:180000};
   const picks = new Map([['a',song],['b',song]]);

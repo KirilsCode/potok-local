@@ -175,10 +175,10 @@ function reportProgress(job, phase, provider, done = 0, total, track) {
 }
 async function readTracks(job, provider, playlist, demo, client = api(provider, demo)) {
   let method;
-  const update = (done, total = playlist.count, via = method, received) => {
+  const update = (done, total = playlist.count, via = method, received, retrying) => {
     method = via;
     if (received) job.lastReadAt = Date.now();
-    reportProgress(job, 'reading', provider, done, total);
+    reportProgress(job, retrying ? 'retrying' : 'reading', provider, done, total);
     if (method) job.progress.via = method;
   };
   return readPlaylist(client, playlist, update);
@@ -308,9 +308,9 @@ function applyDraft(draft, changes = {}, retry, verifyOnly = false) {
     draft.error = undefined;
     reportProgress(draft, 'validating', draft.dest);
     const client = api(draft.dest, draft.demo);
-    const verifying = (done, total, _via, received) => {
+    const verifying = (done, total, _via, received, retrying) => {
       if (received) draft.lastReadAt = Date.now();
-      reportProgress(draft, 'verifying', draft.dest, done, total);
+      reportProgress(draft, retrying ? 'retrying' : 'verifying', draft.dest, done, total);
     };
     try {
       saveDraft(draft);
@@ -657,7 +657,7 @@ async function sourcePlaylist(job, provider, id, demo, allowPartial = false) {
       });
       job.lastReadAt = Date.now();
       return playlist;
-    });
+    }, undefined, () => reportProgress(job, 'retrying', provider));
   }
   const load = async client => {
     const playlist = await availablePlaylist(provider, id, demo, false, client);

@@ -10,7 +10,7 @@ test('39/625 retries a fresh snapshot without merging or showing false completio
   const progress=[];
   const result=await readPlaylist({tracks:async()=>++reads===1?rows.slice(0,39):rows},
     {count:625},(done,total)=>progress.push([done,total]),instant);
-  assert.deepEqual(progress,[[0,625],[39,625],[0,625],[625,625]]);
+  assert.deepEqual(progress,[[0,625],[39,625],[0,undefined],[0,625],[625,625]]);
   assert.equal(result.length,625);
 });
 test('best partial snapshot survives retries but cannot be mistaken for success',async()=>{
