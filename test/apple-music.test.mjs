@@ -91,6 +91,12 @@ test('Apple Music → saved CSV → new YouTube demo playlist, without duplicate
   assert.equal(result.status, 'done');
   assert.equal(result.target.name, 'Плейлист');
   assert.equal(result.added, 1);
+  assert.equal(result.events.at(-1).status, 'done');
+  const check = result.events.find(event => event.phase === 'verifying' && event.observed);
+  assert.equal(check.targetId, result.target.id);
+  assert.deepEqual(check.missing, []);
+  assert.equal(result.outcomes.filter(value => value === 'duplicate').length, 299);
+  await assert.rejects(api(path + '/apply', { choices: {} }));
   const missing = await api('', {source:'spotify',sourceId:'sp-slow',dest:'youtube'});
   const route = '/'+missing.id;
   await new Promise(resolve=>setImmediate(resolve));

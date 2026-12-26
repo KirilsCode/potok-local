@@ -13,6 +13,9 @@
 
 </div>
 
+> **1.5.0 · Source update**
+> Start with Spotify, YouTube Music, Apple Music or CSV. Resume a saved review from History. Potok checks track IDs after writing and keeps local transfer reports with each draft for 14 days. Reports contain track names and playlist IDs. Check them before sharing. Downloads below are for 1.4.1.
+
 > **[What’s new · 1.4.1](https://github.com/KirilsCode/potok-local/releases/tag/v1.4.1)**
 > Potok Engine checks playlist counts while reading and verifies tracks after writing. Reports show the outcome for each playlist entry. CSV preserves track positions, Apple Music IDs and availability. Open Accounts to run connection diagnostics.
 

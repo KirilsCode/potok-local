@@ -15,7 +15,7 @@ const state = {
   csv: { source: 'youtube', sourceId: '', dest: 'spotify', targetId: '', name: '', file: null },
   archive: { fileName: '', playlists: [], index: '0', error: '' }, exportJob: null,
   spotifyBrowserCode: '', guide: 'youtube',
-  drafts: {}, choices: {}, reviews: {},
+  savedPreview: {}, drafts: {}, choices: {}, reviews: {},
 };
 const other = provider => provider === 'spotify' ? 'youtube' : 'spotify';
 const esc = value => String(value ?? '').replace(/[&<>"']/g, char => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' })[char]);
@@ -30,9 +30,16 @@ const date = value => new Intl.DateTimeFormat('ru', { dateStyle: 'short', timeSt
 const notice = (text, type = '') => `<p class="notice${type ? ` ${type}` : ''}">${esc(text)}</p>`;
 const external = (url, label) => `<a href="${esc(url)}" target="_blank" rel="noreferrer">${esc(label)}</a>`;
 const title = (name, action = '') => `<div class="heading"><h1>${name}</h1>${action}</div>`;
-const listOptions = (provider, selected, placeholder, writable = false) => option('', placeholder, selected)
+const listOptions = (provider, selected, placeholder, writable = false) => {
+  const names = new Set(), repeated = new Set();
+  for (const {name} of state.playlists[provider]) {
+    if (names.has(name)) repeated.add(name);
+    names.add(name);
+  }
+  return option('', placeholder, selected)
   + state.playlists[provider].filter(item => !writable || item.writable !== false).map(item =>
-    option(item.id, `${item.name}${item.count == null ? '' : ` · ${item.count}`}${item.writable === false ? ' · источник' : ''}`, selected)).join('');
+    option(item.id, `${item.name}${repeated.has(item.name) ? ' · ID ' + item.id : ''}${item.count == null ? '' : ` · ${item.count}`}${item.writable === false ? ' · источник' : ''}`, selected)).join('');
+};
 
 let toastTimer;
 function toast(input) {
@@ -80,13 +87,14 @@ function operationProgress(progress, fallback) {
   const messages = {
     validating: service ? `Открываем плейлист в ${service}` : provider === 'csv' ? 'Читаем CSV' : 'Проверяем плейлисты',
     reading: provider === 'apple' && done ? 'Загружено из Apple Music' : `Читаем треки в ${service}`,
+    verifying: 'Сверяем треки в плейлисте',
     matching: `Ищем совпадения в ${service}`,
     creating: `Создаём плейлист в ${service}`,
     writing: `Добавляем треки в ${service}`,
     formatting: 'Формируем CSV',
   };
   const counts = total ? ` · ${done} из ${total}` : done ? ` · ${done}` : '';
-  return `<div class="operation-progress" role="status"><p>${messages[phase] || fallback}${counts}</p><progress${total ? ` max="${total}" value="${done}"` : ''} aria-label="${messages[phase] || fallback}"></progress></div>`;
+  return `<div class="operation-progress" role="status"><p>${messages[phase] || fallback}${counts}${total ? ' · ' + Math.floor(done*100/total) + '%' : ''}</p><progress${total ? ` max="${total}" value="${done}"` : ''} aria-label="${messages[phase] || fallback}"></progress>${progress?.track ? `<p class="now-track">${esc(progress.track)}</p>` : ""}</div>`;
 }
 function pairStatus(pair) {
   if (pair.running) return operationProgress(pair.progress, 'Запускаем синхронизацию');
@@ -106,7 +114,7 @@ function pairList() {
     <td><div class="row-buttons"><button type="button" class="btn secondary" data-action="run-sync" data-id="${esc(pair.id)}"${state.pairs.some(item => item.running) ? ' disabled' : ''}>Запустить</button><button type="button" class="btn text" data-action="pair-detail" data-id="${esc(pair.id)}">Настройки</button></div></td></tr>`).join('')}</tbody></table>`;
 }
 function steps(draft) {
-  const active = !draft ? Number(state.stage === 'target') : ['applying', 'partial', 'done'].includes(draft.status) ? 3 : 2;
+  const active = !draft ? Number(['target','csv'].includes(state.stage)) : ['applying', 'partial', 'done'].includes(draft.status) ? 3 : 2;
   return `<ol class="steps" aria-label="Этапы переноса">${['Плейлист', 'Куда', 'Проверка', 'Перенос'].map((label, i) =>
     `<li${i === active ? ' aria-current="step"' : ''}><span>${i+1}</span>${label}</li>`).join('')}</ol>`;
 }
@@ -127,7 +135,7 @@ async function refreshRecent() {
 function services(field, entries) {
   return `<div class="services">${Object.entries(entries).map(([id,name]) =>
     `<button class="provider ${id}" type="button" data-action="service" data-field="${field}" data-id="${id}">
-    <span>${name}</span><small>${id === 'apple' ? 'По ссылке' : hasAccount(id) ? esc(state.status.accounts[id].name) : 'Подключить'}</small></button>`).join('')}</div>`;
+    <span>${name}</span><small>${id === 'csv' ? 'Выбрать файл' : id === 'apple' ? 'По ссылке' : hasAccount(id) ? esc(state.status.accounts[id].name) : 'Подключить'}</small></button>`).join('')}</div>`;
 }
 function transferPage() {
   if (state.drafts.transfer) return `<div id="draft-slot">${draftView('transfer')}</div>`;
@@ -138,7 +146,8 @@ function transferPage() {
   const field = target ? 'targetId' : 'sourceId';
   const back = '<button type="button" class="btn text" data-action="back-step">Назад</button>';
   const shell = (heading,content) => `<div class="wizard">${steps()}<h1>${heading}</h1>${content}</div>`;
-  if (state.stage === 'source') return shell('Откуда перенести музыку?', services('source',sources));
+  if (state.stage === 'source') return shell('Откуда перенести музыку?', services('source',{...sources,csv:'CSV-файл'}));
+  if (state.stage === 'csv') return shell('Импорт из CSV', `<section class="panel stack">${importForm()}${back}</section>`);
   const prompt = target ? 'Куда перенести?' : sources[id];
   const targets = { ...names, csv:'CSV-файл' };
   delete targets[f.source];
@@ -167,6 +176,14 @@ function transferPage() {
     ${f.targetId ? '' : `<label class="field">Название<input name="name" maxlength="${id==='spotify'?100:150}" placeholder="Как в источнике" value="${esc(f.name)}"></label>`}` : ''}
     <div class="form-actions split">${back}<button type="submit" class="btn primary">${target?'Проверить совпадения':'Далее'}</button></div></form>`);
 }
+function importForm() {
+  const form = state.csv;
+  return `<form class="stack" data-form="import">
+    ${connectionsHint(form.dest)}<label class="file-box"><span id="file-name">${esc(form.file?.name || 'Выбрать CSV')}</span><input type="file" name="file" accept=".csv,text/csv,text/tab-separated-values" aria-label="Выбрать CSV"></label>
+    ${select('dest', 'Куда', options(names, form.dest))}${select('targetId', 'Плейлист', listOptions(form.dest, form.targetId, 'Создать плейлист', true))}
+    ${form.targetId ? '' : input('name', 'Название плейлиста', form.name, form.dest === 'spotify' ? 100 : 150)}
+    <button class="btn primary" data-pending="Читаем CSV…"${!readyProvider(form.dest) ? ' disabled' : ''}>Проверить совпадения</button></form>`;
+}
 function csvPage() {
   const form = state.csv;
   return `${title('CSV')}
@@ -175,11 +192,7 @@ function csvPage() {
     ${form.source === 'apple' ? appleInput(form) : select('sourceId', 'Плейлист', listOptions(form.source, form.sourceId, 'Выберите плейлист'), true)}
     <button class="btn primary"${!readyProvider(form.source) || state.exportJob?.running ? ' disabled' : ''}>Скачать CSV</button></form>
     <p class="meta">Из-за региональных ограничений, удаления или изменения лицензий часть треков может отсутствовать в CSV.</p><div id="export-progress">${exportProgress()}</div></section>
-    <section class="panel" id="csv-import"><div class="panel-heading"><h2>Импорт</h2></div><form class="stack" data-form="import">
-    ${connectionsHint(form.dest)}<label class="file-box"><span id="file-name">${esc(form.file?.name || 'Выбрать CSV')}</span><input type="file" name="file" accept=".csv,text/csv,text/tab-separated-values" aria-label="Выбрать CSV"></label>
-    ${select('dest', 'Куда', options(names, form.dest))}${select('targetId', 'Плейлист', listOptions(form.dest, form.targetId, 'Создать плейлист', true))}
-    ${form.targetId ? '' : input('name', 'Название плейлиста', form.name, form.dest === 'spotify' ? 100 : 150)}
-    <button class="btn primary" data-pending="Читаем CSV…"${!readyProvider(form.dest) ? ' disabled' : ''}>Проверить совпадения</button></form></section></div>
+    <section class="panel" id="csv-import"><div class="panel-heading"><h2>Импорт</h2></div>${importForm()}</section></div>
     <div id="draft-slot">${draftView('csv')}</div>
     <details class="panel disclosure" id="spotify-archive"${state.archive.fileName ? ' open' : ''}>${archiveView()}</details>`;
 }
@@ -411,7 +424,8 @@ function setupGuides() {
 }
 function render() {
   renderNavigation();
-  main.innerHTML = renderers[state.page]();
+  const saved = state.savedPreview[state.page];
+  main.innerHTML = (saved && !state.drafts[state.page] ? `<div class="resume-panel"><button class="btn secondary" data-action="resume-preview">Вернуться к переносу · ${esc(saved.draft.target?.name || saved.draft.name || saved.draft.source)}</button></div>` : '') + renderers[state.page]();
   if (state.page === 'guides') setupGuides();
 }
 function fromHash() {
@@ -569,8 +583,8 @@ function draftView(page) {
   if (!draft) return '';
   const { status, error, added, progress, rows = [] } = draft;
   const top = page === 'transfer' ? title(esc(draft.target?.name || draft.name || 'Перенос плейлиста'), steps(draft)) : '';
-  const route = `<p class="meta">${sources[draft.source] || 'CSV'} → ${names[draft.dest]}</p>`;
-  const heading = status === 'done' ? 'Перенос завершён' : status === 'applying' ? 'Переносим треки' : 'Проверка совпадений';
+  const route = `<p class="meta">${sources[draft.source] || 'CSV'} → ${names[draft.dest]}${draft.target?.id ? " · ID " + esc(draft.target.id) : ""}</p>`;
+  const heading = status === 'partial' ? 'Проверка переноса' : status === 'done' ? 'Перенос завершён' : status === 'applying' ? 'Переносим треки' : 'Проверка совпадений';
   const applying = status === 'applying' || status === 'preparing';
   const choices = state.choices[page] || {};
   const csvLink = draft.hasCsv ? `<a class="muted-link" href="/api/drafts/${esc(draft.id)}/csv?demo=${Number(state.demo)}" download>Скачать CSV · ${draft.total}</a>` : '';
@@ -592,7 +606,8 @@ function draftView(page) {
   }).join('')}</tbody></table></div>` : '';
   const done = status === 'done' ? `<p class="notice success">Добавлено треков: ${added}.${targetName ? ` Плейлист «${esc(targetName)}».` : ''}${draft.target?.url ? ` ${external(draft.target.url, `Открыть в ${names[draft.dest]}`)}.` : ''}</p>` : '';
   return `${top}<section class="panel stack"><div class="panel-heading"><div><h2>${heading}</h2>${route}</div><button class="btn text" data-action="close-draft">${status === 'done' ? 'Новый перенос' : 'К настройке'}</button></div>
-    ${csvLink}${error && draft.hasCsv ? '<p class="meta">Список сохранён. Продолжите здесь или скачайте CSV для импорта позже.</p>' : ''}${error ? notice(error, status === 'partial' || status === 'paused' ? 'error' : '') : ''}${done}${outcomeReport(draft.outcomes,rows)}${summary}${table}
+    ${csvLink}<div class="report-links"><button class="btn secondary" data-action="download-report">Скачать отчёт</button>
+    ${draft.events?.some(e=>e.reported != null && e.reported !== e.observed) ? '<span class="meta">Счётчик сервиса расходится со списком. Треки сверены по ID.</span>' : ''}</div>${error && draft.hasCsv ? '<p class="meta">Список сохранён. Продолжите здесь или скачайте CSV для импорта позже.</p>' : ''}${error ? notice(error, status === 'partial' || status === 'paused' ? 'error' : '') : ''}${done}${outcomeReport(draft.outcomes,rows)}${summary}${table}
     ${status === 'done' ? '' : `<div class="form-actions">${status === 'paused' ? '<button class="btn secondary" data-action="resume-draft">Продолжить проверку</button>' : ''}${rows.some(row => row.options.length) ? `<button class="btn primary" data-action="apply-draft"${stats.selected ? '' : ' disabled'}>${status === 'partial' ? 'Продолжить перенос' : 'Перенести выбранные'}</button>` : ''}</div>`}</section>`;
 }
 async function watchDraft(page) {
@@ -666,7 +681,7 @@ main.addEventListener('change', event => {
 });
 main.addEventListener('input', event => {
   if (event.target.name === 'sourceId' && event.target.type === 'url') state[state.page].sourceId = event.target.value;
-  if (event.target.name === 'name') state[state.page].name = event.target.value;
+  if (event.target.name === 'name') state[event.target.closest('form')?.dataset.form === 'import' ? 'csv' : state.page].name = event.target.value;
 });
 for (const name of ['dragenter', 'dragover', 'dragleave', 'drop']) main.addEventListener(name, event => {
   const box = event.target.closest('.file-box');
@@ -796,12 +811,21 @@ async function submit(form) {
     updateExportProgress();
     return;
   }
-  const page = kind === 'transfer' ? 'transfer' : 'csv';
+  const page = state.page;
   if (kind === 'import' && !state.csv.file) throw new Error('Выберите CSV-файл.');
   const body = kind === 'transfer' ? { ...formValues, source: state.transfer.source, dest: destination(state.transfer) }
     : { ...formValues, source: 'csv', csv: await state.csv.file.text() };
   delete body.file;
+  const saved = state.savedPreview[page];
+  if (saved?.request && ['source','sourceId','dest','targetId','name','csv'].every(key =>
+    (saved.request[key] || '') === (body[key] || ''))) {
+    return action({dataset:{action:'resume-preview'}});
+  }
   state.drafts[page] = await call('drafts', body);
+  state.requests ??= {};
+  state.requests[page] = body;
+  delete state.savedPreview[page];
+  render();
   state.choices[page] = {};
   delete state.reviews[page];
   savePreview(page);
@@ -817,6 +841,34 @@ document.addEventListener('submit', event => {
 
 async function action(button) {
   const { action, id } = button.dataset;
+  if (action === 'download-report') {
+    const draft = state.drafts[state.page];
+    const { id, source, dest, status, total, added, events, error } = draft;
+    const tracks = Array.from({length:total || draft.rows.length}, (_,i) => {
+      const row = draft.rows[i];
+      if (!row) return { position:i+1, result:"pending" };
+      const match = selectedId(row,i,draft.choices || {});
+      return { position:i+1, title:row.source.title, artist:row.source.artist, sourceId:row.source.id,
+        targetId:match, target:row.options.find(item=>item.id===match)?.title,
+        targetArtist:row.options.find(item=>item.id===match)?.artist,
+        result:draft.outcomes?.[i] || row.status };
+    });
+    const data = { id, source, dest, targetId:draft.target?.id, status, total, added, error, events, tracks };
+    const url = URL.createObjectURL(new Blob([JSON.stringify(data,null,2)],{type:'application/json'}));
+    Object.assign(document.createElement('a'), {href:url,download:'potok-'+id+'.json'}).click();
+    setTimeout(()=>URL.revokeObjectURL(url),1000);
+    return;
+  }
+  if (action === 'resume-preview') {
+    const page = state.page;
+    const saved = state.savedPreview[page];
+    state.drafts[page] = saved.draft;
+    state.choices[page] = saved.choices;
+    state.reviews[page] = saved.review;
+    delete state.savedPreview[page];
+    savePreview(page);
+    return watchDraft(page);
+  }
   if (action === 'retry-export') return main.querySelector('[data-form="export"]')?.requestSubmit();
   if (action === 'diagnostics') {
     const data = await call('diagnostics',{});
@@ -869,6 +921,7 @@ async function action(button) {
     return render();
   }
   if (action === 'service') {
+    if (button.dataset.field === 'source' && id === 'csv') { state.stage = 'csv'; return render(); }
     const f = state.transfer;
     if (button.dataset.field === 'source') {
       if (f.source !== id) Object.assign(f, { source:id, sourceId:'', name:'', targetId:'', dest:id==='apple'?'youtube':other(id) });
@@ -982,6 +1035,23 @@ async function action(button) {
     await refreshPairs();
   }
   if (action === 'close-draft') {
+    const page = state.page;
+    const draft = state.drafts[page];
+    if (draft.status !== 'done') {
+      if (draft.target?.id) {
+        const form = draft.source === 'csv' ? state.csv : state.transfer;
+        form.dest = draft.dest;
+        form.targetId = draft.target.id;
+      }
+      savePreview(page);
+      state.savedPreview[page] = { draft, request: state.requests?.[page], choices: state.choices[page], review: reviewState(page) };
+      if (page === 'transfer') {
+        state.stage = draft.source === 'csv' && state.csv.file ? 'csv' : state.transfer.sourceId ? 'target' : 'source';
+        history.replaceState(null, '', modeUrl(state.demo));
+      }
+      delete state.drafts[page];
+      return render();
+    }
     if (state.page === 'transfer') {
       state.stage = state.drafts.transfer?.status === 'done' || !state.transfer.sourceId ? 'source' : 'target';
       if (state.stage === 'source') Object.assign(state.transfer,{sourceId:'',targetId:'',name:'',dest:state.transfer.source==='youtube'?'spotify':'youtube'});

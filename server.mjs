@@ -1,4 +1,4 @@
-import { readPlaylist, snapshotRows, reconcile, transferReport, diagnosticSummary } from './lib/potok-engine.mjs';
+import { verifyDestination, readPlaylist, snapshotRows, transferReport, diagnosticSummary } from './lib/potok-engine.mjs';
 import { applePlaylist, appleLink } from './lib/apple-music.mjs';
 import { createServer } from 'node:http';
 import { randomUUID } from 'node:crypto';
@@ -45,6 +45,7 @@ db.drafts ??= {};
 for (const saved of Object.values(db.drafts)) {
   const draft = { ...saved, searches: new Map(saved.searches) };
   if (draft.status === 'preparing' || draft.status === 'applying') {
+    recordEvent(draft, { status: "interrupted", targetId: draft.target?.id });
     draft.status = draft.status === 'preparing' ? 'paused' : 'partial';
     draft.error = 'Работа остановилась при перезапуске. Продолжите с сохранённого места.';
   }
@@ -57,7 +58,13 @@ function save() {
   writeFileSync(temp, JSON.stringify(db), { mode: 0o600 });
   renameSync(temp, dataFile);
 }
+function recordEvent(draft, values) {
+  (draft.events ??= []).push({ at: Date.now(), phase: draft.progress?.phase, ...values });
+}
 function saveDraft(draft) {
+  if (['paused','partial','ready','done'].includes(draft.status) && draft.events?.at(-1)?.status !== draft.status)
+    recordEvent(draft, { status: draft.status, error: draft.error, processed: draft.rows.length,
+      added: draft.added, track: draft.progress?.track, targetId: draft.target?.id || draft.targetId });
   db.drafts[draft.id] = { ...draft, searches: [...draft.searches] };
   save();
 }
@@ -157,8 +164,8 @@ async function availablePlaylist(provider, id, demo, writable = false, client = 
   reject(!playlist, `Плейлист не найден среди ваших списков в ${serviceNames[provider]}.`, 404);
   return client.playlist ? client.playlist(id, writable) : playlist;
 }
-function reportProgress(job, phase, provider, done = 0, total) {
-  job.progress = { phase, provider, done, total: Number.isSafeInteger(total) && total > 0 && total >= done ? total : undefined };
+function reportProgress(job, phase, provider, done = 0, total, track) {
+  job.progress = { phase, track: track && [track.title, track.artist].filter(Boolean).join(' — '), provider, done, total: Number.isSafeInteger(total) && total > 0 && total >= done ? total : undefined };
 }
 async function readTracks(job, provider, playlist, demo, client = api(provider, demo)) {
   let method;
@@ -179,7 +186,7 @@ function publicTrack(track, provider, demo) {
 }
 function visibleDraft(draft) {
   const { id, status, error, source, dest, name, target, total, rows, added, progress } = draft;
-  return { outcomes: draft.outcomes, hasCsv: Boolean(draft.snapshot), choices: draft.choices, id, status, error, source, dest, name, target, total, added, progress, processed: rows.length, counts: summarize(rows),
+  return { events: draft.events, outcomes: draft.outcomes, hasCsv: Boolean(draft.snapshot), choices: draft.choices, id, status, error, source, dest, name, target, total, added, progress, processed: rows.length, counts: summarize(rows),
     rows: ['preparing', 'applying'].includes(status) ? undefined : rows.map(row => ({
       status: row.status, source: { ...publicTrack(row.track, source, draft.demo), row: row.track.row },
       match: row.match && publicTrack(row.match, dest, draft.demo),
@@ -196,6 +203,7 @@ function getDraft(id, demo) {
 function prepareDraft(draft) {
   startJob(draft.demo, async () => {
     draft.status = 'preparing';
+    recordEvent(draft, { status: 'preparing', phase: 'validating' });
     draft.error = undefined;
     reportProgress(draft, 'validating', draft.source);
     try {
@@ -223,6 +231,7 @@ function prepareDraft(draft) {
       const existing = draft.target ? await readTracks(draft, draft.dest, draft.target, draft.demo) : [];
       reportProgress(draft, 'matching', draft.dest, draft.rows.length, draft.total);
       for (let index = draft.rows.length; index < draft.tracks.length; index++) {
+        reportProgress(draft, 'matching', draft.dest, index, draft.total, draft.tracks[index]);
         if (client.searchGroup && index >= (draft.groupedThrough ?? 0) && (draft.inefficientGroups ?? 0) < 3) {
           const end = index + searchBatchSize;
           const hits = await primeSearches(draft.tracks.slice(index, end), client, draft.dest, existing, draft.searches)
@@ -244,6 +253,7 @@ function prepareDraft(draft) {
           });
           if (item) track = { ...track, ...item };
         }
+        reportProgress(draft, 'matching', draft.dest, index, draft.total, track);
         const result = await readWithRetry(() => resolveTrack(track, client, draft.dest, existing, undefined, draft.searches));
         draft.rows.push({ track, ...result });
         reportProgress(draft, 'matching', draft.dest, draft.rows.length, draft.total);
@@ -277,41 +287,58 @@ function applyDraft(draft, changes = {}) {
   startJob(draft.demo, async () => {
     draft.choices = choices;
     draft.status = 'applying';
+    recordEvent(draft, { status: 'applying', phase: 'validating', selected: ids.length });
     draft.error = undefined;
     reportProgress(draft, 'validating', draft.dest);
     const client = api(draft.dest, draft.demo);
     try {
       saveDraft(draft);
       let existing = [];
-      if (!draft.target) {
+      if (!draft.target && !draft.targetId) {
         reportProgress(draft, 'creating', draft.dest);
         draft.target = await client.create(draft.name);
+        draft.targetId = draft.target.id;
         saveDraft(draft);
       } else {
-        draft.target = await availablePlaylist(draft.dest, draft.target.id, draft.demo, true);
+        draft.target = await availablePlaylist(draft.dest, draft.target?.id || draft.targetId, draft.demo, true);
         existing = await readTracks(draft, draft.dest, draft.target, draft.demo);
       }
       const present = new Set(existing.map(t => t.id));
       const requested = ids.filter(id => !present.has(id));
       const added = new Set(draft.confirmedIds || []);
+      for (const id of draft.pendingIds || []) if (present.has(id)) added.add(id);
+      draft.confirmedIds = [...added];
+      draft.added = added.size;
+      draft.pendingIds = requested;
       let checked = 0;
-      const tick = () => reportProgress(draft, 'writing', draft.dest, ++checked, requested.length);
+      const writing = () => reportProgress(draft, 'writing', draft.dest, checked, requested.length, selectedById.get(requested[checked]));
+      const tick = () => { checked++; writing(); };
       const outcomes = missing => transferReport(draft.rows, choices, present, added, missing, draft.total);
       draft.outcomes = outcomes(new Set(requested));
       if (requested.length) {
+        writing();
+        recordEvent(draft, { targetId: draft.target.id, requested: requested.length, before: existing.length });
+        saveDraft(draft);
         let writeError;
         try {
           await appendTracks(client, draft.target.id, existing, ids, tick,
-            count => reportProgress(draft,'writing',draft.dest,0,count), tick);
-        } catch (error) { writeError = error; }
+            writing, (id,error) => { recordEvent(draft, { id, error: labelError(error) }); tick(); });
+        } catch (error) {
+          writeError = error;
+          recordEvent(draft, { error: labelError(error), track: draft.progress.track, processed: checked });
+        }
+        reportProgress(draft, 'verifying', draft.dest);
         const fresh = await availablePlaylist(draft.dest, draft.target.id, draft.demo, true);
-        const actual = await readTracks(draft, draft.dest, fresh, draft.demo);
-        const missing = new Set(reconcile(ids, actual));
+        const verification = await verifyDestination(client, fresh, ids,
+          (done,total) => reportProgress(draft, 'verifying', draft.dest, done, total));
+        recordEvent(draft, { phase: "verifying", targetId: fresh.id, ...verification });
+        const missing = new Set(verification.missing);
+        draft.pendingIds = requested.filter(id => missing.has(id));
         for (const id of requested) if (!missing.has(id)) added.add(id);
         draft.confirmedIds = [...added];
         draft.added = added.size;
         draft.outcomes = outcomes(missing);
-        if (writeError) throw writeError;
+        if (missing.size && writeError) throw writeError;
         if (missing.size) throw new AppError('Не все треки подтверждены. Проверьте отчёт.', 409);
       }
       draft.status = draft.rows.length < draft.total ? 'paused' : 'done';
@@ -406,7 +433,7 @@ function startSync(pair, retryMisses = false) {
         }
         let checked = 0;
         const total = tracks[source].length;
-        const showMatching = () => reportProgress(pair, 'matching', dest, checked, total);
+        const showMatching = () => reportProgress(pair, 'matching', dest, checked, total, tracks[source][checked]);
         showMatching();
         const markSkipped = (track, reason = "missing") => {
           outcomes[track.position - 1] = reason;
@@ -417,18 +444,19 @@ function startSync(pair, retryMisses = false) {
           const batch = [...queued.keys()];
           let written = 0;
           let batchSize;
-          const tick = () => reportProgress(pair, 'writing', dest, ++written, batchSize);
+          const tick = () => reportProgress(pair, 'writing', dest, ++written, batchSize, queued.get(batch[written])?.match);
           let failure;
           try {
             await appendTracks(client, pair.playlists[dest], destinationTracks, batch, tick, count => {
               batchSize = count;
-              reportProgress(pair, 'writing', dest, 0, count);
+              reportProgress(pair, 'writing', dest, 0, count, queued.get(batch[0])?.match);
             }, tick);
           } catch (error) { failure = error; }
           let missing;
           try {
             const fresh = await availablePlaylist(dest, pair.playlists[dest], pair.demo, true);
-            missing = new Set(reconcile(batch, await readTracks(pair, dest, fresh, pair.demo)));
+            missing = new Set((await verifyDestination(client, fresh, batch,
+              (done,total) => reportProgress(pair, 'verifying', dest, done, total))).missing);
           } catch (error) {
             failure ||= error;
             missing = new Set(batch);
@@ -445,7 +473,7 @@ function startSync(pair, retryMisses = false) {
             }
           }
           queued.clear();
-          if (failure) throw failure;
+          if (failure && missing.size) throw failure;
         }
         try {
           for (const track of tracks[source]) {

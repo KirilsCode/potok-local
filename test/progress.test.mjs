@@ -83,12 +83,12 @@ test('Spotify sync reads the full playlist, retries stale searches and reports p
     assert.equal(job.method, 'playlist');
     await bridge('result', { id: job.id, data: { id, name: 'Test 506', owner: 'test-spotify', count: tracks.length } });
   }
-  async function reading(getProgress) {
+  async function reading(getProgress, phase = 'reading') {
     const { job } = await bridge('next');
     assert.equal(job.method, 'tracks');
     for (const done of [28, tracks.length]) {
       await bridge('progress', { id: job.id, done, total: tracks.length });
-      assert.deepEqual(await getProgress(), { phase: 'reading', provider: 'spotify', done, total: tracks.length });
+      assert.deepEqual(await getProgress(), { phase, provider: 'spotify', done, total: tracks.length });
     }
     await bridge('result', { id: job.id, data: tracks });
   }
@@ -112,11 +112,12 @@ test('Spotify sync reads the full playlist, retries stale searches and reports p
   await bridge('result', { id: search.id, data: [newTrack] });
   const { job: add } = await bridge('next');
   assert.equal(add.method, 'add');
+  assert.equal((await request('/api/pairs'))[0].progress.track, 'New track — Example');
   assert.equal(add.data.trackId, newTrack.id);
   await bridge('result', { id: add.id, data: { id: newTrack.id, playlistId: id, added: true } });
   tracks.push(newTrack);
   await playlistInfo();
-  await reading(async () => (await request('/api/pairs'))[0].progress);
+  await reading(async () => (await request('/api/pairs'))[0].progress, 'verifying');
   const pair = await finished(async () => (await request('/api/pairs'))[0]);
   assert.deepEqual(pair.last.errors, []);
   assert.equal(pair.last.added.spotify, 1);
