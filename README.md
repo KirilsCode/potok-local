@@ -72,7 +72,7 @@
 
 ## Spotify Premium
 
-В разделе «Аккаунты» выберите Spotify Premium. Для собственного приложения в Development Mode нужен Premium у владельца. Подробности в [инструкции](https://kirilscode.github.io/potok-local/free.html) и [документации Spotify](https://developer.spotify.com/blog/2026-02-06-update-on-developer-access-and-platform-security).
+В разделе «Аккаунты» выберите Spotify Premium. Для собственного приложения в Development Mode нужен Premium у владельца. Подробности в [инструкции для Spotify Premium](https://kirilscode.github.io/potok-local/premium.html) и [документации Spotify](https://developer.spotify.com/blog/2026-02-06-update-on-developer-access-and-platform-security).
 
 1. Создайте приложение Web API в [Spotify Dashboard](https://developer.spotify.com/dashboard). Сохраните Redirect URI `http://127.0.0.1:4317/auth/spotify/callback`.
 2. Введите Client ID в «Потоке» и подтвердите доступ в браузере. Client Secret не требуется.

@@ -72,7 +72,7 @@ Builds are signed to run locally on Mac. There is no public signature or notariz
 
 ## Spotify Premium
 
-Under Accounts, select Spotify Premium. For your own application in Development Mode Need Premium from the owner. Details in [instructions](https://kirilscode.github.io/potok-local/en/free.html) and [Spotify documentation](https://developer.spotify.com/blog/2026-02-06-update-on-developer-access-and-platform-security).
+In Accounts, select Spotify Premium. The owner of a Spotify app in Development Mode needs Premium. See the [Spotify Premium guide](https://kirilscode.github.io/potok-local/en/premium.html) and [Spotify documentation](https://developer.spotify.com/blog/2026-02-06-update-on-developer-access-and-platform-security).
 
 1. Create a Web API application in [Spotify Dashboard](https://developer.spotify.com/dashboard). Save the Redirect URI `http://127.0.0.1:4317/auth/spotify/callback`.
 2. Enter Client ID in the “Potok” and confirm access in the browser. Client Secret not required.
