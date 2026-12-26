@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import { encodeCsv, parseCsv, parseSpotifyArchive, rankCandidates, youtubeTrack } from '../lib/tracks.mjs';
+import { encodeCsv, matchReason, parseCsv, parseSpotifyArchive, rankCandidates, youtubeTrack } from '../lib/tracks.mjs';
 import { appendTracks } from '../lib/operations.mjs';
 
 test('CSV preserves IDs and escaped metadata on export and reimport', () => {
@@ -69,4 +69,25 @@ test('full title and artist resolve a one-second difference even across releases
   const wrong = { ...exact, artist:'Other' };
   assert.equal(rankCandidates(source,[wrong,exact],'youtube').match,exact);
   assert.equal(rankCandidates(source,[wrong],'youtube').match,null);
+});
+
+test('collaborations match title credits and artist sets without substituting a different version', () => {
+  const examples = [
+    [{ title: 'Homecoming (feat. Chris Martin)', artist: 'Kanye West' },
+      { title: 'Homecoming', artists: ['Chris Martin', 'Kanye West'] }],
+    [{ title: 'Wandered To LA (with Justin Bieber)', artist: 'Juice WRLD' },
+      { title: 'Wandered To LA', artist: 'Juice WRLD; Justin Bieber' }],
+  ];
+  for (const [source, candidate] of examples) {
+    const target = { ...candidate, id: 'target', duration: 181000 };
+    const original = { ...source, duration: 180000 };
+    assert.equal(matchReason(original, target), 'credits');
+    assert.equal(rankCandidates(original, [target]).match, target);
+    for (const label of ['Live at Example Hall', 'Remix', 'Instrumental', 'Radio Edit', 'Acoustic']) {
+      const version = { ...target, title: target.title + ' (' + label + ')', isrc: 'EXAMPLE' };
+      assert.equal(rankCandidates({ ...original, isrc: 'EXAMPLE' }, [version]).match, null);
+    }
+    const different = { ...target, artist: original.artist + '; Different guest', artists: undefined };
+    assert.equal(rankCandidates(original, [different]).match, null);
+  }
 });

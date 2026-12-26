@@ -45,7 +45,8 @@ test('one YouTube search resolves clear matches across tracks and leaves ambiguo
     .map(track => resolveTrack(track, client, 'youtube', destination, undefined, cache)));
   assert.equal(first.match.id, 'first');
   assert.deepEqual(second.options.map(item => item.id), ['second']);
-  assert.equal(third.match.id, 'ambiguous2');
+  assert.equal(third.match, null);
+  assert.deepEqual(third.options.map(item => item.id), ['ambiguous2']);
   assert.deepEqual(queries.slice(1), ['Unclear Song Third Band']);
 });
 

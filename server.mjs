@@ -188,8 +188,9 @@ function nameForDraft(source, dest) {
 }
 
 function publicTrack(track, provider, demo) {
-  const { id, title, artist, album, duration } = track;
-  return { id, title, artist, album, duration, url: !demo && id && (provider === 'apple' || providers.includes(provider)) ? trackUrl(provider, id) : undefined };
+  const { id, title, artist, artists, album, duration, isrc, alternative } = track;
+  return { id, title, artist, artists, album, duration, isrc, alternative,
+    url: !demo && id && (provider === 'apple' || providers.includes(provider)) ? trackUrl(provider, id) : undefined };
 }
 const canResumeDraft = draft => draft.status === 'paused' && !(draft.tracks && draft.rows.length >= draft.total);
 function visibleDraft(draft) {

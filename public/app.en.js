@@ -1,5 +1,5 @@
 import { transferResults } from '/results.js';
-import { exactMetadata, rankCandidates, encodeCsv, parseSpotifyArchive } from '/tracks.js';
+import { exactMetadata, matchReason, rankCandidates, encodeCsv, parseSpotifyArchive } from '/tracks.js';
 
 const main = document.querySelector('#main');
 const modal = document.querySelector('#modal');
@@ -571,8 +571,12 @@ modal.addEventListener('keydown', event => {
 });
 function candidateList(row,index,options) {
   const selected = selectedId(row,index,state.choices[state.page]);
-  return options.map((t,n)=>`<div class="match-row ${selected===t.id?'picked':''}"><div><small>${n+1} · ${exactMetadata(row.source,t)?'Exact match · ':''}${selected===t.id?'Current selection':'Option'}</small>${recording(t,row.source)}</div>
-    <button type="button" class="btn secondary" data-action="choose" data-index="${index}" data-id="${esc(t.id)}">${selected===t.id?'Confirm':'Choose'}</button></div>`).join('') || '<p class="meta">No options. Clarify your request or insert a link to the track.</p>';
+  const reasons = { metadata: 'Title and artists match', credits: 'Collaboration credits match', isrc: 'ISRC matches' };
+  return options.map((t,n) => {
+    const reason = reasons[matchReason(row.source, t)];
+    return `<div class="match-row ${selected===t.id?'picked':''}"><div><small>${n+1} · ${reason ? reason + ' · ' : ''}${selected===t.id?'Current selection':'Option'}</small>${recording(t,row.source)}</div>
+    <button type="button" class="btn secondary" data-action="choose" data-index="${index}" data-id="${esc(t.id)}">${selected===t.id?'Confirm':'Choose'}</button></div>`;
+  }).join('') || '<p class="meta">No options. Clarify your request or insert a link to the track.</p>';
 }
 function remainingResults(page) {
   const reviewed = reviewState(page).reviewed;
