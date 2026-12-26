@@ -22,7 +22,7 @@ export function transferResults(draft, review, choices, {esc, external, trackCel
   return `<section class="panel stack result-panel">
     <div class="panel-heading"><div><h2>${draft.status==='done'?t('Перенос завершён','Transfer complete'):t('Перенос завершён частично','Transfer partially complete')}</h2>${route}</div>
     ${button('finish-result',t('Готово','Finish'),true)}</div>
-    <div class="report-links">${link ? external(link,t('Открыть плейлист','Open playlist')) : ''}
+    <div class="report-links report-actions">${link ? external(link,t('Открыть плейлист','Open playlist')) : ''}
     ${['json','csv','md'].map(format => `<button type="button" class="btn secondary" data-action="download-report" data-id="${format}">${t('Отчёт','Report')} ${format.toUpperCase()}</button>`).join('')}${csvLink}</div>
     ${pending ? `<p class="meta">${t('Не удалось подтвердить','Could not verify')} · ${pending}. ${t('Сначала проверьте список без повторной записи.','Check again before adding any tracks.')}</p>
       <div class="report-links">${button('verify-result',t('Проверить ещё раз','Check again'))}
@@ -33,7 +33,9 @@ export function transferResults(draft, review, choices, {esc, external, trackCel
     <div class="report-links">${keys.map(key=>`<button type="button" class="btn secondary" data-action="result-filter" data-id="${key}" aria-pressed="${filter===key}">${esc(label(key))} · ${key==='all'?items.length:counts[key]}</button>`).join('')}</div>
     <div class="report-links"><input type="search" class="result-query" placeholder="${t('Трек или исполнитель','Track or artist')}" value="${esc(review.query || '')}">
     ${button('sort-result',review.sorted?t('По порядку','Original order'):t('По статусу','By status'))}</div>
-    <div class="preview-scroll"><table class="tracks-table"><tbody>${visible.map(({i,row,status,match})=>`<tr data-result-row><td><small class="meta">#${i+1} · ${esc(label(status))}</small>${row ? trackCell(row.source) : ''}</td>
+    <div class="preview-scroll" tabindex="0" aria-label="${t('Результаты переноса','Transfer results')}"><table class="tracks-table"><thead><tr>
+    <th scope="col">${t('Исходный трек','Source track')}</th><th scope="col">${t('Целевой трек','Destination track')}</th><th scope="col"><span class="visually-hidden">${t('Действия','Actions')}</span></th>
+    </tr></thead><tbody>${visible.map(({i,row,status,match})=>`<tr data-result-row><td><small class="meta">#${i+1} · ${esc(label(status))}</small>${row ? trackCell(row.source) : ''}</td>
     <td>${match?trackCell(match):'—'}</td><td>${row && draft.outcomes[i]==='unverified'?`<button type="button" class="btn secondary" data-action="compare" data-id="${i}">${selected.has(i)?t('✓ Выбрано','✓ Reviewed'):t('Сравнить','Compare')}</button>`:''}</td></tr>`).join('')}</tbody></table></div>
   </section>`;
 }

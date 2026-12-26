@@ -118,9 +118,9 @@ function pairList() {
     <td><div class="row-buttons"><button type="button" class="btn secondary" data-action="run-sync" data-id="${esc(pair.id)}"${state.pairs.some(item => item.running) ? ' disabled' : ''}>Sync now</button><button type="button" class="btn text" data-action="pair-detail" data-id="${esc(pair.id)}">Settings</button></div></td></tr>`).join('')}</tbody></table>`;
 }
 function steps(draft) {
-  const active = !draft ? Number(['target','csv'].includes(state.stage)) : ['applying', 'partial', 'done'].includes(draft.status) ? 3 : 2;
+  const active = !draft ? Number(state.stage === 'target' || state.stage === 'csv') : ['applying', 'partial', 'done'].includes(draft.status) ? 3 : 2;
   return `<ol class="steps" aria-label="Transfer stages">${['Playlist', 'Destination', 'Check', 'Transfer'].map((label, i) =>
-    `<li${i === active ? ' aria-current="step"' : ''}><span>${i+1}</span>${label}</li>`).join('')}</ol>`;
+    `<li${i === active ? ' aria-current="step"' : i < active ? ' class="step-complete"' : ''}><span>${i+1}</span>${label}</li>`).join('')}</ol>`;
 }
 const historyLabels = { preparing: 'Search in progress', ready: 'Under review', applying: 'We transfer', paused: 'Pause', partial: 'Not completed', done: 'Completed' };
 function recentTransfers() {
@@ -144,7 +144,7 @@ async function refreshRecent() {
 function services(field, entries) {
   return `<div class="services">${Object.entries(entries).map(([id,name]) =>
     `<button class="provider ${id}" type="button" data-action="service" data-field="${field}" data-id="${id}">
-    <span>${name}</span><small>${id === 'csv' ? 'Choose a file' : id === 'apple' ? 'Use a playlist link' : hasAccount(id) ? esc(state.status.accounts[id].name) : 'Connect'}</small></button>`).join('')}</div>`;
+    <span class="source-mark" aria-hidden="true"></span><span class="source-copy"><strong>${name}</strong><small>${id === 'csv' ? 'Choose a file' : id === 'apple' ? 'Use a playlist link' : hasAccount(id) ? esc(state.status.accounts[id].name) : 'Connect'}</small></span><span class="source-chevron" aria-hidden="true"></span></button>`).join('')}</div>`;
 }
 function transferPage() {
   if (state.drafts.transfer) return `<div id="draft-slot">${draftView('transfer')}</div>`;
@@ -154,8 +154,11 @@ function transferPage() {
   const apple = id === 'apple';
   const field = target ? 'targetId' : 'sourceId';
   const back = '<button type="button" class="btn text" data-action="back-step">Back</button>';
-  const shell = (heading,content) => `<div class="wizard">${steps()}<h1>${heading}</h1>${content}</div>`;
-  if (state.stage === 'source') return shell('Choose a source', services('source',{...sources,csv:'CSV file'}));
+  const shell = (heading, content) => `<div class="wizard">
+    <div class="wizard-intro"><h1>${heading}</h1>${steps()}</div>
+    <div class="wizard-workspace">${content}</div>
+  </div>`;
+  if (state.stage === 'source') return shell('Where are your playlists?', services('source',{...sources,csv:'CSV file'}));
   if (state.stage === 'csv') return shell('Import from CSV', `<section class="panel stack">${importForm()}${back}</section>`);
   const prompt = target ? 'Choose a destination' : sources[id];
   const targets = { ...names, csv:'CSV file' };
@@ -694,7 +697,7 @@ function draftView(page) {
   }).join('')}</tbody></table></div>` : '';
   const done = status === 'done' ? `<p class="notice success">Added tracks: ${added}.${targetName ? ` Playlist «${esc(targetName)}».` : ''}${draft.target?.url ? ` ${external(draft.target.url, `Open in ${names[draft.dest]}`)}.` : ''}</p>` : '';
   return `${top}<section class="panel stack"><div class="panel-heading"><div><h2>${heading}</h2>${route}</div><button class="btn text" data-action="close-draft">${status === 'done' ? 'New transfer' : 'Back to setup'}</button></div>
-    ${csvLink}<div class="report-links">${['json','csv','md'].map(format => `<button type="button" class="btn secondary" data-action="download-report" data-id="${format}">Report ${format.toUpperCase()}</button>`).join('')}
+    ${csvLink}<div class="report-links report-actions">${['json','csv','md'].map(format => `<button type="button" class="btn secondary" data-action="download-report" data-id="${format}">Report ${format.toUpperCase()}</button>`).join('')}
     ${draft.events?.some(e=>e.reported != null && e.reported !== e.observed) ? '<span class="meta">The service count differs from the list. Tracks were checked by ID.</span>' : ''}</div>${error && draft.hasCsv ? '<p class="meta">The list has been saved. Continue here or download the CSV to import later.</p>' : ''}${connectionLink || (error ? notice(error, status === 'partial' || status === 'paused' ? 'error' : '') : '')}${done}${outcomeReport(draft.outcomes,rows)}${summary}${table}
     ${status === 'done' ? '' : `<div class="form-actions">${draft.canResume ? '<button class="btn secondary" data-action="resume-draft">Continue checking</button>' : ''}${rows.some(row => row.options.length) ? `<button class="btn primary" data-action="apply-draft"${stats.selected ? '' : ' disabled'}>${status === 'partial' ? 'Continue transfer' : 'Transfer selected'}</button>` : ''}</div>`}</section>`;
 }

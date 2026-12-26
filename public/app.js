@@ -118,9 +118,9 @@ function pairList() {
     <td><div class="row-buttons"><button type="button" class="btn secondary" data-action="run-sync" data-id="${esc(pair.id)}"${state.pairs.some(item => item.running) ? ' disabled' : ''}>Запустить</button><button type="button" class="btn text" data-action="pair-detail" data-id="${esc(pair.id)}">Настройки</button></div></td></tr>`).join('')}</tbody></table>`;
 }
 function steps(draft) {
-  const active = !draft ? Number(['target','csv'].includes(state.stage)) : ['applying', 'partial', 'done'].includes(draft.status) ? 3 : 2;
+  const active = !draft ? Number(state.stage === 'target' || state.stage === 'csv') : ['applying', 'partial', 'done'].includes(draft.status) ? 3 : 2;
   return `<ol class="steps" aria-label="Этапы переноса">${['Плейлист', 'Куда', 'Проверка', 'Перенос'].map((label, i) =>
-    `<li${i === active ? ' aria-current="step"' : ''}><span>${i+1}</span>${label}</li>`).join('')}</ol>`;
+    `<li${i === active ? ' aria-current="step"' : i < active ? ' class="step-complete"' : ''}><span>${i+1}</span>${label}</li>`).join('')}</ol>`;
 }
 const historyLabels = { preparing: 'Идёт поиск', ready: 'На проверке', applying: 'Переносим', paused: 'Пауза', partial: 'Не завершён', done: 'Завершён' };
 function recentTransfers() {
@@ -144,7 +144,7 @@ async function refreshRecent() {
 function services(field, entries) {
   return `<div class="services">${Object.entries(entries).map(([id,name]) =>
     `<button class="provider ${id}" type="button" data-action="service" data-field="${field}" data-id="${id}">
-    <span>${name}</span><small>${id === 'csv' ? 'Выбрать файл' : id === 'apple' ? 'По ссылке' : hasAccount(id) ? esc(state.status.accounts[id].name) : 'Подключить'}</small></button>`).join('')}</div>`;
+    <span class="source-mark" aria-hidden="true"></span><span class="source-copy"><strong>${name}</strong><small>${id === 'csv' ? 'Выбрать файл' : id === 'apple' ? 'По ссылке' : hasAccount(id) ? esc(state.status.accounts[id].name) : 'Подключить'}</small></span><span class="source-chevron" aria-hidden="true"></span></button>`).join('')}</div>`;
 }
 function transferPage() {
   if (state.drafts.transfer) return `<div id="draft-slot">${draftView('transfer')}</div>`;
@@ -154,8 +154,11 @@ function transferPage() {
   const apple = id === 'apple';
   const field = target ? 'targetId' : 'sourceId';
   const back = '<button type="button" class="btn text" data-action="back-step">Назад</button>';
-  const shell = (heading,content) => `<div class="wizard">${steps()}<h1>${heading}</h1>${content}</div>`;
-  if (state.stage === 'source') return shell('Откуда перенести музыку?', services('source',{...sources,csv:'CSV-файл'}));
+  const shell = (heading, content) => `<div class="wizard">
+    <div class="wizard-intro"><h1>${heading}</h1>${steps()}</div>
+    <div class="wizard-workspace">${content}</div>
+  </div>`;
+  if (state.stage === 'source') return shell('Откуда перенести плейлисты?', services('source',{...sources,csv:'CSV-файл'}));
   if (state.stage === 'csv') return shell('Импорт из CSV', `<section class="panel stack">${importForm()}${back}</section>`);
   const prompt = target ? 'Куда перенести?' : sources[id];
   const targets = { ...names, csv:'CSV-файл' };
@@ -639,7 +642,7 @@ function compare(index, queue=false) {
     <form class="search-track" data-form="search-track" data-index="${index}">
       <input type="search" aria-label="Название или ссылка на трек" placeholder="Название или ссылка" maxlength="500" required value="${esc([row.source.title,row.source.artist].filter(Boolean).join(' '))}">
       <button class="btn secondary" data-pending="Ищем…">Найти</button></form>
-    <div class="panel-heading"><h3>${names[draft.dest]}</h3><small class="meta">1–9 выбрать · 0 пропустить</small></div><div class="candidates" aria-live="polite">${candidateList(row,index,row.options)}</div></div>`,
+    <div class="panel-heading"><h3>${names[draft.dest]}</h3><small class="meta"><kbd>1–9</kbd> выбрать · <kbd>0</kbd> пропустить</small></div><div class="candidates" aria-live="polite">${candidateList(row,index,row.options)}</div></div>`,
     `<button type="button" class="btn secondary" data-action="choose" data-index="${index}" data-id="">Пропустить${queue?' и продолжить':''}</button>`);
   modal.scrollTop = 0;
   if (keepSkipFocus) modal.querySelector('[data-action="choose"][data-id=""]')?.focus();
@@ -694,7 +697,7 @@ function draftView(page) {
   }).join('')}</tbody></table></div>` : '';
   const done = status === 'done' ? `<p class="notice success">Добавлено треков: ${added}.${targetName ? ` Плейлист «${esc(targetName)}».` : ''}${draft.target?.url ? ` ${external(draft.target.url, `Открыть в ${names[draft.dest]}`)}.` : ''}</p>` : '';
   return `${top}<section class="panel stack"><div class="panel-heading"><div><h2>${heading}</h2>${route}</div><button class="btn text" data-action="close-draft">${status === 'done' ? 'Новый перенос' : 'К настройке'}</button></div>
-    ${csvLink}<div class="report-links">${['json','csv','md'].map(format => `<button type="button" class="btn secondary" data-action="download-report" data-id="${format}">Отчёт ${format.toUpperCase()}</button>`).join('')}
+    ${csvLink}<div class="report-links report-actions">${['json','csv','md'].map(format => `<button type="button" class="btn secondary" data-action="download-report" data-id="${format}">Отчёт ${format.toUpperCase()}</button>`).join('')}
     ${draft.events?.some(e=>e.reported != null && e.reported !== e.observed) ? '<span class="meta">Счётчик сервиса расходится со списком. Треки сверены по ID.</span>' : ''}</div>${error && draft.hasCsv ? '<p class="meta">Список сохранён. Продолжите здесь или скачайте CSV для импорта позже.</p>' : ''}${connectionLink || (error ? notice(error, status === 'partial' || status === 'paused' ? 'error' : '') : '')}${done}${outcomeReport(draft.outcomes,rows)}${summary}${table}
     ${status === 'done' ? '' : `<div class="form-actions">${draft.canResume ? '<button class="btn secondary" data-action="resume-draft">Продолжить проверку</button>' : ''}${rows.some(row => row.options.length) ? `<button class="btn primary" data-action="apply-draft"${stats.selected ? '' : ' disabled'}>${status === 'partial' ? 'Продолжить перенос' : 'Перенести выбранные'}</button>` : ''}</div>`}</section>`;
 }
