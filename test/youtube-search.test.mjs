@@ -18,8 +18,8 @@ test('one YouTube search resolves clear matches across tracks and leaves ambiguo
   const videos = [
     video('first', source[0]),
     video('second', source[1]),
-    video('ambiguous1', source[2]),
-    video('ambiguous2', source[2]),
+    video('ambiguous1', source[2], 'Third Band; Guest'),
+    video('ambiguous2', source[2], 'Third Band; Guest'),
     video('unrelated', { ...source[1], artist: 'Different Band' }),
   ];
   const queries = [];

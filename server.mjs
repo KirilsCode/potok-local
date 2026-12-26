@@ -1,4 +1,4 @@
-import { verifyDestination, readPlaylist, snapshotRows, transferReport, diagnosticSummary } from './lib/potok-engine.mjs';
+import { reconcileSelections, verifyDestination, readPlaylist, snapshotRows, transferReport, diagnosticSummary } from './lib/potok-engine.mjs';
 import { applePlaylist, appleLink } from './lib/apple-music.mjs';
 import { createServer } from 'node:http';
 import { randomUUID } from 'node:crypto';
@@ -268,10 +268,17 @@ function prepareDraft(draft) {
     }
   });
 }
-function applyDraft(draft, changes = {}) {
+function applyDraft(draft, changes = {}, retry, verifyOnly = false) {
   reject(!['ready', 'paused', 'partial'].includes(draft.status), 'Сейчас нельзя перенести треки.', 409);
   reject(!changes || typeof changes !== 'object' || Array.isArray(changes), 'Проверьте выбранные треки.');
   const previous = draft.status;
+  const partial = previous === 'partial' && draft.outcomes?.includes('unverified');
+  if (partial) {
+    reject(!verifyOnly && (!Array.isArray(retry) || !retry.length ||
+      retry.some(i => !Number.isInteger(i) || draft.outcomes[i] !== 'unverified')), 'Проверьте выбранные треки.');
+    changes = verifyOnly ? {} : Object.fromEntries(retry.map(i => [i,changes[i] === undefined ? draft.choices?.[i] : changes[i]]));
+  }
+  reject(verifyOnly && (!partial || !draft.target?.id), 'Сейчас проверку продолжить нельзя.', 409);
   const choices = { ...draft.choices, ...changes };
   const selectedTracks = draft.rows.flatMap((row, i) => {
     const selected = choices[i];
@@ -283,7 +290,7 @@ function applyDraft(draft, changes = {}) {
   });
   const selectedById = new Map(selectedTracks.map(track => [track.id, track]));
   const ids = [...selectedById.keys()];
-  reject(!ids.length, 'Выберите хотя бы один трек для переноса.');
+  reject(!ids.length && !partial, 'Выберите хотя бы один трек для переноса.');
   startJob(draft.demo, async () => {
     draft.choices = choices;
     draft.status = 'applying';
@@ -301,27 +308,35 @@ function applyDraft(draft, changes = {}) {
         saveDraft(draft);
       } else {
         draft.target = await availablePlaylist(draft.dest, draft.target?.id || draft.targetId, draft.demo, true);
-        existing = await readTracks(draft, draft.dest, draft.target, draft.demo);
+        existing = partial ? await readPlaylist(client, { id:draft.target.id },
+          (done,total) => reportProgress(draft,'verifying',draft.dest,done,total))
+          : await readTracks(draft, draft.dest, draft.target, draft.demo);
       }
       const present = new Set(existing.map(t => t.id));
-      const requested = ids.filter(id => !present.has(id));
+      const check = reconcileSelections(selectedById, existing);
+      for (const id of Object.keys(check.alternatives)) present.add(id);
+      const approved = partial ? new Set((verifyOnly ? [] : retry).map(i => choices[i] === undefined ? draft.rows[i].match?.id : choices[i])) : null;
+      const requested = verifyOnly ? [] : check.missing.filter(id => !approved || approved.has(id));
+      if (partial) recordEvent(draft, { phase:'verifying', targetId:draft.target.id, observed:existing.length,
+        reported:draft.target.count, ...check });
       const added = new Set(draft.confirmedIds || []);
       for (const id of draft.pendingIds || []) if (present.has(id)) added.add(id);
       draft.confirmedIds = [...added];
       draft.added = added.size;
-      draft.pendingIds = requested;
+      draft.pendingIds = check.missing;
       let checked = 0;
       const writing = () => reportProgress(draft, 'writing', draft.dest, checked, requested.length, selectedById.get(requested[checked]));
       const tick = () => { checked++; writing(); };
       const outcomes = missing => transferReport(draft.rows, choices, present, added, missing, draft.total);
-      draft.outcomes = outcomes(new Set(requested));
+      draft.outcomes = outcomes(new Set(check.missing));
+      if (!requested.length && check.missing.length) throw new AppError('Не все треки подтверждены. Проверьте отчёт.', 409);
       if (requested.length) {
         writing();
         recordEvent(draft, { targetId: draft.target.id, requested: requested.length, before: existing.length });
         saveDraft(draft);
         let writeError;
         try {
-          await appendTracks(client, draft.target.id, existing, ids, tick,
+          await appendTracks(client, draft.target.id, existing, requested, tick,
             writing, (id,error) => { recordEvent(draft, { id, error: labelError(error) }); tick(); });
         } catch (error) {
           writeError = error;
@@ -329,11 +344,11 @@ function applyDraft(draft, changes = {}) {
         }
         reportProgress(draft, 'verifying', draft.dest);
         const fresh = await availablePlaylist(draft.dest, draft.target.id, draft.demo, true);
-        const verification = await verifyDestination(client, fresh, ids,
+        const verification = await verifyDestination(client, fresh, selectedById,
           (done,total) => reportProgress(draft, 'verifying', draft.dest, done, total));
         recordEvent(draft, { phase: "verifying", targetId: fresh.id, ...verification });
         const missing = new Set(verification.missing);
-        draft.pendingIds = requested.filter(id => missing.has(id));
+        draft.pendingIds = [...missing];
         for (const id of requested) if (!missing.has(id)) added.add(id);
         draft.confirmedIds = [...added];
         draft.added = added.size;
@@ -560,6 +575,7 @@ const staticFiles = {
     [`/help-${id}.png`, [`public/help-${id}.png`, 'image/png']])),
 
   '/': ['public/index.html', 'text/html; charset=utf-8'],
+  '/results.js': ['public/results.js', 'text/javascript; charset=utf-8'],
   '/app.js': ['public/app.js', 'text/javascript; charset=utf-8'],
   '/styles.css': ['public/styles.css', 'text/css; charset=utf-8'],
   '/tracks.js': ['lib/tracks.mjs', 'text/javascript; charset=utf-8'],
@@ -900,9 +916,9 @@ const server = createServer(async (request, response) => {
         prepareDraft(draft);
         return json(visibleDraft(draft), 202);
       }
-      if (section === 'drafts' && action === 'apply') {
+      if (section === 'drafts' && ['apply','verify'].includes(action)) {
         const draft = getDraft(id, demo);
-        applyDraft(draft, body.choices);
+        applyDraft(draft, body.choices, body.retry, action === 'verify');
         return json(visibleDraft(draft), 202);
       }
       if (section === 'pairs' && !id) {

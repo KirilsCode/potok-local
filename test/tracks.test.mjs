@@ -31,8 +31,8 @@ test('Spotify distinguishes other songs and allows duplicate IDs for the same al
   const alternate = { ...original, id: 'alternate', duration: 126000 };
   assert.equal(rankCandidates(source, [otherSong, remix, original, duplicate], 'spotify').match?.id, 'standard');
   assert.equal(rankCandidates(source, [otherSong, remix], 'spotify').match, null);
-  assert.equal(rankCandidates(source, [original, alternate], 'spotify').match, null);
-  assert.equal(rankCandidates({ ...source, album: '' }, [original, duplicate], 'spotify').match, null);
+  assert.equal(rankCandidates(source, [alternate, original], 'spotify').match?.id, 'standard');
+  assert.equal(rankCandidates({ ...source, album: '' }, [original, duplicate], 'spotify').match?.id, 'standard');
 });
 
 test('Spotify account exports convert to importable CSV without access to Spotify', () => {
@@ -61,4 +61,12 @@ test('a repeated transfer skips IDs in the destination and duplicates in the inp
   const client = { async add(id, ids, added) { assert.equal(id, 'playlist'); ids.forEach(added); } };
   await appendTracks(client, 'playlist', [{ id: 'already-there' }], ['already-there', 'new', 'new'], value => pushed.push(value));
   assert.deepEqual(pushed, ['new']);
+});
+
+test('full title and artist resolve a one-second difference even across releases', () => {
+  const source = { title:'Song', artist:'Artist', duration:120000, isrc:'A' };
+  const exact = { ...source, id:'exact', duration:121000, artist:'ARTIST', isrc:'B' };
+  const wrong = { ...exact, artist:'Other' };
+  assert.equal(rankCandidates(source,[wrong,exact],'youtube').match,exact);
+  assert.equal(rankCandidates(source,[wrong],'youtube').match,null);
 });

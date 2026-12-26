@@ -1,4 +1,5 @@
-import { encodeCsv, parseSpotifyArchive, sameRecording } from '/tracks.js';
+import { transferResults } from '/results.js';
+import { exactMetadata, rankCandidates, encodeCsv, parseSpotifyArchive } from '/tracks.js';
 
 const main = document.querySelector('#main');
 const modal = document.querySelector('#modal');
@@ -426,6 +427,7 @@ function render() {
   renderNavigation();
   const saved = state.savedPreview[state.page];
   main.innerHTML = (saved && !state.drafts[state.page] ? `<div class="resume-panel"><button class="btn secondary" data-action="resume-preview">Вернуться к переносу · ${esc(saved.draft.target?.name || saved.draft.name || saved.draft.source)}</button></div>` : '') + renderers[state.page]();
+  filterResults();
   if (state.page === 'guides') setupGuides();
 }
 function fromHash() {
@@ -443,6 +445,14 @@ function updatePairs() {
   const slot = document.querySelector('#pair-list');
   if (slot) slot.innerHTML = pairList();
 }
+function filterResults() {
+  const input = main.querySelector('.result-query');
+  if (!input) return;
+  const query = input.value.toLowerCase().trim();
+  reviewState(state.page).query = input.value;
+  for (const row of main.querySelectorAll('[data-result-row]')) row.hidden = !row.textContent.toLowerCase().includes(query);
+}
+main.addEventListener('input', event => { if (event.target.matches('.result-query')) filterResults(); });
 function updateDraft(page) {
   if (state.page !== page) return;
   const slot = document.querySelector('#draft-slot');
@@ -450,6 +460,7 @@ function updateDraft(page) {
   if (!slot) return;
   const scrollTop = slot.querySelector('.preview-scroll')?.scrollTop;
   slot.innerHTML = draftView(page);
+  filterResults();
   const next = slot.querySelector('.preview-scroll');
   if (next && scrollTop) next.scrollTop = scrollTop;
 }
@@ -460,7 +471,7 @@ function savePreview(page) {
     const draft = state.drafts[page];
     const { onlyReview, bulk } = reviewState(page);
     if (draft) { const data = JSON.stringify({
-      id: draft.id, choices: state.choices[page], onlyReview, bulk: [...bulk],
+      id: draft.id, choices: state.choices[page], onlyReview, bulk: [...bulk], reviewed:[...(reviewState(page).reviewed || [])],
     });
       localStorage.setItem(previewKey(page),data);
       localStorage.setItem(previewKey(page)+':'+draft.id,data);
@@ -477,7 +488,7 @@ async function restorePreview(page) {
     if (draft.status === 'done' && !id) return;
     state.drafts[page] = draft;
     state.choices[page] = saved.choices || state.drafts[page].choices || {};
-    state.reviews[page] = { onlyReview: saved.onlyReview === true, bulk: new Set(saved.bulk || []) };
+    state.reviews[page] = { onlyReview: saved.onlyReview === true, bulk: new Set(saved.bulk || []), reviewed:new Set((saved.reviewed || []).filter(i=>draft.outcomes?.[i]==="unverified")) };
     discardUnsafeBulk(page);
     await watchDraft(page);
   } catch { savePreview(page); }
@@ -491,13 +502,9 @@ const selectedId = (row, index, choices) => Object.hasOwn(choices, index) ? choi
 const uncertain = row => ['review','missing','unavailable'].includes(row.status);
 const awaitingChoice = (row, index, choices) => uncertain(row) && !Object.hasOwn(choices, index);
 const firstMatchingOption = row => {
-  const clean = value => String(value || '').trim().toLowerCase().normalize('NFC');
-  const a = row.source;
-  if (row.status !== 'review' || !a.duration || !a.artist || !a.title) return;
-  const matches = row.options.filter(t => t.duration && Math.abs(t.duration-a.duration) <= 2000 &&
-    clean(t.title) === clean(a.title) && clean(t.artist) === clean(a.artist) &&
-    (!a.album || clean(t.album) === clean(a.album)) && sameRecording(a,t));
-  if (matches.length === 1) return matches[0];
+  if (row.status !== 'review') return;
+  const exact = row.options.filter(track => exactMetadata(row.source,track));
+  return rankCandidates(row.source,exact).match;
 };
 function discardUnsafeBulk(page) {
   const { status, rows } = state.drafts[page];
@@ -554,15 +561,27 @@ function recording(track, source) {
   const delta = source?.duration && ms ? Math.round((ms-source.duration)/1000) : 0;
   return `<div class="recording">${trackCell(track)}<span class="meta">${esc([track.album,duration,delta ? (delta>0?'+':'')+delta+' с' : ''].filter(Boolean).join(' · '))}</span></div>`;
 }
+modal.addEventListener('keydown', event => {
+  if (event.target.closest('input,textarea,select') || event.metaKey || event.ctrlKey || event.altKey || event.repeat) return;
+  if (!modal.querySelector('.compare') || !/^[0-9]$/.test(event.key)) return;
+  const button = event.key === '0' ? modal.querySelector('[data-action="choose"][data-id=""]')
+    : modal.querySelectorAll('.candidates [data-action="choose"]')[Number(event.key)-1];
+  if (button) { event.preventDefault(); button.click(); }
+});
 function candidateList(row,index,options) {
   const selected = selectedId(row,index,state.choices[state.page]);
-  return options.map(t=>`<div class="match-row">${recording(t,row.source)}
-    <button type="button" class="btn secondary" data-action="choose" data-index="${index}" data-id="${esc(t.id)}">${selected===t.id?'Выбрано':'Выбрать'}</button></div>`).join('') || '<p class="meta">Нет вариантов. Уточните запрос или вставьте ссылку на трек.</p>';
+  return options.map((t,n)=>`<div class="match-row ${selected===t.id?'picked':''}"><div><small>${n+1} · ${exactMetadata(row.source,t)?'Точное совпадение · ':''}${selected===t.id?'Текущий выбор':'Вариант'}</small>${recording(t,row.source)}</div>
+    <button type="button" class="btn secondary" data-action="choose" data-index="${index}" data-id="${esc(t.id)}">${selected===t.id?'Подтвердить':'Выбрать'}</button></div>`).join('') || '<p class="meta">Нет вариантов. Уточните запрос или вставьте ссылку на трек.</p>';
+}
+function remainingResults(page) {
+  const reviewed = reviewState(page).reviewed;
+  return Array.from(main.querySelectorAll('[data-result-row]:not([hidden]) [data-action="compare"]'),
+    button => Number(button.dataset.id)).filter(i => !reviewed?.has(i));
 }
 function compare(index, queue=false) {
   const page = state.page;
   const draft = state.drafts[page];
-  const remaining = draft.rows.filter((row,i)=>awaitingChoice(row,i,state.choices[page])).length;
+  const remaining = draft.status === "partial" && draft.outcomes ? remainingResults(page).length : draft.rows.filter((row,i)=>awaitingChoice(row,i,state.choices[page])).length;
   if (index < 0) { modal.close(); return; }
   const row = draft.rows[index];
   displayModal(queue ? 'Осталось проверить · '+remaining : 'Выбор трека',`<div class="compare stack" data-queue="${Number(queue)}">
@@ -570,12 +589,18 @@ function compare(index, queue=false) {
     <form class="search-track" data-form="search-track" data-index="${index}">
       <input type="search" aria-label="Название или ссылка на трек" placeholder="Название или ссылка" maxlength="500" required value="${esc([row.source.title,row.source.artist].filter(Boolean).join(' '))}">
       <button class="btn secondary" data-pending="Ищем…">Найти</button></form>
-    <h3>${names[draft.dest]}</h3><div class="candidates" aria-live="polite">${candidateList(row,index,row.options)}</div>
+    <div class="panel-heading"><h3>${names[draft.dest]}</h3><small class="meta">1–9 выбрать · 0 пропустить</small></div><div class="candidates" aria-live="polite">${candidateList(row,index,row.options)}</div>
     <button type="button" class="btn text" data-action="choose" data-index="${index}" data-id="">Пропустить${queue?' и продолжить':''}</button></div>`);
   modal.scrollTop = 0;
 }
 function nextReview() {
   const page=state.page;
+  const draft = state.drafts[page];
+  if (draft.status === 'partial' && draft.outcomes) {
+    const [index] = remainingResults(page);
+    if (index === undefined && !modal.open) return toast('В этом списке больше нечего проверять.');
+    return compare(index ?? -1,true);
+  }
   compare(state.drafts[page].rows.findIndex((r,i)=>awaitingChoice(r,i,state.choices[page])),true);
 }
 function draftView(page) {
@@ -589,6 +614,9 @@ function draftView(page) {
   const choices = state.choices[page] || {};
   const csvLink = draft.hasCsv ? `<a class="muted-link" href="/api/drafts/${esc(draft.id)}/csv?demo=${Number(state.demo)}" download>Скачать CSV · ${draft.total}</a>` : '';
   if (applying) return `${top}<section class="panel stack"><h2>${heading}</h2>${route}${csvLink}${operationProgress(progress, 'Запускаем операцию')}</section>`;
+  if (draft.outcomes && (status === 'done' || status === 'partial' && draft.outcomes.includes('unverified'))) {
+    return top + transferResults(draft, reviewState(page), choices, {esc, external, trackCell, selectedId, outcomeLabels, csvLink, route, demo:state.demo});
+  }
   const stats = previewStats(rows, choices, status === 'done');
   const summary = `<div class="preview-tools"><div class="preview-counts" data-preview-counts role="status">${previewCounts(stats)}</div>
     <div class="preview-actions" data-preview-actions>${previewActions(page, stats, status)}</div></div>`;
@@ -841,6 +869,45 @@ document.addEventListener('submit', event => {
 
 async function action(button) {
   const { action, id } = button.dataset;
+  if (action === 'finish-result') {
+    const page = state.page;
+    delete state.drafts[page];
+    delete state.savedPreview[page];
+    delete state.reviews[page];
+    savePreview(page);
+    Object.assign(state.transfer,{sourceId:'',targetId:'',name:''});
+    Object.assign(state.csv,{file:null,targetId:'',name:''});
+    state.stage = 'source';
+    state.page = 'transfer';
+    history.replaceState(null,'',modeUrl(state.demo));
+    render();
+    return;
+  }
+  if (action === 'result-filter' || action === 'sort-result') {
+    const review = reviewState(state.page);
+    if (action === 'result-filter') { review.filter = id; review.query = ''; }
+    else review.sorted = !review.sorted;
+    updateDraft(state.page);
+    main.querySelector('.preview-scroll')?.scrollTo(0,0);
+    return;
+  }
+  if (action === 'review-result') return nextReview();
+  if (action === 'verify-result' || action === 'retry-result') {
+    const page = state.page;
+    const draft = state.drafts[page];
+    const retry = [...reviewState(page).reviewed];
+    const verify = action === 'verify-result';
+    if (!verify && !confirm('Применить только проверенные позиции? Уже найденные записи будут пропущены.')) return;
+    state.drafts[page] = await call('drafts/'+draft.id+(verify?'/verify':'/apply'),verify?{}:{retry,choices:state.choices[page]});
+    await watchDraft(page);
+    const current = state.drafts[page];
+    if (!current) return;
+    reviewState(page).reviewed = new Set(verify ? retry.filter(i=>current.outcomes?.[i]==='unverified') : []);
+    if (!verify) state.choices[page] = current.choices || {};
+    savePreview(page);
+    updateDraft(page);
+    return;
+  }
   if (action === 'download-report') {
     const draft = state.drafts[state.page];
     const { id, source, dest, status, total, added, events, error } = draft;
@@ -910,6 +977,7 @@ async function action(button) {
     const i = Number(button.dataset.index);
     const queue = modal.querySelector('.compare').dataset.queue === '1';
     state.choices[page][i] = id || null;
+    if (state.drafts[page].status === 'partial') (reviewState(page).reviewed ??= new Set()).add(i);
     reviewState(page).bulk.delete(i);
     savePreview(page);
     updateDraft(page);

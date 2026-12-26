@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import { parseAppleTrack } from '../lib/parser-apple.mjs';
 import { parseSpotifyTrack, parseSpotifyBrowserTrack } from '../lib/parser-spotify.mjs';
 import { parseYouTubeVideo, parseYouTubeMusicTrack } from '../lib/parser-youtube.mjs';
-import { readPlaylist, verifyDestination, snapshotRows } from '../lib/potok-engine.mjs';
+import { reconcileSelections, readPlaylist, verifyDestination, snapshotRows } from '../lib/potok-engine.mjs';
 import { encodeCsv } from '../lib/tracks.mjs';
 
 test('all provider parsers agree on artists, duration, ID namespace and position', () => {
@@ -56,4 +56,13 @@ test('a delayed write is verified with a second read only', async () => {
   assert.equal(result.firstMissing,1);
   assert.deepEqual(result.missing,[]);
   assert.equal(reads,2);
+});
+
+test('changed IDs are confirmed once, with priority for actual IDs', () => {
+  const song = {title:'Example',artist:'Artist',duration:180000};
+  const picks = new Map([['a',song],['b',song]]);
+  const rows = [{...song,id:'b'}, {...song,id:'c',artist:'Other'}];
+  assert.deepEqual(reconcileSelections(picks,rows).missing,['a']);
+  rows.push({...song,id:'d',duration:181000});
+  assert.deepEqual(reconcileSelections(picks,rows),{missing:[],alternatives:{a:'d'}});
 });

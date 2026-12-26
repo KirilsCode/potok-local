@@ -324,3 +324,17 @@ dialog:has(.full-shot) {width:min(1160px,96vw)}
 @media(prefers-reduced-motion:no-preference) { .services .provider:hover { transform:translateY(-3px); } }
 @media(max-width:500px) { .services { gap:10px; } .services .provider { min-height:126px; padding:14px; font-size:15px; } .services .provider::before { left:14px; } }
 .report-links .meta { flex:1 1 220px; }
+.result-panel [aria-pressed=true], .candidates .picked { border-color:var(--accent); background:#bda8ff19; }
+.result-query { flex:1; min-width:150px; background:var(--field); color:var(--text); border:1px solid var(--border); padding:12px; border-radius:10px; }
+.result-panel td:last-child {width:118px}
+.result-panel tr[hidden] {display:none}
+dialog:has(.compare) { width:min(820px,calc(100% - 24px)); }
+.compare .original { border-left:3px solid var(--accent); padding:12px 16px; background:var(--field); border-radius:8px; }
+.compare .candidates { display:grid; gap:8px; max-height:44vh; }
+.compare .match-row { border:1px solid var(--border); border-radius:12px; padding:14px; gap:12px; }
+.compare .match-row:hover { border-color:var(--accent); }
+.compare .recording { gap:3px; }
+.compare .recording .track-name { font-size:16px; }
+.compare .match-row .btn { flex-shrink:0; }
+.compare .match-row small { color:var(--accent); }
+.resume-panel { overflow-wrap:anywhere; }
