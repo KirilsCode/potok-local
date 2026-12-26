@@ -4,17 +4,17 @@
 
 **Move playlists between Spotify and YouTube Music. Import Apple Music links and keep a CSV backup.**
 
-[![Release](https://img.shields.io/badge/Potok-v1.5.3-bda8ff?style=for-the-badge)](https://github.com/KirilsCode/potok-local/releases/tag/v1.5.3)
-[![macOS](https://img.shields.io/badge/macOS-Apple%20Silicon-242430?style=for-the-badge&logo=apple)](https://github.com/KirilsCode/potok-local/releases/download/v1.5.3/Potok-Mac-arm64.zip)
-[![Windows](https://img.shields.io/badge/Windows-x64-2266bb?style=for-the-badge)](https://github.com/KirilsCode/potok-local/releases/download/v1.5.3/Potok-Windows-x64.zip)
-[![Chrome](https://img.shields.io/badge/Chrome-Extension-24765b?style=for-the-badge&logo=googlechrome&logoColor=white)](https://github.com/KirilsCode/potok-local/releases/download/v1.5.3/Potok-Chrome.zip)
+[![Release](https://img.shields.io/badge/Potok-v1.7.0-bda8ff?style=for-the-badge)](https://github.com/KirilsCode/potok-local/releases/tag/v1.7.0)
+[![macOS](https://img.shields.io/badge/macOS-Apple%20Silicon-242430?style=for-the-badge&logo=apple)](https://github.com/KirilsCode/potok-local/releases/download/v1.7.0/Potok-Mac-arm64.zip)
+[![Windows](https://img.shields.io/badge/Windows-x64-2266bb?style=for-the-badge)](https://github.com/KirilsCode/potok-local/releases/download/v1.7.0/Potok-Windows-x64.zip)
+[![Chrome](https://img.shields.io/badge/Chrome-Extension-24765b?style=for-the-badge&logo=googlechrome&logoColor=white)](https://github.com/KirilsCode/potok-local/releases/download/v1.7.0/Potok-Chrome.zip)
 
 [Русский](README.md)　·　[Website](https://kirilscode.github.io/potok-local/en/)　·　[Quick start](https://kirilscode.github.io/potok-local/en/install.html)　·　[Privacy & limitations](https://kirilscode.github.io/potok-local/en/limitations.html)
 
 </div>
 
-> **[What’s new · 1.5.3](https://github.com/KirilsCode/potok-local/releases/tag/v1.5.3)**
-> After a restart, reopen the saved draft and continue from its checkpoint. If Potok closed while creating a playlist, it prompts you to check whether the playlist appeared.
+> **[What’s new · 1.7.0](https://github.com/KirilsCode/potok-local/releases/tag/v1.7.0)**
+> Filter transfer history by status or source. Results distinguish automatic from manual additions, and transfer reports are available in CSV, JSON and Markdown.
 
 **Automatic extension updates**
 
