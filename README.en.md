@@ -4,17 +4,17 @@
 
 **Move playlists between Spotify and YouTube Music. Import Apple Music links and keep a CSV backup.**
 
-[![Release](https://img.shields.io/badge/Potok-v1.5.1-bda8ff?style=for-the-badge)](https://github.com/KirilsCode/potok-local/releases/tag/v1.5.1)
-[![macOS](https://img.shields.io/badge/macOS-Apple%20Silicon-242430?style=for-the-badge&logo=apple)](https://github.com/KirilsCode/potok-local/releases/download/v1.5.1/Potok-Mac-arm64.zip)
-[![Windows](https://img.shields.io/badge/Windows-x64-2266bb?style=for-the-badge)](https://github.com/KirilsCode/potok-local/releases/download/v1.5.1/Potok-Windows-x64.zip)
-[![Chrome](https://img.shields.io/badge/Chrome-Extension-24765b?style=for-the-badge&logo=googlechrome&logoColor=white)](https://github.com/KirilsCode/potok-local/releases/download/v1.5.1/Potok-Chrome.zip)
+[![Release](https://img.shields.io/badge/Potok-v1.5.2-bda8ff?style=for-the-badge)](https://github.com/KirilsCode/potok-local/releases/tag/v1.5.2)
+[![macOS](https://img.shields.io/badge/macOS-Apple%20Silicon-242430?style=for-the-badge&logo=apple)](https://github.com/KirilsCode/potok-local/releases/download/v1.5.2/Potok-Mac-arm64.zip)
+[![Windows](https://img.shields.io/badge/Windows-x64-2266bb?style=for-the-badge)](https://github.com/KirilsCode/potok-local/releases/download/v1.5.2/Potok-Windows-x64.zip)
+[![Chrome](https://img.shields.io/badge/Chrome-Extension-24765b?style=for-the-badge&logo=googlechrome&logoColor=white)](https://github.com/KirilsCode/potok-local/releases/download/v1.5.2/Potok-Chrome.zip)
 
 [Русский](README.md)　·　[Website](https://kirilscode.github.io/potok-local/en/)　·　[Quick start](https://kirilscode.github.io/potok-local/en/install.html)　·　[Privacy & limitations](https://kirilscode.github.io/potok-local/en/limitations.html)
 
 </div>
 
-> **[What’s new · 1.5.1](https://github.com/KirilsCode/potok-local/releases/tag/v1.5.1)**
-> Open a partial transfer to see unverified tracks first. Filter by status, compare versions and check the playlist again without adding tracks. Potok also checks the original title and artist when IDs change.
+> **[What’s new · 1.5.2](https://github.com/KirilsCode/potok-local/releases/tag/v1.5.2)**
+> Potok waits for a complete read of the destination playlist before retrying additions. If the connection drops, you can refresh the transfer status. Potok also finds existing tracks in large playlists faster.
 
 **Automatic extension updates**
 
