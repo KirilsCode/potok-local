@@ -300,79 +300,75 @@ function spotifyPlaylistForm(field = '') {
 }
 function guidesPage() {
   const guides = [
-    ['install', 'Installation and first launch', `<ol>
-      <li>On Mac with Apple Silicon unpack the archive and move Potok.app to Applications. On Windows x64 unzip the entire folder and run Potok.exe.</li>
-      <li>Open <a href="#settings">Accounts</a>. For Spotify Free, connect <a href="#guides/chrome">Chrome extension</a>. For Spotify Premium you can use <a href="#guides/premium">Client ID</a>.</li>
-      <li>Open <a href="#guides/transfer">first transfer</a>. It’s convenient to take a short playlist to check.</li></ol>`],
-    ['chrome', 'Chrome extension', `<ol>
-      <li>In the desktop app, choose Potok → Show Chrome extension folder. Open chrome://extensions, enable Developer mode and select that folder with Load unpacked. If switching folders, disable the old copy and pair once. Future app updates replace these files on launch. Standalone ZIPs require manual updates. Keep Developer mode on. If Chrome disables the extension, enable Developer mode and reload the extension.</li>
-      <li>Open <code>chrome://extensions</code> in Chrome. Enable ”Developer Mode” at the top right.</li>
-      <li>Click ”Load unpacked extension” and select the folder with manifest.json.</li>
-      <li>Pin Potok to the extensions menu and open it. Go to connection <a href="#guides/spotify">Spotify Free</a> or <a href="#guides/youtube">YouTube Music</a>.</li></ol>`],
+    ['install', 'Install and get started', `
+      <h3 id="mac">Mac with Apple Silicon</h3>
+      <ol><li><a href="https://github.com/KirilsCode/potok-local/releases/download/v1.9.2/Potok-Mac-arm64.zip">Download the Mac archive</a> and unpack it.</li>
+      <li>Quit the previous version if it is open. Move the Potok app to Applications and open it.</li></ol>
+      <h3 id="win">Windows x64</h3>
+      <ol><li><a href="https://github.com/KirilsCode/potok-local/releases/download/v1.9.2/Potok-Windows-x64.zip">Download the Windows archive</a> and choose Extract All.</li>
+      <li>Run <code>Potok.exe</code> from the extracted folder. Keep the other files alongside it.</li></ol>
+      <h3>First launch</h3>
+      <p>Select Menu → Demo to <a href="#guides/transfer">try a transfer</a> without signing in. For your own playlists, open Menu → Accounts.</p>
+      <aside>Apple has not notarized the Mac build. The Windows archive passed integrity checks. Running it on Windows still needs verification.</aside>`],
+    ['chrome', 'Chrome extension', `
+      <ol><li>In the desktop menu, choose Potok → Show Chrome extension folder. For a standalone install, download and extract the <a href="https://github.com/KirilsCode/potok-local/releases/download/v1.9.2/Potok-Chrome.zip">extension archive</a>.</li>
+      <li>Open <code>chrome://extensions</code> in Chrome and turn on Developer mode.</li>
+      <li>Select Load unpacked. Pick the folder containing <code>manifest.json</code>.</li>
+      <li>Make sure the extension is enabled. If there is an older copy, disable it and pair the new one with Potok.</li></ol>
+      <p>Potok updates the files in its own extension folder. A standalone ZIP needs a manual update. If Chrome disables the extension, turn Developer mode back on and reload the extension.</p>
+      <p>Next, connect <a href="#guides/spotify">Spotify Free</a> or set up <a href="#guides/youtube">YouTube Music import</a>.</p>`],
     ['youtube', 'YouTube Music', `
-      <h3>Import an open playlist</h3>
-      <ol data-topic="once">
-        <li>Install <a href="#guides/chrome">Chrome extension</a>. B <a href="#settings">Accounts</a> select YouTube Music → Import open playlist».</li>
-        <li>Open the playlist you want in Chrome. Enter the code in the extension and click ”Transfer open YouTube Music playlist”».</li>
-        <li>Return to Potok and select CSV or Spotify. You will need a separate connection to record to YouTube Music.</li>
-      </ol>
-      <h3>Manually</h3>
-      <ol>
-        <li>Open ${external('https://music.youtube.com/library', 'YouTube Music library')} in Chrome under the required account.</li>
-        <li>Open DevTools combination <kbd>⌘⌥I</kbd> on Mac or <kbd>Ctrl+Shift+I</kbd> on Windows. Go to <strong>Network</strong>, enter <code>browse</code> in the filter and update the library.</li>
-        <li>Right click on a line <code>browse</code> with status <code>200</code>. Select <strong>Copy</strong>, then <strong>Copy as fetch (Node.js)</strong>.</li>
-        <li>B <a href="#settings">«Accounts»</a> select YouTube Music connection, then <strong>Enter the request manually</strong>. Paste your query and click <strong>Connect</strong>.</li>
-      </ol>
-      <p>If the login stops working, copy a fresh request using the same method. Paste it only into the local ”Potok”».</p>
+      <p>Use one-time import to read a single playlist. Connect your channel to add tracks or sync playlists.</p>
+      <h3 id="once">Import one playlist from Chrome</h3>
+      <ol><li><a href="#guides/chrome">Install the extension</a>. In Potok, open Menu → Accounts → YouTube Music → Connect via Chrome → Import open playlist.</li>
+      <li>Open the playlist in Chrome. Enter the code in the extension and choose Send open YouTube Music playlist to Potok.</li>
+      <li>Return to Potok and check the track count. You can save a CSV or transfer to Spotify.</li></ol>
+      <h3 id="session">Connect or refresh a session</h3>
+      <ol><li>Open the <a href="https://music.youtube.com/library">YouTube Music library</a> as your own channel. Open the Network tab in Chrome DevTools.</li>
+      <li>Filter for <code>browse</code> and reload the library. On a fresh request with status <code>200</code>, choose Copy → Copy as fetch (Node.js) in the context menu.</li>
+      <li>In Potok’s YouTube Music card, select Connect via Chrome or Refresh session. Choose Enter request manually, paste it and select Connect.</li></ol>
+      <aside>The request contains sign-in data. Paste it only into your local Potok app. After connecting, replace the clipboard contents with ordinary text.</aside>
+      <p>If <code>browse</code> is missing, make sure you are on the library page. For a session error, refresh it under the same channel.</p>
       <details class="disclosure"><summary>Installing the library</summary><div class="disclosure-body"><p>If the Potok asks <code>ytmusicapi</code>, install it from the project folder.</p>
-      <pre><code>python3 -m venv .data/ytmusic-venv
-.data/ytmusic-venv/bin/python -m pip install -r requirements-youtube.txt</code></pre></div></details>`],
-    ['premium', 'Spotify Premium · Web API', `<ol><li>Sign in <a href="https://developer.spotify.com/dashboard" target="_blank" rel="noreferrer">Spotify Dashboard</a> and create an application with Web API. For Development Mode the app owner needs Premium.</li>
-<li>The Redirect URIs add <code>http://127.0.0.1:4317/auth/spotify/callback</code> and save the settings. When running on a different port, replace 4317.</li>
-<li>In “Menu → Accounts → Spotify Premium” insert Client ID. Client Secret not needed. Confirm access in your browser and return to Potok. When changing mode, use the same account.</li>
-<li>Open ”Menu → CSV Import and Export”. In Export, select Spotify, your playlist, and Download CSV. The file contains titles, artists and links. Audio is not included.</li>
-<li>To transfer, select the source and destination, check for disputed matches, and confirm the entry. To import CSV, select the file, Spotify and a new or existing playlist.</li></ol>
-<p>The application shows your own playlists. Availability may vary by region, licenses, and account settings. Remote and local records may be missing or remain in the CSV without an accessible link. The exact reason for absence is not always known.</p>`],
+            <pre><code>python3 -m venv .data/ytmusic-venv
+      .data/ytmusic-venv/bin/python -m pip install -r requirements-youtube.txt</code></pre></div></details>`],
+    ['premium', 'Spotify Premium · Web API', `
+      <p>A Spotify Development Mode app needs Premium on the owner’s account. This connection has been tested with simulated API responses.</p>
+      <ol><li>Open the <a href="https://developer.spotify.com/dashboard">Spotify Dashboard</a> and create an app with Web API access.</li>
+      <li>Copy the redirect URI shown under Menu → Accounts → Spotify Premium. The default is <code>http://127.0.0.1:4317/auth/spotify/callback</code>. Add the exact value to Redirect URIs and save.</li>
+      <li>Copy the Client ID from the Spotify Dashboard. Paste it into Potok, choose Log in to Spotify and confirm access in the browser.</li>
+      <li>Check your account name and the API label in Accounts. For a quick check, <a href="#guides/csv">export a short playlist to CSV</a>.</li></ol>
+      <p>A Spotify Client Secret is unnecessary. For a redirect error, compare the protocol, address, port and path with the top field in Potok.</p>
+      <p><a href="https://developer.spotify.com/documentation/web-api/concepts/apps">Spotify’s guide to app settings</a></p>`],
     ['spotify', 'Spotify Free · Chrome', `
-      <ol>
-        <li>Follow <a href="#guides/chrome">installation instructions</a>. In Chrome, open <code>chrome://extensions</code>, turn on <strong>Developer Mode</strong> and press <strong>Download unpacked extension</strong>. Select folder <code>spotify-browser</code> from the project. In the application, its location can be opened through the “Potok” menu → “Spotify extension folder».</li>
-        <li>Sign in ${external('https://open.spotify.com/', 'Spotify')} in the same Chrome profile. B <a href="#settings">«Accounts»</a> click <strong>Get connection code</strong>.</li>
-        <li>Open the extension <strong>Potok to Spotify</strong>, paste the code and click <strong>Link Spotify</strong>. Return to Accounts and click <strong>Check connection</strong>.</li>
-        <li>In Spotify, copy the playlist link via <strong>Share</strong>. In “Potok”, paste it in “Accounts” or click <strong>Add via link</strong> when transferring.</li>
-      </ol>
-      <p>Someone else’s playlist can be used as a source. To add tracks, select a playlist from your account. While reading, the extension opens the Spotify service window.</p>`],
-    ['apple', 'Apple Music link', `
-      <ol><li>In Apple Music, open a public playlist and copy the link via Share. No subscription needed to read.</li>
-      <li>B <a href="#transfer">«Transfer»</a> select Apple Music, paste the link, and click Next. Select YouTube Music, Spotify or CSV file.</li>
-      <li>Click Check Matches. Long lists The thread loads in parts in the background. Wait for the CSV link. You can download it directly under the verification heading.</li>
-      <li>Check the disputed options and click ”Transfer Selected”. Duplicate entries will be added once.</li></ol>`],
-    ['transfer', 'Transferring and checking matches', `
-      <ol>
-        <li>In the section <a href="#transfer">«Transfer»</a> select source and playlist. Click Next and choose where to transfer the tracks.</li>
-        <li>Click <strong>Review matches</strong>. Filter <strong>Only controversial</strong> will show lines to check.</li>
-        <li><strong>Select matches</strong> checks title, artist, album and duration. Click “Review individually” to compare versions, refine your search, or insert a link to a track from the desired service.</li>
-        <li>Click <strong>Transfer selected</strong>. «Selected” counts the source lines, and ”Added” shows new entries in the destination playlist.</li>
-      </ol>`],
+      <p>Use Chrome with the <a href="#guides/chrome">Potok extension installed</a>.</p>
+      <ol><li>Sign in to the <a href="https://open.spotify.com/">Spotify web player</a> in the same Chrome profile as the extension.</li>
+      <li>In Potok, go to Menu → Accounts → Spotify and select Get connection code. Copy the code.</li>
+      <li>Open the Chrome extension, paste the code and select Link Spotify. In Potok, select Check connection and wait for your account name to appear.</li>
+      <li>Copy a playlist link from Spotify using Share. Select Add via link in Potok or paste it into the Spotify account card.</li></ol>
+      <p>Keep Chrome open during the transfer. To add tracks, choose a playlist you own or create one. Keep the pairing code private.</p>
+      <p>If the account is saved but the extension is offline, check the Chrome profile and extension status. Select New extension code if needed. There is a <a href="#guides/premium">separate guide for the API</a>.</p>`],
+    ['apple', 'Apple Music by link', `
+      <ol><li>Open a public playlist in Apple Music and copy its link using Share.</li><li>In Transfer, pick Apple Music, paste the link and choose Next.</li><li>Choose CSV to keep a backup, or Spotify or YouTube Music to transfer the tracks.</li></ol>
+      <p>Apple Music is available as a source. Reading a public playlist requires no subscription. Long playlists may require Google Chrome. If Potok cannot confirm it read the full list, try reading it again.</p>`],
+    ['transfer', 'Transfer and review matches', `
+      <ol><li>Open Transfer and pick Spotify, YouTube Music, Apple Music or CSV.</li><li>Select the source. In the destination step, choose a service and an existing playlist, or name a new playlist. You can also download the source list as CSV.</li><li>Select Review matches. Choose Review one by one or turn on Unresolved first.</li><li>Compare the artist, album, duration and version. Refine the search or paste a track link. If the right recording is unavailable, choose Skip and continue.</li><li>Select Transfer selected. Open the destination playlist and compare it with Potok’s result.</li></ol>
+      <h3>Return to your draft</h3><p>Back to setup saves your decisions. Back to transfer opens the same draft. Changing the playlist starts a separate review.</p>
+      <h3>Check a partial transfer</h3><p>Open the transfer in History and select Check again. Potok reads the destination without writing. You can then review unconfirmed tracks and apply only that selection. History and reports are available for 14 days.</p>`],
     ['csv', 'CSV import and export', `
-      <ol>
-        <li>To export, open <a href="#csv">«CSV»</a>, select a service and playlist, then click <strong>Download CSV</strong>.</li>
-        <li>To import, select or drag the file into the block <strong>Import</strong>. Specify the destination service and playlist.</li>
-        <li>Check matches and confirm transfer.</li>
-      </ol>
-      <p>You can use a file from Potok or CSV in UTF-8 with columns <code>title</code> and <code>artist</code>. Links to tracks and files up to 4 MB.</p>`],
+      <h3>Save a playlist</h3><p>Open Menu → CSV import and export. Under Export, select a service and playlist, then choose Download CSV. If YouTube Music returns only part of the list, Potok shows how many tracks are available and lets you download them separately.</p>
+      <h3>Import a playlist</h3><p>Under Import, choose a CSV up to 4 MB, a service and a destination. Use a Potok export or a UTF-8 CSV with <code>title</code> and <code>artist</code> columns. Select Review matches.</p>
+      <h3>Use a Spotify archive</h3><p>Request your data from <a href="https://www.spotify.com/account/privacy/">Spotify</a>. Extract the archive and open <code>Playlist*.json</code> under Spotify archive.</p>
+      <p>Source CSV can be imported again. The report in History explains the transfer outcome and is available as CSV, JSON or Markdown.</p>`],
     ['archive', 'Spotify Archive', `
       <ol>
         <li>Request account details at ${external('https://www.spotify.com/account/privacy/', 'Spotify privacy page')}.</li>
         <li>Unpack the archive. In the section <a href="#csv">«CSV»</a> open <strong>Spotify Archive</strong> and download the file <code>Playlist*.json</code>.</li>
         <li>Select a playlist and click <strong>Download CSV</strong> or <strong>Load into import</strong>.</li>
       </ol>`],
-    ['sync', 'Playlist synchronization', `
-      <ol>
-        <li>In the section <a href="#sync">«Sync»</a> click <strong>Link playlists</strong> and select one playlist from each service.</li>
-        <li>Specify direction and frequency. To run on a schedule, you need a running Potok server. If Spotify is connected through an extension, leave Chrome running.</li>
-        <li>Button <strong>Sync now</strong> starts synchronization manually. The report is available at <strong>Settings</strong> ligaments.</li>
-      </ol>
-      <p>Sync adds missing entries to the end of the playlist and maintains the order of existing tracks.</p>`],
+    ['sync', 'Playlist sync', `
+      <ol><li>Open Menu → Sync and select Link playlists.</li><li>Choose one playlist from Spotify and one from YouTube Music. Set the direction and schedule.</li><li>Select Run for a manual check. Open the link settings to see the result.</li></ol>
+      <p>Keep Potok running for scheduled sync. If Spotify uses the extension, keep Chrome open as well. Sync adds missing tracks and keeps existing tracks in order.</p>`],
     ['api', 'Connection via API', `
       <p>Copy <code>.env.example</code> in <code>.env</code>. Once configured, restart Potok and select <strong>Connect via API</strong> in <a href="#settings">«Accounts»</a>.</p>
       <h3>YouTube Data API</h3>
@@ -381,9 +377,11 @@ function guidesPage() {
       <h3>Spotify Web API</h3>
       <p>Create an application in ${external('https://developer.spotify.com/dashboard', 'Spotify Developer Dashboard')} and indicate <code>SPOTIFY_CLIENT_ID</code>.</p>
       <p>Redirect URI <code>${esc(location.origin)}/auth/spotify/callback</code></p>`],
-    ['errors', 'Frequently asked questions', `<h3>Why are there fewer tracks??</h3><p>Check the list of passes. There may be region restrictions, deleted entries, or incomplete downloads. Re-read and compare the quantity with the original.</p>
-    <h3>What to do with inaccurate matches?</h3><p>Compare artist, version and duration. If there is no suitable entry, skip it.</p>
-    <h3>How to reconnect?</h3><p>Check the status in <a href="#settings">Accounts</a>. For Spotify Free, check the extension and login in Chrome.</p>`],
+    ['errors', 'Frequently asked questions', `
+      <dl class="answers"><dt>The extension is offline</dt><dd>Choose Open connections in the warning. Check Chrome, the profile and the extension. Get a new code if needed, then select Back to transfer.</dd>
+      <dt>The YouTube Music session stopped working</dt><dd><a href="#guides/youtube">Refresh it</a> under the same channel. The copied request contains sign-in data. Keep it private.</dd>
+      <dt>The service returned only part of the list or limited requests</dt><dd>Compare the track count with the source. Save the available CSV and try again later. For Google API, check your project quota.</dd>
+      <dt>Potok picked a different version</dt><dd>Compare the artist, album and duration. If the right recording is missing, skip that track.</dd></dl>`],
   ];
   return `${title('Help')}<div class="guide-list">${guides.map(([id, name, content]) => `<details class="panel disclosure" name="guides" id="guide-${id}"${state.guide === id ? ' open' : ''}>
     <summary>${name}</summary><div class="disclosure-body guide-body">${content}</div></details>`).join('')}</div>`;
@@ -393,58 +391,11 @@ function setTransferSourceName(name) {
   state.transfer.name = [...name].slice(0, other(state.transfer.source) === 'spotify' ? 100 : 150).join('');
 }
 const renderers = { history: () => recentTransfers() || title('Your transfers will appear here'), transfer: transferPage, csv: csvPage, sync: syncPage, settings: settingsPage, guides: guidesPage };
-const guidePictures = {
-  install: [null, 'accounts'], chrome: [null, 'install-mode', 'install-load', 'free-popup'],
-  spotify: [null, 'free-code', 'free-popup'], premium: [null, null, 'premium'],
-  once: ['choose', 'free-popup'], youtube: [null, null, null, 'manual'], csv: ['csv'], sync: ['sync'], transfer: ['transfer']
-};
-function setupGuides() {
-  for (const list of main.querySelectorAll('.guide-body > ol')) {
-    const topic = list.dataset.topic || list.closest('details').id.slice(6);
-    const steps = [...list.children];
-    let current = 0, expanded = false;
-    steps.forEach((step, i) => {
-      const photo = guidePictures[topic]?.[i];
-      if (photo) step.insertAdjacentHTML('beforeend', `<button type="button" class="shot" data-shot="${photo}"><img loading="lazy" src="/help-en-${photo}.png" alt="Enlarge screenshot for step ${i+1}"></button>`);
-    });
-    const panel = document.createElement('div');
-    panel.className = 'step-head';
-    panel.innerHTML = '<strong aria-live="polite"></strong><button class="btn text"></button><progress></progress>';
-    const controls = document.createElement('div');
-    controls.className = 'step-buttons';
-    controls.innerHTML = '<button class="btn secondary">Back</button><button class="btn primary">Next step</button>';
-    const [label, toggle, bar] = panel.children;
-    const [back, next] = controls.children;
-    list.before(panel);
-    list.after(controls);
-    function show(move = true) {
-      steps.forEach((step,i) => {step.hidden = !expanded && current !== i; step.value = i+1;});
-      label.textContent = expanded ? 'All steps' : `Step ${current+1} of ${steps.length}`;
-      bar.max = steps.length;
-      bar.value = current+1;
-      bar.hidden = controls.hidden = expanded;
-      toggle.textContent = expanded ? 'One at a time' : 'All steps';
-      back.disabled = current === 0;
-      next.hidden = current === steps.length-1;
-      if (move) panel.scrollIntoView({block:'start'});
-    }
-    toggle.onclick = () => {expanded = !expanded; show()};
-    back.onclick = () => {current--; show()};
-    next.onclick = () => {current++; show()};
-    show(false);
-  }
-  for (const shot of main.querySelectorAll('[data-shot]')) {
-    shot.onclick = () => {
-      displayModal('illustration', `<img class="full-shot" alt="Screenshot" src="/help-en-${shot.dataset.shot}.png">`);
-    };
-  }
-}
 function render() {
   renderNavigation();
   const saved = state.savedPreview[state.page];
   main.innerHTML = (saved && !state.drafts[state.page] ? `<div class="resume-panel"><button class="btn secondary" data-action="resume-preview">Resume transfer · ${esc(saved.draft.target?.name || saved.draft.name || saved.draft.source)}</button><p class="meta">Changing the playlist or destination starts a new review. This draft stays in History.</p></div>` : '') + renderers[state.page]();
   filterResults();
-  if (state.page === 'guides') setupGuides();
 }
 function fromHash() {
   const [page, guide] = location.hash.slice(1).split('/');
@@ -1096,7 +1047,7 @@ async function action(button) {
       <p>Create an application in ${external('https://developer.spotify.com/dashboard','Spotify Dashboard')}. Specify the Redirect URI</p>
       <input readonly aria-label="Redirect URI" value="${location.origin}/auth/spotify/callback">
       <label class="field">Client ID<input name="clientId" autocomplete="off" maxlength="32" pattern="[A-Za-z0-9]{32}" ${state.status.configured.spotify?'placeholder="From Settings .env"':'required'}></label>
-      <div class="form-actions split"><a class="muted-link" href="#guides/premium">Instructions</a><button class="btn primary">Login to Spotify</button></div></form>`);
+      <div class="form-actions split"><a class="muted-link" href="#guides/premium">Instructions</a><button class="btn primary">Log in to Spotify</button></div></form>`);
   }
   if (action === 'spotify-browser-start') {
     state.spotifyBrowserCode = (await call('spotify-browser/start', {})).code;
@@ -1113,17 +1064,17 @@ async function action(button) {
   }
   if (action === 'youtube-music-connect') {
     displayModal('Connecting YouTube Music', `<div class="stack">
-      <button class="btn primary" data-action="youtube-auto">Import an open playlist Chrome</button>
-      <button class="btn secondary" data-action="youtube-manual">Enter the request manually</button>
+      <button class="btn primary" data-action="youtube-auto">Import open playlist</button>
+      <button class="btn secondary" data-action="youtube-manual">Enter request manually</button>
     </div>`);
   }
   if (action === 'youtube-auto') {
     const { code, id: ticket } = await call('youtube-music/pair', {});
     displayModal('Import from Chrome', `<div class="stack">
-      <p>Open the playlist on music.youtube.com. In the Potok extension, paste the code and click “Pass open YouTube Music playlist”».</p>
+      <p>Open the playlist on music.youtube.com. In the Potok extension, paste the code and click “Send open YouTube Music playlist to Potok”.</p>
       <label class="field">Code for 5 minutes<input readonly value="${esc(code)}"></label>
       <p role="status">We are waiting for the list of tracks…</p>
-      <button class="btn secondary" data-action="youtube-manual">Enter the request manually</button></div>`);
+      <button class="btn secondary" data-action="youtube-manual">Enter request manually</button></div>`);
     const status = modal.querySelector('[role=status]');
     modal.querySelector('input').select();
     while (modal.open && status.isConnected) {

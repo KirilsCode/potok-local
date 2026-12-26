@@ -605,13 +605,8 @@ setInterval(runScheduled, 15_000).unref();
 
 const staticFiles = {
   '/language.js': ['public/language.js', 'text/javascript; charset=utf-8'],
-  ...Object.fromEntries('accounts choose free-code free-popup install-mode install-load manual premium sync csv transfer'.split(' ').map(id =>
-    [`/help-en-${id}.png`, [`public/help-en-${id}.png`, 'image/png']])),
   '/en.html': ['public/index.en.html', 'text/html; charset=utf-8'],
   '/app.en.js': ['public/app.en.js', 'text/javascript; charset=utf-8'],
-  ...Object.fromEntries('accounts choose free-code free-popup install-mode install-load manual premium sync csv transfer'.split(' ').map(id =>
-    [`/help-${id}.png`, [`public/help-${id}.png`, 'image/png']])),
-
   '/': ['public/index.html', 'text/html; charset=utf-8'],
   '/results.js': ['public/results.js', 'text/javascript; charset=utf-8'],
   '/transfer-report.js': ['lib/transfer-report.mjs', 'text/javascript; charset=utf-8'],

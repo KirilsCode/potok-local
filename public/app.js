@@ -300,66 +300,66 @@ function spotifyPlaylistForm(field = '') {
 }
 function guidesPage() {
   const guides = [
-    ['install', 'Установка и первый запуск', `<ol>
-      <li>На Mac с Apple Silicon распакуйте архив и перенесите «Поток.app» в «Программы». На Windows x64 распакуйте всю папку и запустите Potok.exe.</li>
-      <li>Откройте <a href="#settings">Аккаунты</a>. Для Spotify Free подключите <a href="#guides/chrome">расширение Chrome</a>. Для Spotify Premium можно использовать <a href="#guides/premium">Client ID</a>.</li>
-      <li>Откройте <a href="#guides/transfer">первый перенос</a>. Для проверки удобно взять короткий плейлист.</li></ol>`],
-    ['chrome', 'Расширение Chrome', `<ol>
-      <li>В приложении откройте «Поток → Папка расширения Chrome». На странице chrome://extensions включите режим разработчика и загрузите эту папку через «Загрузить распакованное расширение». При переходе со старой папки отключите предыдущую копию и один раз повторите подключение. При следующих запусках обновлённого приложения файлы заменяются автоматически. Отдельный ZIP обновляется вручную. Оставьте режим разработчика включённым. Если Chrome отключит расширение, включите этот режим и перезагрузите расширение.</li>
-      <li>Откройте <code>chrome://extensions</code> в Chrome. Включите «Режим разработчика» вверху справа.</li>
-      <li>Нажмите «Загрузить распакованное расширение» и выберите папку с manifest.json.</li>
-      <li>Закрепите «Поток» в меню расширений и откройте его. Перейдите к подключению <a href="#guides/spotify">Spotify Free</a> или <a href="#guides/youtube">YouTube Music</a>.</li></ol>`],
+    ['install', 'Установка и первый запуск', `
+      <h3 id="mac">Mac с Apple Silicon</h3>
+      <ol><li><a href="https://github.com/KirilsCode/potok-local/releases/download/v1.9.2/Potok-Mac-arm64.zip">Скачайте архив для Mac</a> и распакуйте его.</li>
+      <li>Закройте предыдущую версию, если она открыта. Перенесите «Поток.app» в «Программы» и откройте его.</li></ol>
+      <h3 id="win">Windows x64</h3>
+      <ol><li><a href="https://github.com/KirilsCode/potok-local/releases/download/v1.9.2/Potok-Windows-x64.zip">Скачайте архив для Windows</a> и выберите «Извлечь всё».</li>
+      <li>Запустите <code>Potok.exe</code> из распакованной папки. Оставьте остальные файлы рядом.</li></ol>
+      <h3>Первый запуск</h3>
+      <p>Выберите «Меню → Демо», чтобы попробовать <a href="#guides/transfer">перенос</a> без подключения аккаунтов. Для своих плейлистов откройте «Меню → Аккаунты».</p>
+      <aside>Сборка Mac не нотариально заверена Apple. Целостность архива Windows проверена. Запуск на Windows ещё требует проверки.</aside>`],
+    ['chrome', 'Расширение Chrome', `
+      <ol><li>В системном меню «Поток» выберите «Папка расширения Chrome». Для отдельной установки скачайте и распакуйте <a href="https://github.com/KirilsCode/potok-local/releases/download/v1.9.2/Potok-Chrome.zip">архив расширения</a>.</li>
+      <li>Откройте <code>chrome://extensions</code> в Chrome и включите «Режим разработчика».</li>
+      <li>Нажмите «Загрузить распакованное расширение». Выберите папку, в которой лежит <code>manifest.json</code>.</li>
+      <li>Убедитесь, что расширение включено. Если установлена старая копия, отключите её и заново свяжите расширение с Потоком.</li></ol>
+      <p>Файлы из папки приложения обновляются с Потоком. Для отдельного ZIP скачайте новую версию вручную. Если Chrome отключит расширение, снова включите режим разработчика и нажмите «Перезагрузить» на его карточке.</p>
+      <p>Дальше подключите <a href="#guides/spotify">Spotify Free</a> или <a href="#guides/youtube">импорт из YouTube Music</a>.</p>`],
     ['youtube', 'YouTube Music', `
-      <h3>Импорт открытого плейлиста</h3>
-      <ol data-topic="once">
-        <li>Установите <a href="#guides/chrome">расширение Chrome</a>. В <a href="#settings">Аккаунтах</a> выберите YouTube Music → «Импорт открытого плейлиста».</li>
-        <li>Откройте нужный плейлист в Chrome. Введите код в расширении и нажмите «Передать открытый плейлист YouTube Music».</li>
-        <li>Вернитесь в «Поток» и выберите CSV или Spotify. Для записи в YouTube Music потребуется отдельное подключение.</li>
-      </ol>
-      <h3>Вручную</h3>
-      <ol>
-        <li>Откройте ${external('https://music.youtube.com/library', 'библиотеку YouTube Music')} в Chrome под нужным аккаунтом.</li>
-        <li>Откройте DevTools сочетанием <kbd>⌘⌥I</kbd> на Mac или <kbd>Ctrl+Shift+I</kbd> на Windows. Перейдите в <strong>Network</strong>, введите <code>browse</code> в фильтре и обновите библиотеку.</li>
-        <li>Нажмите правой кнопкой на строку <code>browse</code> со статусом <code>200</code>. Выберите <strong>Copy</strong>, затем <strong>Copy as fetch (Node.js)</strong>.</li>
-        <li>В <a href="#settings">«Аккаунтах»</a> выберите подключение YouTube Music, затем <strong>Ввести запрос вручную</strong>. Вставьте запрос и нажмите <strong>Подключить</strong>.</li>
-      </ol>
-      <p>Если вход перестал работать, скопируйте свежий запрос тем же способом. Вставляйте его только в локальный «Поток».</p>
+      <p>Для чтения одного плейлиста используйте разовый импорт. Для записи треков и синхронизации подключите свой канал.</p>
+      <h3 id="once">Импорт одного плейлиста через Chrome</h3>
+      <ol><li>Установите <a href="#guides/chrome">расширение</a>. В Потоке откройте «Меню → Аккаунты → YouTube Music → Подключить через Chrome → Импорт открытого плейлиста».</li>
+      <li>Откройте плейлист в Chrome. Введите код в расширении и нажмите «Передать открытый плейлист YouTube Music».</li>
+      <li>Вернитесь в Поток и сверьте число треков. Можно сохранить CSV или выбрать Spotify как назначение.</li></ol>
+      <h3 id="session">Подключить или обновить сессию</h3>
+      <ol><li>Откройте <a href="https://music.youtube.com/library">библиотеку YouTube Music</a> под своим каналом и откройте вкладку Network в инструментах разработчика Chrome.</li>
+      <li>Введите <code>browse</code> в фильтре и обновите библиотеку. В контекстном меню свежей строки со статусом <code>200</code> выберите Copy → Copy as fetch (Node.js).</li>
+      <li>В карточке YouTube Music в Потоке нажмите «Подключить через Chrome» или «Обновить сессию». Выберите «Ввести запрос вручную», вставьте его и нажмите «Подключить».</li></ol>
+      <aside>Запрос содержит данные входа. Вставляйте его только в локальный Поток. После подключения очистите буфер обмена, скопировав обычный текст.</aside>
+      <p>Если строки <code>browse</code> нет, убедитесь, что открыта именно библиотека. При ошибке сессии обновите её под тем же каналом.</p>
       <details class="disclosure"><summary>Установка библиотеки</summary><div class="disclosure-body"><p>Если Поток просит <code>ytmusicapi</code>, установите её из папки проекта.</p>
-      <pre><code>python3 -m venv .data/ytmusic-venv
-.data/ytmusic-venv/bin/python -m pip install -r requirements-youtube.txt</code></pre></div></details>`],
-    ['premium', 'Spotify Premium · Web API', `<ol><li>Войдите в <a href="https://developer.spotify.com/dashboard" target="_blank" rel="noreferrer">Spotify Dashboard</a> и создайте приложение с Web API. Для Development Mode владельцу приложения нужен Premium.</li>
-<li>В Redirect URIs добавьте <code>http://127.0.0.1:4317/auth/spotify/callback</code> и сохраните настройки. При запуске на другом порту замените 4317.</li>
-<li>В «Меню → Аккаунты → Spotify Premium» вставьте Client ID. Client Secret не нужен. Подтвердите доступ в браузере и вернитесь в «Поток». При смене режима используйте тот же аккаунт.</li>
-<li>Откройте «Меню → Импорт и экспорт CSV». В «Экспорте» выберите Spotify, свой плейлист и «Скачать CSV». Файл содержит названия, исполнителей и ссылки. Аудио в него не входит.</li>
-<li>Для переноса выберите источник и назначение, проверьте спорные совпадения и подтвердите запись. Для импорта CSV выберите файл, Spotify и новый или существующий плейлист.</li></ol>
-<p>Приложение показывает собственные плейлисты. Доступность зависит от региона, лицензий и настроек аккаунта. Удалённые и локальные записи могут отсутствовать либо остаться в CSV без доступной ссылки. Точная причина пропуска не всегда известна.</p>`],
+            <pre><code>python3 -m venv .data/ytmusic-venv
+      .data/ytmusic-venv/bin/python -m pip install -r requirements-youtube.txt</code></pre></div></details>`],
+    ['premium', 'Spotify Premium · Web API', `
+      <p>Владельцу приложения в Spotify Development Mode нужна подписка Premium. Этот способ проверен на имитации ответов API.</p>
+      <ol><li>Откройте <a href="https://developer.spotify.com/dashboard">Spotify Dashboard</a> и создайте приложение с Web API.</li>
+      <li>В «Меню → Аккаунты → Spotify Premium» скопируйте адрес возврата. В стандартной установке это <code>http://127.0.0.1:4317/auth/spotify/callback</code>. Добавьте точный адрес в Redirect URIs и сохраните настройки.</li>
+      <li>Скопируйте Client ID из Spotify Dashboard. Вставьте его в Поток, нажмите «Войти в Spotify» и подтвердите доступ в браузере.</li>
+      <li>Проверьте имя и отметку API в «Аккаунтах». Для первой проверки <a href="#guides/csv">выгрузите небольшой плейлист в CSV</a>.</li></ol>
+      <p>Spotify Client Secret не нужен. При ошибке Redirect URI сравните схему, адрес, порт и путь с верхним полем в Потоке.</p>
+      <p><a href="https://developer.spotify.com/documentation/web-api/concepts/apps">Настройки приложения в документации Spotify</a></p>`],
     ['spotify', 'Spotify Free · Chrome', `
-      <ol>
-        <li>Следуйте <a href="#guides/chrome">инструкции по установке</a>. В Chrome откройте <code>chrome://extensions</code>, включите <strong>Режим разработчика</strong> и нажмите <strong>Загрузить распакованное расширение</strong>. Выберите папку <code>spotify-browser</code> из проекта. В приложении её расположение можно открыть через меню «Поток» → «Папка расширения Spotify».</li>
-        <li>Войдите в ${external('https://open.spotify.com/', 'Spotify')} в том же профиле Chrome. В <a href="#settings">«Аккаунтах»</a> нажмите <strong>Получить код подключения</strong>.</li>
-        <li>Откройте расширение <strong>Поток для Spotify</strong>, вставьте код и нажмите <strong>Связать Spotify</strong>. Вернитесь в «Аккаунты» и нажмите <strong>Проверить подключение</strong>.</li>
-        <li>В Spotify скопируйте ссылку на плейлист через <strong>Поделиться</strong>. В «Потоке» вставьте её в «Аккаунтах» или нажмите <strong>Добавить по ссылке</strong> при переносе.</li>
-      </ol>
-      <p>Чужой плейлист можно использовать как источник. Для добавления треков выберите плейлист из своего аккаунта. Во время чтения расширение открывает служебное окно Spotify.</p>`],
+      <p>Понадобятся Chrome и <a href="#guides/chrome">установленное расширение Потока</a>.</p>
+      <ol><li>Войдите в <a href="https://open.spotify.com/">веб-плеер Spotify</a> в том же профиле Chrome, где установлено расширение.</li>
+      <li>В Потоке откройте «Меню → Аккаунты → Spotify» и нажмите «Получить код подключения». Скопируйте код.</li>
+      <li>Откройте расширение в Chrome, вставьте код и нажмите «Связать Spotify». В Потоке нажмите «Проверить подключение» и дождитесь имени аккаунта.</li>
+      <li>В Spotify скопируйте ссылку через «Поделиться». В Потоке выберите «Добавить по ссылке» или вставьте её в карточке Spotify.</li></ol>
+      <p>Оставьте Chrome открытым во время переноса. Для записи выберите плейлист из своего аккаунта или создайте новый. Храните код подключения у себя.</p>
+      <p>Если сохранённый аккаунт есть, но расширение недоступно, проверьте профиль и состояние расширения. При необходимости нажмите «Новый код расширения». Для API доступен <a href="#guides/premium">отдельный способ подключения</a>.</p>`],
     ['apple', 'Apple Music по ссылке', `
-      <ol><li>В Apple Music откройте публичный плейлист и скопируйте ссылку через «Поделиться». Подписка для чтения не нужна.</li>
-      <li>В <a href="#transfer">«Переносе»</a> выберите Apple Music, вставьте ссылку и нажмите «Далее». Выберите YouTube Music, Spotify или CSV-файл.</li>
-      <li>Нажмите «Проверить совпадения». Длинные списки Поток подгружает по частям в фоновом режиме. Дождитесь ссылки на CSV. Скачать его можно прямо под заголовком проверки.</li>
-      <li>Проверьте спорные варианты и нажмите «Перенести выбранные». Повторяющиеся записи добавятся один раз.</li></ol>`],
+      <ol><li>В Apple Music откройте публичный плейлист и скопируйте ссылку через «Поделиться».</li><li>В «Переносе» выберите Apple Music, вставьте ссылку и нажмите «Далее».</li><li>Выберите CSV для резервной копии либо Spotify или YouTube Music для переноса.</li></ol>
+      <p>Apple Music можно выбрать как источник. Для чтения публичной ссылки подписка не нужна. Для длинного списка может понадобиться Google Chrome. Если полный список не подтвердился, повторите чтение.</p>`],
     ['transfer', 'Перенос и проверка совпадений', `
-      <ol>
-        <li>В разделе <a href="#transfer">«Перенос»</a> выберите источник и плейлист. Нажмите «Далее» и выберите, куда перенести треки.</li>
-        <li>Нажмите <strong>Проверить совпадения</strong>. Фильтр <strong>Только спорные</strong> покажет строки для проверки.</li>
-        <li><strong>Выбрать совпадения</strong> проверяет название, исполнителя, альбом и длительность. Нажмите «Разобрать по одному», чтобы сравнить версии, уточнить поиск или вставить ссылку на трек из нужного сервиса.</li>
-        <li>Нажмите <strong>Перенести выбранные</strong>. «Выбрано» считает строки источника, а «Добавлено» показывает новые записи в плейлисте назначения.</li>
-      </ol>`],
+      <ol><li>Откройте «Перенос» и выберите Spotify, YouTube Music, Apple Music или CSV.</li><li>Укажите источник. На шаге «Куда» выберите сервис и существующий плейлист либо введите название нового. Можно также сразу скачать исходный список в CSV.</li><li>Нажмите «Проверить совпадения». Откройте «Разобрать по одному» или включите «Спорные сначала».</li><li>Сравните исполнителя, альбом, длительность и версию. Можно уточнить поиск или вставить ссылку. Если точной записи нет, нажмите «Пропустить и продолжить».</li><li>Нажмите «Перенести выбранные». Откройте целевой плейлист и сравните его с результатом Потока.</li></ol>
+      <h3>Вернуться к черновику</h3><p>«К настройке» сохраняет решения. «Вернуться к переносу» открывает тот же черновик. Если изменить плейлист, новая проверка создаст отдельный черновик.</p>
+      <h3>Проверить частичный результат</h3><p>В «Истории» откройте перенос и нажмите «Проверить ещё раз». Поток перечитает назначение без записи. Затем можно разобрать неподтверждённые строки и применить только этот выбор. История и отчёты доступны 14 дней.</p>`],
     ['csv', 'Импорт и экспорт CSV', `
-      <ol>
-        <li>Для экспорта откройте <a href="#csv">«CSV»</a>, выберите сервис и плейлист, затем нажмите <strong>Скачать CSV</strong>.</li>
-        <li>Для импорта выберите или перетащите файл в блок <strong>Импорт</strong>. Укажите сервис и плейлист назначения.</li>
-        <li>Проверьте совпадения и подтвердите перенос.</li>
-      </ol>
-      <p>Можно использовать файл из «Потока» или CSV в UTF-8 со столбцами <code>title</code> и <code>artist</code>. Поддерживаются ссылки на треки и файлы до 4 МБ.</p>`],
+      <h3>Сохранить список</h3><p>Откройте «Меню → Импорт и экспорт CSV». В «Экспорте» выберите сервис и плейлист, затем нажмите «Скачать CSV». Если YouTube Music вернул только часть списка, Поток покажет число доступных треков и даст скачать их отдельно.</p>
+      <h3>Загрузить список</h3><p>В разделе «Импорт» выберите CSV до 4 МБ, сервис и назначение. Подойдёт файл из Потока или CSV в UTF-8 со столбцами <code>title</code> и <code>artist</code>. Нажмите «Проверить совпадения».</p>
+      <h3>Использовать архив Spotify</h3><p>Запросите данные на <a href="https://www.spotify.com/account/privacy/">странице Spotify</a>. Распакуйте архив и откройте <code>Playlist*.json</code> в блоке «Архив Spotify».</p>
+      <p>«Исходный CSV» подходит для повторного импорта. Отчёт из истории показывает итог переноса и доступен в CSV, JSON и Markdown.</p>`],
     ['archive', 'Архив Spotify', `
       <ol>
         <li>Запросите данные аккаунта на ${external('https://www.spotify.com/account/privacy/', 'странице конфиденциальности Spotify')}.</li>
@@ -367,12 +367,8 @@ function guidesPage() {
         <li>Выберите плейлист и нажмите <strong>Скачать CSV</strong> или <strong>Загрузить в импорт</strong>.</li>
       </ol>`],
     ['sync', 'Синхронизация плейлистов', `
-      <ol>
-        <li>В разделе <a href="#sync">«Синхронизация»</a> нажмите <strong>Связать плейлисты</strong> и выберите по одному плейлисту из каждого сервиса.</li>
-        <li>Укажите направление и частоту. Для запуска по расписанию нужен работающий сервер «Потока». Если Spotify подключён через расширение, оставьте Chrome запущенным.</li>
-        <li>Кнопка <strong>Запустить</strong> запускает синхронизацию вручную. Отчёт доступен в <strong>Настройках</strong> связки.</li>
-      </ol>
-      <p>Синхронизация добавляет недостающие записи в конец плейлиста и сохраняет порядок существующих треков.</p>`],
+      <ol><li>В «Меню → Синхронизация» нажмите «Связать плейлисты».</li><li>Выберите по одному плейлисту из Spotify и YouTube Music. Укажите направление и частоту.</li><li>Нажмите «Запустить» для ручной проверки. Результат виден в настройках связки.</li></ol>
+      <p>Для расписания оставьте Поток запущенным. Если Spotify подключён через расширение, оставьте также Chrome. Синхронизация дополняет плейлист, сохраняя порядок существующих треков.</p>`],
     ['api', 'Подключение через API', `
       <p>Скопируйте <code>.env.example</code> в <code>.env</code>. После настройки перезапустите «Поток» и выберите <strong>Подключить через API</strong> в <a href="#settings">«Аккаунтах»</a>.</p>
       <h3>YouTube Data API</h3>
@@ -381,9 +377,11 @@ function guidesPage() {
       <h3>Spotify Web API</h3>
       <p>Создайте приложение в ${external('https://developer.spotify.com/dashboard', 'Spotify Developer Dashboard')} и укажите <code>SPOTIFY_CLIENT_ID</code>.</p>
       <p>Redirect URI <code>${esc(location.origin)}/auth/spotify/callback</code></p>`],
-    ['errors', 'Частые вопросы', `<h3>Почему треков меньше?</h3><p>Проверьте список пропусков. Возможны ограничения региона, удалённые записи или неполная загрузка. Повторите чтение и сравните количество с оригиналом.</p>
-    <h3>Что делать с неточными совпадениями?</h3><p>Сравните исполнителя, версию и длительность. Если подходящей записи нет, пропустите её.</p>
-    <h3>Как восстановить подключение?</h3><p>Проверьте статус в <a href="#settings">Аккаунтах</a>. Для Spotify Free проверьте расширение и вход в Chrome.</p>`],
+    ['errors', 'Частые вопросы', `
+      <dl class="answers"><dt>Расширение не отвечает</dt><dd>В предупреждении нажмите «Открыть подключения». Проверьте Chrome, профиль и расширение. При необходимости получите новый код. Нажмите «Вернуться к переносу».</dd>
+      <dt>Не работает сессия YouTube Music</dt><dd><a href="#guides/youtube">Обновите её</a> под тем же каналом. Запрос из Chrome содержит данные входа. Храните его у себя.</dd>
+      <dt>Сервис вернул часть списка или ограничил запросы</dt><dd>Сверьте число треков с источником. Сохраните доступный CSV и попробуйте позже. При Google API проверьте квоту проекта.</dd>
+      <dt>Выбрана другая версия трека</dt><dd>Сравните исполнителя, альбом и длительность. Если точной записи нет, пропустите строку.</dd></dl>`],
   ];
   return `${title('Помощь')}<div class="guide-list">${guides.map(([id, name, content]) => `<details class="panel disclosure" name="guides" id="guide-${id}"${state.guide === id ? ' open' : ''}>
     <summary>${name}</summary><div class="disclosure-body guide-body">${content}</div></details>`).join('')}</div>`;
@@ -393,58 +391,11 @@ function setTransferSourceName(name) {
   state.transfer.name = [...name].slice(0, other(state.transfer.source) === 'spotify' ? 100 : 150).join('');
 }
 const renderers = { history: () => recentTransfers() || title('Здесь появятся ваши переносы'), transfer: transferPage, csv: csvPage, sync: syncPage, settings: settingsPage, guides: guidesPage };
-const guidePictures = {
-  install: [null, 'accounts'], chrome: [null, 'install-mode', 'install-load', 'free-popup'],
-  spotify: [null, 'free-code', 'free-popup'], premium: [null, null, 'premium'],
-  once: ['choose', 'free-popup'], youtube: [null, null, null, 'manual'], csv: ['csv'], sync: ['sync'], transfer: ['transfer']
-};
-function setupGuides() {
-  for (const list of main.querySelectorAll('.guide-body > ol')) {
-    const topic = list.dataset.topic || list.closest('details').id.slice(6);
-    const steps = [...list.children];
-    let current = 0, expanded = false;
-    steps.forEach((step, i) => {
-      const photo = guidePictures[topic]?.[i];
-      if (photo) step.insertAdjacentHTML('beforeend', `<button type="button" class="shot" data-shot="${photo}"><img loading="lazy" src="/help-${photo}.png" alt="Увеличить снимок шага ${i+1}"></button>`);
-    });
-    const panel = document.createElement('div');
-    panel.className = 'step-head';
-    panel.innerHTML = '<strong aria-live="polite"></strong><button class="btn text"></button><progress></progress>';
-    const controls = document.createElement('div');
-    controls.className = 'step-buttons';
-    controls.innerHTML = '<button class="btn secondary">Назад</button><button class="btn primary">Следующий шаг</button>';
-    const [label, toggle, bar] = panel.children;
-    const [back, next] = controls.children;
-    list.before(panel);
-    list.after(controls);
-    function show(move = true) {
-      steps.forEach((step,i) => {step.hidden = !expanded && current !== i; step.value = i+1;});
-      label.textContent = expanded ? 'Все шаги' : `Шаг ${current+1} из ${steps.length}`;
-      bar.max = steps.length;
-      bar.value = current+1;
-      bar.hidden = controls.hidden = expanded;
-      toggle.textContent = expanded ? 'По одному' : 'Все шаги';
-      back.disabled = current === 0;
-      next.hidden = current === steps.length-1;
-      if (move) panel.scrollIntoView({block:'start'});
-    }
-    toggle.onclick = () => {expanded = !expanded; show()};
-    back.onclick = () => {current--; show()};
-    next.onclick = () => {current++; show()};
-    show(false);
-  }
-  for (const shot of main.querySelectorAll('[data-shot]')) {
-    shot.onclick = () => {
-      displayModal('Иллюстрация', `<img class="full-shot" alt="Снимок экрана" src="/help-${shot.dataset.shot}.png">`);
-    };
-  }
-}
 function render() {
   renderNavigation();
   const saved = state.savedPreview[state.page];
   main.innerHTML = (saved && !state.drafts[state.page] ? `<div class="resume-panel"><button class="btn secondary" data-action="resume-preview">Вернуться к переносу · ${esc(saved.draft.target?.name || saved.draft.name || saved.draft.source)}</button><p class="meta">Если изменить плейлист или назначение, начнётся новая проверка. Этот черновик останется в истории.</p></div>` : '') + renderers[state.page]();
   filterResults();
-  if (state.page === 'guides') setupGuides();
 }
 function fromHash() {
   const [page, guide] = location.hash.slice(1).split('/');

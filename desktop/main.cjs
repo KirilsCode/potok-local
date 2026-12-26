@@ -54,7 +54,11 @@ async function start() {
     webPreferences:{sandbox:true,contextIsolation:true,nodeIntegration:false}});
   const external = raw => {
     const u = new URL(raw);
-    if (u.protocol==='https:' && ['accounts.google.com','accounts.spotify.com','developer.spotify.com','open.spotify.com','music.apple.com','music.youtube.com','www.youtube.com'].includes(u.hostname))
+    const documentation = (u.hostname === 'github.com' && /^\/KirilsCode\/potok-local\/releases(?:\/|$)/i.test(u.pathname))
+      || (u.hostname === 'www.spotify.com' && u.pathname === '/account/privacy/')
+      || (u.hostname === 'console.cloud.google.com' && u.pathname === '/apis/library/youtube.googleapis.com');
+    if (u.protocol==='https:' && (documentation ||
+      ['accounts.google.com','accounts.spotify.com','developer.spotify.com','open.spotify.com','music.apple.com','music.youtube.com','www.youtube.com'].includes(u.hostname)))
       void shell.openExternal(u.href);
   };
   win.webContents.session.setPermissionRequestHandler((_wc,_perm,callback)=>callback(false));

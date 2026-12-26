@@ -9,29 +9,29 @@ header{padding:clamp(44px,7vw,100px) 0 52px;text-align:center}small{color:#c1abf
 h1,h2{line-height:1.07;letter-spacing:-.05em;margin:20px auto}h1{font-size:clamp(40px,6.8vw,82px);max-width:920px}h2{font-size:32px}p,footer{color:#bdbbc9}
 header p{max-width:620px;margin:22px auto 30px;font-size:19px}.actions{justify-content:center;gap:12px}.actions a{padding:12px 19px;border:1px solid #ffffff32;border-radius:12px;font-weight:650}.actions a:first-child{color:#211938;background:#c0aaff}
 figure{margin:0 0 44px;background:linear-gradient(125deg,#d4caff,#9074e6 52%,#483a75);padding:5%;border-radius:24px}
-img{display:block;width:100%;border-radius:12px;box-shadow:0 14px 36px #160e3640}article{display:grid;grid-template-columns:1fr 1.45fr;gap:6%;align-items:center;padding:44px 0;border-bottom:1px solid #ffffff20}
-article img{border:1px solid #ffffff20}footer{justify-content:space-between;font-size:14px}
-@media(max-width:720px){article{display:block;padding:28px 0}article img{margin-top:24px}nav{gap:12px}nav a{font-size:14px}.actions a{width:100%}}
+img{display:block;width:100%;border-radius:12px;box-shadow:0 14px 36px #160e3640}article{padding:44px 0;border-bottom:1px solid #ffffff20}
+footer{justify-content:space-between;font-size:14px}
+@media(max-width:720px){article{display:block;padding:28px 0}nav{gap:12px}nav a{font-size:14px}.actions a{width:100%}}
 body{background:radial-gradient(ellipse 75% 570px at 50% 0,#30254b,transparent),#101014}
 header{padding:62px 0 40px}header small{background:#bdabff12;border:1px solid #c3adff45;border-radius:40px;padding:8px 15px}
 h1{margin-top:30px}h1 span{color:#c4b1ff}figure{background:repeating-radial-gradient(circle at 86% 30%,transparent 0 12px,#ffffff20 13px 14px),linear-gradient(120deg,#ddd2ff,#9679ed 56%,#49318a)}
 .actions a:hover{transform:translateY(-2px);text-decoration:none;border-color:#c3afff}
 .start{padding:46px 0}.paths{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(300px,100%),1fr));gap:16px}
 .paths a{background:#1b1a22;padding:22px;border:1px solid #ffffff18;border-radius:16px;color:#fff;font-weight:650}.paths a:hover{border-color:#bca5ff;text-decoration:none}.paths span{display:block;font-weight:400;color:#bbb9c9;margin:8px 0;font-size:15px}
-header .help{font-size:15px;margin-bottom:0}.actions a:first-child{padding:16px 26px}.actions a:last-child{border:0}figure a{cursor:zoom-in}</style><script defer src="zoom.js"></script><link rel="stylesheet" href="zoom.css"></head>
+header .help{font-size:15px;margin-bottom:0}.actions a:first-child{padding:16px 26px}.actions a:last-child{border:0}figure a{cursor:zoom-in}</style></head>
 <body><main>
 <nav><b>Поток<i>.</i></b><a href="install.html">Инструкция</a><a id="source" href="https://github.com/KirilsCode/potok-local">GitHub</a></nav>
-<header><a class="lang-switch" href="en/index.html">English</a><small>ВЕРСИЯ 1.9.1 · macOS И WINDOWS</small>
+<header><a class="lang-switch" href="en/index.html">English</a><small>ВЕРСИЯ 1.9.2 · macOS И WINDOWS</small>
 <h1>Перенесите плейлисты<br><span>между сервисами</span></h1>
 <p>Переносите музыку между Spotify и YouTube Music. Добавляйте публичные плейлисты Apple Music по ссылке и проверяйте совпадения перед записью.</p>
-<div class="actions"><a href="https://github.com/KirilsCode/potok-local/releases/download/v1.9.1/Potok-Mac-arm64.zip">Скачать для Mac · Apple Silicon</a>
-<a href="https://github.com/KirilsCode/potok-local/releases/download/v1.9.1/Potok-Windows-x64.zip">Windows · x64</a>
-<a href="https://github.com/KirilsCode/potok-local/releases/download/v1.9.1/Potok-Chrome.zip">Расширение Chrome</a></div><p class="help"><a href="install.html">Как установить и подключить аккаунты →</a></p></header>
-<figure><a href="transfer.png"><img src="transfer.png" alt="Перенос демоплейлиста Ночное радио из Spotify в YouTube Music"></a></figure>
-<article><div><small>ЭКСПОРТ</small><h2>Сохраните список в CSV</h2><p>Файл хранит названия, исполнителей и ссылки. Некоторые записи могут быть недоступны из-за региона, лицензий или удаления. Перед переносом сверьте количество треков.</p><a href="csv.html">Импорт и экспорт CSV →</a></div><a href="csv.png"><img src="csv.png" alt="Формы экспорта и импорта CSV"></a></article>
-<article><div><small>СИНХРОНИЗАЦИЯ</small><h2>Свяжите два плейлиста</h2><p>Выберите направление и расписание. Для автоматической синхронизации оставьте приложение открытым. Настройки и история хранятся на компьютере.</p><a href="sync.html">Настроить синхронизацию →</a></div><a href="sync.png"><img src="sync.png" alt="Две связки демоплейлистов и расписание"></a></article>
-<article><div><small>CHROME</small><h2>Подключение по шагам</h2><p>Пять шагов от библиотеки YouTube Music до подтверждения в «Потоке». В инструкции выделены нужные кнопки Chrome.</p><a href="youtube.html#session">Посмотреть схемы →</a></div><a href="chrome-3.png"><img src="chrome-3.png" alt="Учебная схема выбора запроса в Chrome"></a></article>
-<article id="new"><div><small>НОВОЕ В 1.9.1</small><h2>Обновлённый интерфейс переноса</h2><p>Шаги мастера видны рядом с выбором плейлистов. В окне ручного разбора удобнее искать треки, а результаты разделены на исходную и целевую колонки.</p><a href="https://github.com/KirilsCode/potok-local/releases/tag/v1.9.1">Описание обновления →</a></div><a href="sync.png"><img src="sync.png" alt="Синхронизация плейлистов"></a></article>
+<div class="actions"><a href="https://github.com/KirilsCode/potok-local/releases/download/v1.9.2/Potok-Mac-arm64.zip">Скачать для Mac · Apple Silicon</a>
+<a href="https://github.com/KirilsCode/potok-local/releases/download/v1.9.2/Potok-Windows-x64.zip">Windows · x64</a>
+<a href="https://github.com/KirilsCode/potok-local/releases/download/v1.9.2/Potok-Chrome.zip">Расширение Chrome</a></div><p class="help"><a href="install.html">Как установить и подключить аккаунты →</a></p></header>
+<figure><a href="transfer.png"><img src="transfer.png" alt="Мастер переноса Потока в деморежиме"></a></figure>
+<article><div><small>ЭКСПОРТ</small><h2>Сохраните список в CSV</h2><p>Файл хранит названия, исполнителей и ссылки. Некоторые записи могут быть недоступны из-за региона, лицензий или удаления. Перед переносом сверьте количество треков.</p><a href="csv.html">Импорт и экспорт CSV →</a></div></article>
+<article><div><small>СИНХРОНИЗАЦИЯ</small><h2>Свяжите два плейлиста</h2><p>Выберите направление и расписание. Для автоматической синхронизации оставьте приложение открытым. Настройки и история хранятся на компьютере.</p><a href="sync.html">Настроить синхронизацию →</a></div></article>
+<article><div><small>CHROME</small><h2>Подключение по шагам</h2><p>Пять шагов от библиотеки YouTube Music до подтверждения в «Потоке». В инструкции указано, куда нажать в Chrome и Потоке.</p><a href="youtube.html#session">Открыть инструкцию →</a></div></article>
+<article id="new"><div><small>НОВОЕ В 1.9.2</small><h2>Гайды без скриншотов</h2><p>Шаги установки, подключения и переноса доступны в текстовом виде.</p><a href="https://github.com/KirilsCode/potok-local/releases/tag/v1.9.2">Описание обновления →</a></div></article>
 <section class="start"><small>ИНСТРУКЦИИ</small><h2>С чего начать</h2>
 <div class="paths"><a href="install.html">Установка ↗<span>Mac и Windows, первый запуск и выбор сборки</span></a>
 <a href="chrome.html">Расширение Chrome ↗<span>Распаковка, выбор папки и установка</span></a><a href="free.html">Spotify Free ↗<span>Связь с Chrome и добавление плейлиста</span></a><a href="premium.html">Spotify Premium ↗<span>Где найти Client ID и как войти через API</span></a>
