@@ -613,6 +613,9 @@ function draftView(page) {
   const applying = status === 'applying' || status === 'preparing';
   const choices = state.choices[page] || {};
   const csvLink = draft.hasCsv ? `<a class="muted-link" href="/api/drafts/${esc(draft.id)}/csv?demo=${Number(state.demo)}" download>Download CSV · ${draft.total}</a>` : '';
+  if (draft.creationUnconfirmed) {
+    return `${top}<section class="panel stack"><h2>${heading}</h2>${route}${csvLink}${notice(error, 'error')}<button class="btn secondary" data-action="close-draft">Back to transfer setup</button></section>`;
+  }
   if (applying) {
     const lastRead = draft.lastReadAt ? `<p class="meta">Last playlist read response · ${date(draft.lastReadAt)}</p>` : '';
     const recovery = draft.pollFailed ? `${notice('Could not refresh the transfer status.', 'error')}<button class="btn secondary" data-action="refresh-draft-status">Refresh status</button>` : '';

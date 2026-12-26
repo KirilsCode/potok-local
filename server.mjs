@@ -46,8 +46,12 @@ for (const saved of Object.values(db.drafts)) {
   const draft = { ...saved, searches: new Map(saved.searches) };
   if (draft.status === 'preparing' || draft.status === 'applying') {
     recordEvent(draft, { status: "interrupted", targetId: draft.target?.id });
+    draft.creationUnconfirmed = draft.status === 'applying' && draft.progress?.phase === 'creating' && !draft.target?.id;
     draft.status = draft.status === 'preparing' ? 'paused' : 'partial';
-    draft.error = 'Работа остановилась при перезапуске. Продолжите с сохранённого места.';
+    draft.error = draft.creationUnconfirmed
+      ? 'Проверьте, создался ли плейлист. Начните новый перенос и выберите этот плейлист, если он появился.'
+      : 'Работа остановилась при перезапуске. Продолжите с сохранённого места.';
+    db.drafts[draft.id] = { ...draft, searches: saved.searches };
   }
   drafts.set(draft.id, draft);
 }
@@ -96,6 +100,8 @@ const labelError = error => {
   return 'Произошла ошибка. Повторите попытку.';
 };
 const englishErrors = new Map([
+  ['Проверьте, создался ли плейлист. Начните новый перенос и выберите этот плейлист, если он появился.', 'Check whether the playlist was created. Start a new transfer and select that playlist if it appeared.'],
+  ['Работа остановилась при перезапуске. Продолжите с сохранённого места.', 'Potok restarted during this transfer. Resume from the saved checkpoint.'],
   ['Размер плейлиста изменился. Обновите список.', 'Playlist size changed. Refresh the list and retry.'],
   ['Не все треки подтверждены. Проверьте отчёт.', 'Some tracks could not be verified. Check the report.'],
   ['Предпросмотр истёк. Запустите проверку повторно.', 'Preview expired. Check matches again.'],
@@ -188,7 +194,7 @@ function publicTrack(track, provider, demo) {
 const canResumeDraft = draft => draft.status === 'paused' && !(draft.tracks && draft.rows.length >= draft.total);
 function visibleDraft(draft) {
   const { id, status, error, source, dest, name, target, total, rows, added, progress } = draft;
-  return { events: draft.events, outcomes: draft.outcomes, hasCsv: Boolean(draft.snapshot), choices: draft.choices, id, status, error, source, dest, name, target, total, added, progress, lastReadAt: draft.lastReadAt, canResume: canResumeDraft(draft), processed: rows.length, counts: summarize(rows),
+  return { events: draft.events, outcomes: draft.outcomes, hasCsv: Boolean(draft.snapshot), choices: draft.choices, id, status, error, source, dest, name, target, total, added, progress, lastReadAt: draft.lastReadAt, canResume: canResumeDraft(draft), creationUnconfirmed: draft.creationUnconfirmed, processed: rows.length, counts: summarize(rows),
     rows: ['preparing', 'applying'].includes(status) ? undefined : rows.map(row => ({
       status: row.status, source: { ...publicTrack(row.track, source, draft.demo), row: row.track.row },
       match: row.match && publicTrack(row.match, dest, draft.demo),
@@ -209,6 +215,7 @@ function prepareDraft(draft) {
     draft.error = undefined;
     reportProgress(draft, 'validating', draft.source);
     try {
+      saveDraft(draft);
       if (!draft.tracks) {
         if (draft.source === 'csv') {
           draft.tracks = parseCsv(draft.csv);
@@ -271,6 +278,7 @@ function prepareDraft(draft) {
   });
 }
 function applyDraft(draft, changes = {}, retry, verifyOnly = false) {
+  reject(draft.creationUnconfirmed, draft.error, 409);
   reject(!['ready', 'paused', 'partial'].includes(draft.status), 'Сейчас нельзя перенести треки.', 409);
   reject(!changes || typeof changes !== 'object' || Array.isArray(changes), 'Проверьте выбранные треки.');
   const previous = draft.status;
@@ -309,6 +317,7 @@ function applyDraft(draft, changes = {}, retry, verifyOnly = false) {
       let existing = [];
       if (!draft.target && !draft.targetId) {
         reportProgress(draft, 'creating', draft.dest);
+        saveDraft(draft);
         draft.target = await client.create(draft.name);
         draft.targetId = draft.target.id;
         saveDraft(draft);
@@ -327,10 +336,11 @@ function applyDraft(draft, changes = {}, retry, verifyOnly = false) {
       if (partial) recordEvent(draft, { phase:'verifying', targetId:draft.target.id, observed:existing.length,
         reported:draft.target.count, ...check });
       const added = new Set(draft.confirmedIds || []);
-      for (const id of draft.pendingIds || []) if (present.has(id)) added.add(id);
+      const pending = new Set(draft.pendingIds || []);
+      for (const id of pending) if (present.has(id)) added.add(id);
       draft.confirmedIds = [...added];
       draft.added = added.size;
-      draft.pendingIds = check.missing;
+      draft.pendingIds = check.missing.filter(id => pending.has(id));
       let checked = 0;
       const writing = () => reportProgress(draft, 'writing', draft.dest, checked, requested.length, selectedById.get(requested[checked]));
       const tick = () => { checked++; writing(); };
@@ -338,6 +348,8 @@ function applyDraft(draft, changes = {}, retry, verifyOnly = false) {
       draft.outcomes = outcomes(new Set(check.missing));
       if (!requested.length && check.missing.length) throw new AppError('Не все треки подтверждены. Проверьте отчёт.', 409);
       if (requested.length) {
+        for (const id of requested) pending.add(id);
+        draft.pendingIds = check.missing.filter(id => pending.has(id));
         writing();
         recordEvent(draft, { targetId: draft.target.id, requested: requested.length, before: existing.length });
         saveDraft(draft);
@@ -354,7 +366,7 @@ function applyDraft(draft, changes = {}, retry, verifyOnly = false) {
         const verification = await verifyDestination(client, fresh, selectedById, verifying);
         recordEvent(draft, { phase: "verifying", targetId: fresh.id, ...verification });
         const missing = new Set(verification.missing);
-        draft.pendingIds = [...missing];
+        draft.pendingIds = [...missing].filter(id => pending.has(id));
         for (const id of requested) if (!missing.has(id)) added.add(id);
         draft.confirmedIds = [...added];
         draft.added = added.size;

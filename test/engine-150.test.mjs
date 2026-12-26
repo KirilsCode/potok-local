@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { mkdtemp, rm, writeFile } from 'node:fs/promises';
+import { mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
 import { Server } from 'node:http';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
@@ -80,7 +80,7 @@ test('a different channel label does not hide an exact match to the original son
     {missing:[],alternatives:{video:'audio'}});
 });
 
-test('an incomplete destination read can confirm existing tracks but cannot authorize a retry write', async t => {
+test('interrupted drafts recover from their saved phase without repeating uncertain writes', async t => {
   const dir = await mkdtemp(join(tmpdir(), 'potok-retry-'));
   const previous = process.env.POTOK_DATA_DIR;
   process.env.POTOK_DATA_DIR = dir;
@@ -91,16 +91,25 @@ test('an incomplete destination read can confirm existing tracks but cannot auth
   });
   const known = { id: 'YT000000000', title: 'Midnight City', artist: 'M83' };
   const unseen = { id: 'YT000000001', title: 'Intro', artist: 'The xx' };
+  const unapproved = { id: 'YT000000002', title: 'Nightcall', artist: 'Kavinsky' };
+  const rows = [known, unseen].map(track => ({ track, match: track, options: [track], status: 'matched' }));
+  const saved = { demo: true, source: 'csv', dest: 'youtube', expiresAt: Date.now() + 60_000,
+    rows, added: 0, total: 2, searches: [] };
   await writeFile(join(dir, 'state.json'), JSON.stringify({
     accounts: {}, pairs: [],
-    demo: { youtube: [{ id: 'dest', name: 'Destination', ids: [known.id, 'unreadable'] }] },
-    drafts: { draft: {
-      id: 'draft', demo: true, source: 'csv', dest: 'youtube', status: 'partial',
-      expiresAt: Date.now() + 60_000, target: { id: 'dest' },
-      rows: [known, unseen].map(track => ({ track, match: track, options: [track], status: 'matched' })),
-      added: 0, total: 2, searches: [], outcomes: ['unverified', 'unverified'],
-      pendingIds: [known.id, unseen.id],
-    } },
+    demo: { youtube: [{ id: 'dest', name: 'Destination', ids: [known.id, 'unreadable'] },
+      { id: 'complete', name: 'Complete destination', ids: [] }] },
+    drafts: {
+      draft: { ...saved, id: 'draft', status: 'applying', progress: { phase: 'writing' },
+        target: { id: 'dest' }, outcomes: ['unverified', 'unverified'], pendingIds: [known.id, unseen.id] },
+      creating: { ...saved, id: 'creating', status: 'applying', progress: { phase: 'creating' } },
+      preparing: { ...saved, id: 'preparing', status: 'preparing', rows: rows.slice(0, 1),
+        tracks: [known, { ...unseen, ids: { youtube: unseen.id } }], snapshot: 'saved CSV' },
+      review: { ...saved, id: 'review', status: 'partial', target: { id: 'complete' },
+        rows: [{ track: unseen, match: unseen }, { track: unapproved, match: unapproved }]
+          .map(row => ({ ...row, options: [row.match], status: 'matched' })),
+        outcomes: ['unverified', 'unverified'] },
+    },
   }));
   let handler;
   let port;
@@ -111,9 +120,9 @@ test('an incomplete destination read can confirm existing tracks but cannot auth
     return this;
   });
   await import('../server.mjs');
-  const request = (action = '', body) => new Promise(resolve => {
+  const request = (action = '', body, id = 'draft') => new Promise(resolve => {
     const req = Readable.from(body ? [Buffer.from(JSON.stringify(body))] : []);
-    req.url = '/api/drafts/draft' + action + '?demo=1';
+    req.url = '/api/drafts/' + id + action + '?demo=1';
     req.method = body ? 'POST' : 'GET';
     req.headers = { host: '127.0.0.1:' + port, 'content-type': 'application/json' };
     handler(req, {
@@ -121,15 +130,32 @@ test('an incomplete destination read can confirm existing tracks but cannot auth
       end(data) { resolve({ status: this.status, draft: JSON.parse(data) }); },
     });
   });
-  async function settledDraft() {
+  async function settledDraft(id) {
     const deadline = Date.now() + 4000;
     while (Date.now() < deadline) {
-      const { draft } = await request();
-      if (draft.status !== 'applying') return draft;
+      const { draft } = await request('', undefined, id);
+      if (!['applying', 'preparing'].includes(draft.status)) return draft;
       await delay(20);
     }
     assert.fail('Transfer did not settle');
   }
+  const interrupted = (await request()).draft;
+  assert.equal(interrupted.status, 'partial');
+  assert.equal(interrupted.events.at(-1).status, 'interrupted');
+  const creating = (await request('', undefined, 'creating')).draft;
+  assert.equal(creating.creationUnconfirmed, true);
+  assert.equal((await request('/apply', {}, 'creating')).status, 409);
+
+  const preparing = (await request('', undefined, 'preparing')).draft;
+  assert.equal(preparing.canResume, true);
+  assert.equal(preparing.hasCsv, true);
+  assert.equal(preparing.processed, 1);
+  assert.equal((await request('/resume', {}, 'preparing')).status, 202);
+  const ready = await settledDraft('preparing');
+  assert.equal(ready.status, 'ready');
+  assert.equal(ready.processed, 2);
+  assert.equal(ready.rows[1].match.id, unseen.id);
+
   assert.equal((await request('/verify', {})).status, 202);
   const verified = await settledDraft();
   assert.deepEqual(verified.outcomes, ['added', 'unverified']);
@@ -143,4 +169,11 @@ test('an incomplete destination read can confirm existing tracks but cannot auth
   assert.deepEqual(result.outcomes, ['added', 'unverified']);
   assert.ok(result.lastReadAt >= verified.lastReadAt);
   assert.ok(result.events.every(event => event.requested === undefined));
+
+  assert.equal((await request('/apply', { retry: [0] }, 'review')).status, 202);
+  const reviewed = await settledDraft('review');
+  assert.deepEqual(reviewed.outcomes, ['added', 'unverified']);
+  const state = JSON.parse(await readFile(join(dir, 'state.json'), 'utf8'));
+  assert.deepEqual(state.demo.youtube.find(item => item.id === 'complete').ids, [unseen.id]);
+  assert.deepEqual(state.drafts.review.pendingIds, []);
 });
