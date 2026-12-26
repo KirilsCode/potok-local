@@ -4,17 +4,17 @@
 
 **Переносите плейлисты между Spotify и YouTube Music. Импортируйте ссылки Apple Music и сохраняйте копии в CSV.**
 
-[![Release](https://img.shields.io/badge/Potok-v1.5.0-bda8ff?style=for-the-badge)](https://github.com/KirilsCode/potok-local/releases/tag/v1.5.0)
-[![macOS](https://img.shields.io/badge/macOS-Apple%20Silicon-242430?style=for-the-badge&logo=apple)](https://github.com/KirilsCode/potok-local/releases/download/v1.5.0/Potok-Mac-arm64.zip)
-[![Windows](https://img.shields.io/badge/Windows-x64-2266bb?style=for-the-badge)](https://github.com/KirilsCode/potok-local/releases/download/v1.5.0/Potok-Windows-x64.zip)
-[![Chrome](https://img.shields.io/badge/Chrome-Extension-24765b?style=for-the-badge&logo=googlechrome&logoColor=white)](https://github.com/KirilsCode/potok-local/releases/download/v1.5.0/Potok-Chrome.zip)
+[![Release](https://img.shields.io/badge/Potok-v1.5.1-bda8ff?style=for-the-badge)](https://github.com/KirilsCode/potok-local/releases/tag/v1.5.1)
+[![macOS](https://img.shields.io/badge/macOS-Apple%20Silicon-242430?style=for-the-badge&logo=apple)](https://github.com/KirilsCode/potok-local/releases/download/v1.5.1/Potok-Mac-arm64.zip)
+[![Windows](https://img.shields.io/badge/Windows-x64-2266bb?style=for-the-badge)](https://github.com/KirilsCode/potok-local/releases/download/v1.5.1/Potok-Windows-x64.zip)
+[![Chrome](https://img.shields.io/badge/Chrome-Extension-24765b?style=for-the-badge&logo=googlechrome&logoColor=white)](https://github.com/KirilsCode/potok-local/releases/download/v1.5.1/Potok-Chrome.zip)
 
 [English](README.en.md)　·　[Сайт](https://kirilscode.github.io/potok-local/)　·　[Быстрый старт](https://kirilscode.github.io/potok-local/install.html)　·　[Данные и ограничения](https://kirilscode.github.io/potok-local/limitations.html)
 
 </div>
 
-> **[Что нового · 1.5.0](https://github.com/KirilsCode/potok-local/releases/tag/v1.5.0)**
-> Выберите Spotify, YouTube Music, Apple Music или CSV. Следите за текущим треком и возвращайтесь к сохранённой проверке. После записи «Поток» сверяет ID треков. Отчёт JSON можно скачать из истории в течение 14 дней.
+> **[Что нового · 1.5.1](https://github.com/KirilsCode/potok-local/releases/tag/v1.5.1)**
+> После частичного переноса «Поток» сразу показывает неподтверждённые треки. Фильтруйте их по статусу, сравнивайте версии и проверяйте плейлист без повторной записи. Если ID изменился, «Поток» сверит название и исполнителя с оригиналом.
 
 **Автообновление расширения**
 
