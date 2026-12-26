@@ -8,7 +8,7 @@ import { fileURLToPath } from 'node:url';
 import { AppError, youtubePlaylistId, spotifyId, youtubeId, encodeCsv, other, parseCsv, providers, serviceNames, trackUrl } from './lib/tracks.mjs';
 import { authorize, configured, exchange, makeProvider } from './lib/providers.mjs';
 import { defaultDemo, demoProvider } from './lib/demo.mjs';
-import { readWithRetry, appendTracks, primeSearches, resolveTrack, summarize, validateName } from './lib/operations.mjs';
+import { readWithRetry, appendTracks, indexDestination, primeSearches, resolveTrack, summarize, validateName } from './lib/operations.mjs';
 import { spotifyBrowser } from './lib/spotify-browser.mjs';
 import { youtubeMusic } from './lib/youtube-music.mjs';
 import { youtubePairing } from './lib/youtube-pairing.mjs';
@@ -230,13 +230,13 @@ function prepareDraft(draft) {
         draft.target = await availablePlaylist(draft.dest, draft.target?.id || draft.targetId, draft.demo, true);
       }
       const client = api(draft.dest, draft.demo);
-      const existing = draft.target ? await readTracks(draft, draft.dest, draft.target, draft.demo) : [];
+      const destination = indexDestination(draft.target ? await readTracks(draft, draft.dest, draft.target, draft.demo) : []);
       reportProgress(draft, 'matching', draft.dest, draft.rows.length, draft.total);
       for (let index = draft.rows.length; index < draft.tracks.length; index++) {
         reportProgress(draft, 'matching', draft.dest, index, draft.total, draft.tracks[index]);
         if (client.searchGroup && index >= (draft.groupedThrough ?? 0) && (draft.inefficientGroups ?? 0) < 3) {
           const end = index + searchBatchSize;
-          const hits = await primeSearches(draft.tracks.slice(index, end), client, draft.dest, existing, draft.searches)
+          const hits = await primeSearches(draft.tracks.slice(index, end), client, draft.dest, destination, draft.searches)
             .catch(error => {
               if (![500,502,503,504].includes(error.status)) throw error;
               draft.inefficientGroups = 3;
@@ -256,7 +256,7 @@ function prepareDraft(draft) {
           if (item) track = { ...track, ...item };
         }
         reportProgress(draft, 'matching', draft.dest, index, draft.total, track);
-        const result = await readWithRetry(() => resolveTrack(track, client, draft.dest, existing, undefined, draft.searches));
+        const result = await readWithRetry(() => resolveTrack(track, client, draft.dest, destination, undefined, draft.searches));
         draft.rows.push({ track, ...result });
         reportProgress(draft, 'matching', draft.dest, draft.rows.length, draft.total);
         if (draft.rows.length % searchBatchSize === 0) saveDraft(draft);
@@ -444,6 +444,7 @@ function startSync(pair, retryMisses = false) {
         const searchCache = new Map();
         const queued = new Map();
         const destinationTracks = [...tracks[dest]];
+        const destination = indexDestination(destinationTracks);
         const client = api(dest, pair.demo);
         let unreadSearches = 0;
         let unverifiedWrites = 0;
@@ -491,6 +492,7 @@ function startSync(pair, retryMisses = false) {
               report.added[dest]++;
               memoFor(pair, source, item.track, id);
               destinationTracks.push(item.match);
+              destination.add(item.match);
             }
           }
           queued.clear();
@@ -503,7 +505,7 @@ function startSync(pair, retryMisses = false) {
             const resolver = pair.misses[source][track.id] ? { search: async () => [] } : client;
             let result;
             try {
-              result = await resolveTrack(track, resolver, dest, destinationTracks, match?.id, resolver === client ? searchCache : new Map());
+              result = await resolveTrack(track, resolver, dest, destination, match?.id, resolver === client ? searchCache : new Map());
             } catch (error) {
               const badSearch = /^(Spotify не (открыл поиск|показал результаты поиска)|В результатах поиска Spotify не удалось прочитать)/;
               if (client === webSpotify.provider && badSearch.test(error.message)) {

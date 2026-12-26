@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import { primeSearches, resolveTrack } from '../lib/operations.mjs';
+import { indexDestination, primeSearches, resolveTrack } from '../lib/operations.mjs';
 import { makeProvider } from '../lib/providers.mjs';
 
 test('one YouTube search resolves clear matches across tracks and leaves ambiguous tracks for individual search', async t => {
@@ -37,13 +37,32 @@ test('one YouTube search resolves clear matches across tracks and leaves ambiguo
 
   const client = makeProvider('youtube', () => ({ accessToken: 'test', expiresAt: Date.now() + 60_000 }));
   const cache = new Map();
-  assert.equal(await primeSearches(source, client, 'youtube', [], cache), 2);
+  const destination = indexDestination([]);
+  assert.equal(await primeSearches(source, client, 'youtube', destination, cache), 2);
   assert.deepEqual(queries, ['First Light Example Band|Second Song Another Band|Unclear Song Third Band']);
 
   const [first, second, third] = await Promise.all(source.slice(0, 3)
-    .map(track => resolveTrack(track, client, 'youtube', [], undefined, cache)));
+    .map(track => resolveTrack(track, client, 'youtube', destination, undefined, cache)));
   assert.equal(first.match.id, 'first');
   assert.deepEqual(second.options.map(item => item.id), ['second']);
   assert.equal(third.match.id, 'ambiguous2');
   assert.deepEqual(queries.slice(1), ['Unclear Song Third Band']);
+});
+
+test('destination lookup preserves match priority and sees tracks added during sync', async () => {
+  const song = { title: 'Example', artist: 'Artist', duration: 180_000 };
+  const sameTitle = { ...song, id: 'remix', title: 'Example (Remix)' };
+  const video = { id: 'video', title: 'Artist — Example', artist: 'Video channel', alternative: song };
+  const known = { id: 'known', title: 'A different title', artist: 'Artist', isrc: 'TEST12345678' };
+  const destination = indexDestination([sameTitle, video, known]);
+  const resolve = (track, memo) => resolveTrack(track, {
+    search: async () => assert.fail('Unexpected remote search'),
+  }, 'youtube', destination, memo, new Map());
+
+  assert.equal((await resolve(song, known.id)).match.id, video.id);
+  assert.equal((await resolve({ ...song, ids: { youtube: known.id } })).match.id, known.id);
+  assert.equal((await resolve({ title: 'Another listing', artist: 'Artist', isrc: 'test12345678' })).match.id, known.id);
+  const added = { id: 'added', title: 'New track', artist: 'Artist', duration: 200_000 };
+  destination.add(added);
+  assert.equal((await resolve({ ...added, title: '  new   track  ', duration: 240_000 })).match.id, added.id);
 });
