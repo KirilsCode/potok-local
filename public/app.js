@@ -144,7 +144,7 @@ async function refreshRecent() {
 function services(field, entries) {
   return `<div class="services">${Object.entries(entries).map(([id,name]) =>
     `<button class="provider ${id}" type="button" data-action="service" data-field="${field}" data-id="${id}">
-    <span class="source-mark" aria-hidden="true"></span><span class="source-copy"><strong>${name}</strong><small>${id === 'csv' ? 'Выбрать файл' : id === 'apple' ? 'По ссылке' : hasAccount(id) ? esc(state.status.accounts[id].name) : 'Подключить'}</small></span><span class="source-chevron" aria-hidden="true"></span></button>`).join('')}</div>`;
+    <span class="source-mark" aria-hidden="true">${id === 'csv' ? '' : `<img src="/service-${id}.png" width="32" height="32" alt="">`}</span><span class="source-copy"><strong>${name}</strong><small>${id === 'csv' ? 'Выбрать файл' : id === 'apple' ? 'По ссылке' : hasAccount(id) ? esc(state.status.accounts[id].name) : 'Подключить'}</small></span><span class="source-chevron" aria-hidden="true"></span></button>`).join('')}</div>`;
 }
 function transferPage() {
   if (state.drafts.transfer) return `<div id="draft-slot">${draftView('transfer')}</div>`;

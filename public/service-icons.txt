@@ -1,0 +1,4 @@
+Original service icons downloaded from official assets.
+Spotify: https://open.spotifycdn.com/cdn/images/favicon32.b64ecc03.png
+YouTube Music: https://www.gstatic.com/youtube/media/ytm/images/applauncher/music_icon_144x144.png
+Apple Music: https://music.apple.com/assets/favicon/favicon-180.png

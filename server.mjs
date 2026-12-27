@@ -619,6 +619,9 @@ setInterval(runScheduled, 15_000).unref();
 
 const staticFiles = {
   '/language.js': ['public/language.js', 'text/javascript; charset=utf-8'],
+  '/service-spotify.png': ['public/service-spotify.png', 'image/png'],
+  '/service-youtube.png': ['public/service-youtube.png', 'image/png'],
+  '/service-apple.png': ['public/service-apple.png', 'image/png'],
   '/theme.js': ['public/theme.js', 'text/javascript; charset=utf-8'],
   '/en.html': ['public/index.en.html', 'text/html; charset=utf-8'],
   '/app.en.js': ['public/app.en.js', 'text/javascript; charset=utf-8'],

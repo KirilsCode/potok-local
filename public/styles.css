@@ -331,9 +331,9 @@ dialog::backdrop { background: #000a; }
 .provider:hover { background: var(--raised); }
 .provider:focus-visible { outline-offset: -3px; }
 .source-mark { display: grid; width: 40px; height: 40px; place-items: center; border: 1px solid var(--border); border-radius: var(--control-radius); font: 600 12px ui-monospace, Menlo, Consolas, monospace; color: var(--accent); background: var(--raised); }
-.provider.spotify .source-mark::before { content: 'SP'; }
-.provider.youtube .source-mark::before { content: 'YT'; }
-.provider.apple .source-mark::before { content: 'AM'; }
+
+
+
 .provider.csv .source-mark::before { content: 'CSV'; }
 .source-copy { display: grid; gap: 4px; min-width: 0; }
 .source-copy strong { font-size: 17px; font-weight: 600; }
@@ -411,3 +411,6 @@ dialog:has(.compare) { width:min(820px,calc(100% - 24px)); }
   .steps { gap: 4px; }
   .steps li { font-size: 12px; }
 }
+
+.source-mark:has(img) { background: transparent; border: 0; }
+.source-mark img { display: block; width: 32px; height: 32px; object-fit: contain; }
