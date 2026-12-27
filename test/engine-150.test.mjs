@@ -108,6 +108,20 @@ test('an original recording cannot verify an alternate version with a different 
   });
 });
 
+test('a changed ID can confirm a collaboration only with matching credits and close duration', () => {
+  const pick = { title: 'Song (feat. Guest A & Guest B)', artist: 'Lead', album: 'Release', duration: 240_000 };
+  const observed = { id: 'listed', title: 'Song', artist: 'Lead; Guest A; Guest B', album: 'Release', duration: 241_000 };
+  const selections = new Map([['selected', pick]]);
+  assert.deepEqual(reconcileSelections(selections, [observed, observed]), {
+    missing: [], alternatives: { selected: 'listed' },
+  });
+  for (const rows of [[{ ...observed, duration: 250_000 }], [{ ...observed, duration: 0 }],
+    [{ ...observed, album: 'Different release' }], [{ ...observed, artist: 'Lead; Guest B' }],
+    [{ ...observed, title: 'Song (Remix)' }], [observed, { ...observed, id: 'also-listed' }]]) {
+    assert.deepEqual(reconcileSelections(selections, rows), { missing: ['selected'], alternatives: {} });
+  }
+});
+
 test('interrupted drafts recover from their saved phase without repeating uncertain writes', async t => {
   const dir = await mkdtemp(join(tmpdir(), 'potok-retry-'));
   const previous = process.env.POTOK_DATA_DIR;

@@ -302,16 +302,16 @@ function guidesPage() {
   const guides = [
     ['install', 'Install and get started', `
       <h3 id="mac">Mac with Apple Silicon</h3>
-      <ol><li><a href="https://github.com/KirilsCode/potok-local/releases/download/v1.9.5/Potok-Mac-arm64.zip">Download the Mac archive</a> and unpack it.</li>
+      <ol><li><a href="https://github.com/KirilsCode/potok-local/releases/download/v1.9.6/Potok-Mac-arm64.zip">Download the Mac archive</a> and unpack it.</li>
       <li>Quit the previous version if it is open. Move the Potok app to Applications and open it.</li></ol>
       <h3 id="win">Windows x64</h3>
-      <ol><li><a href="https://github.com/KirilsCode/potok-local/releases/download/v1.9.5/Potok-Windows-x64.zip">Download the Windows archive</a> and choose Extract All.</li>
+      <ol><li><a href="https://github.com/KirilsCode/potok-local/releases/download/v1.9.6/Potok-Windows-x64.zip">Download the Windows archive</a> and choose Extract All.</li>
       <li>Run <code>Potok.exe</code> from the extracted folder. Keep the other files alongside it.</li></ol>
       <h3>First launch</h3>
       <p>Select Menu → Demo to <a href="#guides/transfer">try a transfer</a> without signing in. For your own playlists, open Menu → Accounts.</p>
       <aside>Apple has not notarized the Mac build. The Windows archive passed integrity checks. Running it on Windows still needs verification.</aside>`],
     ['chrome', 'Chrome extension', `
-      <ol><li>In the desktop menu, choose Potok → Show Chrome extension folder. For a standalone install, download and extract the <a href="https://github.com/KirilsCode/potok-local/releases/download/v1.9.5/Potok-Chrome.zip">extension archive</a>.</li>
+      <ol><li>In the desktop menu, choose Potok → Show Chrome extension folder. For a standalone install, download and extract the <a href="https://github.com/KirilsCode/potok-local/releases/download/v1.9.6/Potok-Chrome.zip">extension archive</a>.</li>
       <li>Open <code>chrome://extensions</code> in Chrome and turn on Developer mode.</li>
       <li>Select Load unpacked. Pick the folder containing <code>manifest.json</code>.</li>
       <li>Make sure the extension is enabled. If there is an older copy, disable it and pair the new one with Potok.</li></ol>
@@ -354,7 +354,7 @@ function guidesPage() {
     ['transfer', 'Transfer and review matches', `
       <ol><li>Open Transfer and pick Spotify, YouTube Music, Apple Music or CSV.</li><li>Select the source. In the destination step, choose a service and an existing playlist, or name a new playlist. You can also download the source list as CSV.</li><li>Select Review matches. Choose Review one by one or turn on Unresolved first.</li><li>Compare the artist, album, duration and version. Refine the search or paste a track link. If the right recording is unavailable, choose Skip and continue.</li><li>Select Transfer selected. Open the destination playlist and compare it with Potok’s result.</li></ol>
       <h3>Return to your draft</h3><p>Back to setup saves your decisions. Back to transfer opens the same draft. Changing the playlist starts a separate review.</p>
-      <h3>Check a partial transfer</h3><p>Open the transfer in History and select Check again. Potok reads the destination without writing. You can then review unconfirmed tracks and apply only that selection. History and reports are available for 14 days.</p>`],
+      <h3>Check a partial transfer</h3><p>Open the transfer in History and select Check playlist. Potok reads the destination without writing. Then review any unconfirmed tracks and select Apply decisions. History and reports are available for 14 days.</p>`],
     ['csv', 'CSV import and export', `
       <h3>Save a playlist</h3><p>Open Menu → CSV import and export. Under Export, select a service and playlist, then choose Download CSV. If YouTube Music returns only part of the list, Potok shows how many tracks are available and lets you download them separately.</p>
       <h3>Import a playlist</h3><p>Under Import, choose a CSV up to 4 MB, a service and a destination. Use a Potok export or a UTF-8 CSV with <code>title</code> and <code>artist</code> columns. Select Review matches.</p>
@@ -573,7 +573,7 @@ function candidateList(row,index,options) {
   return options.map((t,n) => {
     const reason = reasons[matchReason(row.source, t)];
     return `<div class="match-row ${selected===t.id?'picked':''}"><div><small>${n+1} · ${reason ? reason + ' · ' : ''}${selected===t.id?'Current selection':'Option'}</small>${recording(t,row.source)}</div>
-    <button type="button" class="btn secondary" data-action="choose" data-index="${index}" data-id="${esc(t.id)}">${selected===t.id?'Confirm':'Choose'}</button></div>`;
+    <button type="button" class="btn secondary" data-action="choose" data-index="${index}" data-id="${esc(t.id)}">${selected===t.id?(state.drafts[state.page].status === 'partial' ? 'Keep selection' : 'Confirm'):'Choose'}</button></div>`;
   }).join('') || '<p class="meta">No options. Clarify your request or insert a link to the track.</p>';
 }
 function remainingResults(page) {
@@ -903,6 +903,7 @@ async function action(button) {
   const { action, id } = button.dataset;
   if (action === 'finish-result') {
     const page = state.page;
+    if (state.drafts[page]?.status !== 'done') return;
     delete state.drafts[page];
     delete state.savedPreview[page];
     delete state.reviews[page];
@@ -934,8 +935,8 @@ async function action(button) {
     await watchDraft(page);
     const current = state.drafts[page];
     if (!current) return;
-    reviewState(page).reviewed = new Set(verify ? retry.filter(i=>current.outcomes?.[i]==='unverified') : []);
-    if (!verify) state.choices[page] = current.choices || {};
+    reviewState(page).reviewed = new Set(retry.filter(i => current.outcomes?.[i] === 'unverified'));
+    if (!verify && current.status !== 'applying') state.choices[page] = current.choices || state.choices[page];
     savePreview(page);
     updateDraft(page);
     return;
@@ -1011,6 +1012,9 @@ async function action(button) {
     savePreview(page);
     updateDraft(page);
     if (queue) nextReview(); else modal.close();
+    if (!modal.open && state.drafts[page].status === 'partial') {
+      main.querySelector('[data-action="retry-result"]')?.focus();
+    }
     return;
   }
   if (action === 'back-step') {

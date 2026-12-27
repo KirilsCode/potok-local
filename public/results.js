@@ -21,13 +21,15 @@ export function transferResults(draft, review, choices, {esc, external, trackCel
   if (review.sorted) visible.sort((a,b)=>keys.indexOf(a.status)-keys.indexOf(b.status));
   return `<section class="panel stack result-panel">
     <div class="panel-heading"><div><h2>${draft.status==='done'?t('Перенос завершён','Transfer complete'):t('Перенос завершён частично','Transfer partially complete')}</h2>${route}</div>
-    ${button('finish-result',t('Готово','Finish'),true)}</div>
+    ${draft.status==='done' ? button('finish-result',t('Готово','Finish'),true) : ''}</div>
     <div class="report-links report-actions">${link ? external(link,t('Открыть плейлист','Open playlist')) : ''}
     ${['json','csv','md'].map(format => `<button type="button" class="btn secondary" data-action="download-report" data-id="${format}">${t('Отчёт','Report')} ${format.toUpperCase()}</button>`).join('')}${csvLink}</div>
-    ${pending ? `<p class="meta">${t('Не удалось подтвердить','Could not verify')} · ${pending}. ${t('Сначала проверьте список без повторной записи.','Check again before adding any tracks.')}</p>
-      <div class="report-links">${button('verify-result',t('Проверить ещё раз','Check again'))}
+    ${pending ? `<p class="meta" role="status">${t('Не удалось подтвердить','Could not verify')} · ${pending}. ${selected.size
+      ? t('Выбор сохранён. Чтобы повторить запись или применить пропуски, нажмите «Применить решения».','Choices saved. Select “Apply decisions” to retry adding tracks or apply skips.')
+      : t('Проверьте, появились ли треки в плейлисте. Эта проверка ничего не добавляет.','Check whether the tracks appeared in the playlist. This check adds nothing.')}</p>
+      <div class="report-links">${button('verify-result',t('Проверить плейлист','Check playlist'),!selected.size)}
       ${(['unverified', 'writeError', 'all'].includes(filter) && selected.size < pending ? button('review-result',t('Разобрать по одному','Review one by one')) : '')}
-      ${selected.size ? button('retry-result',t('Применить выбор','Apply selection')+' · '+selected.size,true):''}</div>` : ''}
+      ${selected.size ? button('retry-result',t('Применить решения','Apply decisions')+' · '+selected.size,true):''}</div>` : ''}
     ${!connectionLink && draft.error && !['Не все треки подтверждены. Проверьте отчёт.', 'Some tracks could not be verified. Check the report.'].includes(draft.error) ? '<p class="meta">'+esc(draft.error)+'</p>':''}
     ${connectionLink}
     <div class="report-links">${keys.map(key=>`<button type="button" class="btn secondary" data-action="result-filter" data-id="${key}" aria-pressed="${filter===key}">${esc(label(key))} · ${key==='all'?items.length:counts[key]}</button>`).join('')}</div>

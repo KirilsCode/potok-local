@@ -302,16 +302,16 @@ function guidesPage() {
   const guides = [
     ['install', 'Установка и первый запуск', `
       <h3 id="mac">Mac с Apple Silicon</h3>
-      <ol><li><a href="https://github.com/KirilsCode/potok-local/releases/download/v1.9.5/Potok-Mac-arm64.zip">Скачайте архив для Mac</a> и распакуйте его.</li>
+      <ol><li><a href="https://github.com/KirilsCode/potok-local/releases/download/v1.9.6/Potok-Mac-arm64.zip">Скачайте архив для Mac</a> и распакуйте его.</li>
       <li>Закройте предыдущую версию, если она открыта. Перенесите «Поток.app» в «Программы» и откройте его.</li></ol>
       <h3 id="win">Windows x64</h3>
-      <ol><li><a href="https://github.com/KirilsCode/potok-local/releases/download/v1.9.5/Potok-Windows-x64.zip">Скачайте архив для Windows</a> и выберите «Извлечь всё».</li>
+      <ol><li><a href="https://github.com/KirilsCode/potok-local/releases/download/v1.9.6/Potok-Windows-x64.zip">Скачайте архив для Windows</a> и выберите «Извлечь всё».</li>
       <li>Запустите <code>Potok.exe</code> из распакованной папки. Оставьте остальные файлы рядом.</li></ol>
       <h3>Первый запуск</h3>
       <p>Выберите «Меню → Демо», чтобы попробовать <a href="#guides/transfer">перенос</a> без подключения аккаунтов. Для своих плейлистов откройте «Меню → Аккаунты».</p>
       <aside>Сборка Mac не нотариально заверена Apple. Целостность архива Windows проверена. Запуск на Windows ещё требует проверки.</aside>`],
     ['chrome', 'Расширение Chrome', `
-      <ol><li>В системном меню «Поток» выберите «Папка расширения Chrome». Для отдельной установки скачайте и распакуйте <a href="https://github.com/KirilsCode/potok-local/releases/download/v1.9.5/Potok-Chrome.zip">архив расширения</a>.</li>
+      <ol><li>В системном меню «Поток» выберите «Папка расширения Chrome». Для отдельной установки скачайте и распакуйте <a href="https://github.com/KirilsCode/potok-local/releases/download/v1.9.6/Potok-Chrome.zip">архив расширения</a>.</li>
       <li>Откройте <code>chrome://extensions</code> в Chrome и включите «Режим разработчика».</li>
       <li>Нажмите «Загрузить распакованное расширение». Выберите папку, в которой лежит <code>manifest.json</code>.</li>
       <li>Убедитесь, что расширение включено. Если установлена старая копия, отключите её и заново свяжите расширение с Потоком.</li></ol>
@@ -354,7 +354,7 @@ function guidesPage() {
     ['transfer', 'Перенос и проверка совпадений', `
       <ol><li>Откройте «Перенос» и выберите Spotify, YouTube Music, Apple Music или CSV.</li><li>Укажите источник. На шаге «Куда» выберите сервис и существующий плейлист либо введите название нового. Можно также сразу скачать исходный список в CSV.</li><li>Нажмите «Проверить совпадения». Откройте «Разобрать по одному» или включите «Спорные сначала».</li><li>Сравните исполнителя, альбом, длительность и версию. Можно уточнить поиск или вставить ссылку. Если точной записи нет, нажмите «Пропустить и продолжить».</li><li>Нажмите «Перенести выбранные». Откройте целевой плейлист и сравните его с результатом Потока.</li></ol>
       <h3>Вернуться к черновику</h3><p>«К настройке» сохраняет решения. «Вернуться к переносу» открывает тот же черновик. Если изменить плейлист, новая проверка создаст отдельный черновик.</p>
-      <h3>Проверить частичный результат</h3><p>В «Истории» откройте перенос и нажмите «Проверить ещё раз». Поток перечитает назначение без записи. Затем можно разобрать неподтверждённые строки и применить только этот выбор. История и отчёты доступны 14 дней.</p>`],
+      <h3>Проверить частичный результат</h3><p>В «Истории» откройте перенос и нажмите «Проверить плейлист». Поток перечитает назначение без записи. Затем разберите неподтверждённые строки и нажмите «Применить решения». История и отчёты доступны 14 дней.</p>`],
     ['csv', 'Импорт и экспорт CSV', `
       <h3>Сохранить список</h3><p>Откройте «Меню → Импорт и экспорт CSV». В «Экспорте» выберите сервис и плейлист, затем нажмите «Скачать CSV». Если YouTube Music вернул только часть списка, Поток покажет число доступных треков и даст скачать их отдельно.</p>
       <h3>Загрузить список</h3><p>В разделе «Импорт» выберите CSV до 4 МБ, сервис и назначение. Подойдёт файл из Потока или CSV в UTF-8 со столбцами <code>title</code> и <code>artist</code>. Нажмите «Проверить совпадения».</p>
@@ -573,7 +573,7 @@ function candidateList(row,index,options) {
   return options.map((t,n) => {
     const reason = reasons[matchReason(row.source, t)];
     return `<div class="match-row ${selected===t.id?'picked':''}"><div><small>${n+1} · ${reason ? reason + ' · ' : ''}${selected===t.id?'Текущий выбор':'Вариант'}</small>${recording(t,row.source)}</div>
-    <button type="button" class="btn secondary" data-action="choose" data-index="${index}" data-id="${esc(t.id)}">${selected===t.id?'Подтвердить':'Выбрать'}</button></div>`;
+    <button type="button" class="btn secondary" data-action="choose" data-index="${index}" data-id="${esc(t.id)}">${selected===t.id?(state.drafts[state.page].status === 'partial' ? 'Оставить' : 'Подтвердить'):'Выбрать'}</button></div>`;
   }).join('') || '<p class="meta">Нет вариантов. Уточните запрос или вставьте ссылку на трек.</p>';
 }
 function remainingResults(page) {
@@ -903,6 +903,7 @@ async function action(button) {
   const { action, id } = button.dataset;
   if (action === 'finish-result') {
     const page = state.page;
+    if (state.drafts[page]?.status !== 'done') return;
     delete state.drafts[page];
     delete state.savedPreview[page];
     delete state.reviews[page];
@@ -934,8 +935,8 @@ async function action(button) {
     await watchDraft(page);
     const current = state.drafts[page];
     if (!current) return;
-    reviewState(page).reviewed = new Set(verify ? retry.filter(i=>current.outcomes?.[i]==='unverified') : []);
-    if (!verify) state.choices[page] = current.choices || {};
+    reviewState(page).reviewed = new Set(retry.filter(i => current.outcomes?.[i] === 'unverified'));
+    if (!verify && current.status !== 'applying') state.choices[page] = current.choices || state.choices[page];
     savePreview(page);
     updateDraft(page);
     return;
@@ -1011,6 +1012,9 @@ async function action(button) {
     savePreview(page);
     updateDraft(page);
     if (queue) nextReview(); else modal.close();
+    if (!modal.open && state.drafts[page].status === 'partial') {
+      main.querySelector('[data-action="retry-result"]')?.focus();
+    }
     return;
   }
   if (action === 'back-step') {

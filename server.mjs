@@ -619,6 +619,7 @@ setInterval(runScheduled, 15_000).unref();
 
 const staticFiles = {
   '/language.js': ['public/language.js', 'text/javascript; charset=utf-8'],
+  '/theme.js': ['public/theme.js', 'text/javascript; charset=utf-8'],
   '/en.html': ['public/index.en.html', 'text/html; charset=utf-8'],
   '/app.en.js': ['public/app.en.js', 'text/javascript; charset=utf-8'],
   '/': ['public/index.html', 'text/html; charset=utf-8'],
