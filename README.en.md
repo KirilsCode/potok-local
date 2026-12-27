@@ -2,13 +2,13 @@
 
 Move playlists between Spotify and YouTube Music. Import public Apple Music playlists by link or upload a CSV.
 
-[Русский](README.md) · [Website](https://kirilscode.github.io/potok-local/en/) · [What’s new in 1.9.7](https://github.com/KirilsCode/potok-local/releases/tag/v1.9.7)
+[Русский](README.md) · [Website](https://kirilscode.github.io/potok-local/en/) · [What’s new in 1.9.8](https://github.com/KirilsCode/potok-local/releases/tag/v1.9.8)
 
 ## Install
 
-- On an Apple Silicon Mac, download the [macOS archive](https://github.com/KirilsCode/potok-local/releases/download/v1.9.7/Potok-Mac-arm64.zip), unpack it and move Potok to Applications.
-- On Windows x64, download the [Windows archive](https://github.com/KirilsCode/potok-local/releases/download/v1.9.7/Potok-Windows-x64.zip), extract the whole folder and run `Potok.exe`.
-- For Spotify Free, set up the [Chrome extension](https://kirilscode.github.io/potok-local/en/chrome.html). The [extension ZIP](https://github.com/KirilsCode/potok-local/releases/download/v1.9.7/Potok-Chrome.zip) is available for a standalone install.
+- On an Apple Silicon Mac, download the [macOS archive](https://github.com/KirilsCode/potok-local/releases/download/v1.9.8/Potok-Mac-arm64.zip), unpack it and move Potok to Applications.
+- On Windows x64, download the [Windows archive](https://github.com/KirilsCode/potok-local/releases/download/v1.9.8/Potok-Windows-x64.zip), extract the whole folder and run `Potok.exe`.
+- For Spotify Free, set up the [Chrome extension](https://kirilscode.github.io/potok-local/en/chrome.html). The [extension ZIP](https://github.com/KirilsCode/potok-local/releases/download/v1.9.8/Potok-Chrome.zip) is available for a standalone install.
 
 Apple has not notarized the Mac build. The Windows archive passed integrity checks. Running it on Windows still needs verification. [Installation guide](https://kirilscode.github.io/potok-local/en/install.html)
 
