@@ -2,13 +2,13 @@
 
 Перенос плейлистов между Spotify и YouTube Music. Можно импортировать публичный плейлист Apple Music по ссылке или загрузить CSV.
 
-[English](README.en.md) · [Сайт](https://kirilscode.github.io/potok-local/) · [Что нового в 1.9.4](https://github.com/KirilsCode/potok-local/releases/tag/v1.9.4)
+[English](README.en.md) · [Сайт](https://kirilscode.github.io/potok-local/) · [Что нового в 1.9.5](https://github.com/KirilsCode/potok-local/releases/tag/v1.9.5)
 
 ## Установка
 
-- На Mac с Apple Silicon скачайте [архив для macOS](https://github.com/KirilsCode/potok-local/releases/download/v1.9.4/Potok-Mac-arm64.zip), распакуйте его и перенесите «Поток.app» в «Программы».
-- На Windows x64 скачайте [архив для Windows](https://github.com/KirilsCode/potok-local/releases/download/v1.9.4/Potok-Windows-x64.zip), извлеките всю папку и запустите `Potok.exe`.
-- Для Spotify Free подключите [расширение Chrome](https://kirilscode.github.io/potok-local/chrome.html). Для отдельной установки скачайте [ZIP расширения](https://github.com/KirilsCode/potok-local/releases/download/v1.9.4/Potok-Chrome.zip).
+- На Mac с Apple Silicon скачайте [архив для macOS](https://github.com/KirilsCode/potok-local/releases/download/v1.9.5/Potok-Mac-arm64.zip), распакуйте его и перенесите «Поток.app» в «Программы».
+- На Windows x64 скачайте [архив для Windows](https://github.com/KirilsCode/potok-local/releases/download/v1.9.5/Potok-Windows-x64.zip), извлеките всю папку и запустите `Potok.exe`.
+- Для Spotify Free подключите [расширение Chrome](https://kirilscode.github.io/potok-local/chrome.html). Для отдельной установки скачайте [ZIP расширения](https://github.com/KirilsCode/potok-local/releases/download/v1.9.5/Potok-Chrome.zip).
 
 Сборка Mac не нотариально заверена Apple. Проверена целостность архива для Windows. Запуск на Windows ещё требует проверки. [Подробная установка](https://kirilscode.github.io/potok-local/install.html)
 
