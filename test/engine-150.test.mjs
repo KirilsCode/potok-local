@@ -121,6 +121,9 @@ test('interrupted drafts recover from their saved phase without repeating uncert
   const unseen = { id: 'YT000000001', title: 'Intro', artist: 'The xx' };
   const unapproved = { id: 'YT000000002', title: 'Nightcall', artist: 'Kavinsky' };
   const manual = { ...known, id: 'manual-cover', artist: 'Another artist' };
+  const collaboration = { title: 'Collaboration', artist: 'Lead; Guest A; Guest B', duration: 180_000 };
+  const release = { id: 'release', title: 'Collaboration (feat. Guest A & Guest B)', artist: 'Lead', duration: 181_000 };
+  const collaborationRow = { track: collaboration, match: null, options: [release], status: 'review' };
   const rows = [known, unseen].map(track => ({ track, match: track, options: [track], status: 'matched' }));
   const saved = { demo: true, source: 'csv', dest: 'youtube', expiresAt: Date.now() + 60_000,
     rows, added: 0, total: 2, searches: [] };
@@ -141,6 +144,7 @@ test('interrupted drafts recover from their saved phase without repeating uncert
       manual: { ...saved, id: 'manual', status: 'partial', target: { id: 'dest' },
         rows: [{ track: known, match: known, options: [known, manual], status: 'matched' }],
         total: 1, outcomes: ['unverified'], pendingIds: [manual.id], choices: { 0: manual.id } },
+      cached: { ...saved, id: 'cached', status: 'ready', rows: [collaborationRow, collaborationRow], choices: { 1: null } },
     },
   }));
   let handler;
@@ -172,6 +176,10 @@ test('interrupted drafts recover from their saved phase without repeating uncert
     assert.fail('Transfer did not settle');
   }
   const interrupted = (await request()).draft;
+  const cached = (await request('', undefined, 'cached')).draft;
+  assert.deepEqual(cached.rows.map(row => row.status), ['matched', 'review']);
+  assert.equal(cached.rows[0].match.id, release.id);
+  assert.deepEqual(cached.choices, { 1: null });
   assert.equal(interrupted.status, 'partial');
   assert.equal(interrupted.events.at(-1).status, 'interrupted');
   const creating = (await request('', undefined, 'creating')).draft;

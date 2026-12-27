@@ -105,3 +105,29 @@ test('collaborations match title credits and artist sets without substituting a 
     assert.equal(rankCandidates(original, [different]).match, null);
   }
 });
+
+test('The album track matches automatically with two guests joined by an ampersand', () => {
+  const source = { title: 'In the Distance', artist: 'Lead Artist; Guest Artist One; møons',
+    artists: ['Lead Artist', 'Guest Artist One', 'møons'], album: 'In the Distance', duration: 240_000 };
+  const song = { id: 'song', title: 'In the Distance (feat. Guest Artist One & Møons)',
+    artist: 'Lead Artist', album: 'In the Distance', duration: 241_000, officialAudio: true };
+  const video = { ...song, id: 'video', album: '', officialAudio: false };
+  const remix = { ...song, id: 'remix', title: song.title + ' (Remix)' };
+  const radioEdit = { ...song, id: 'radio', title: song.title + ' (Radio Edit)' };
+  const incomplete = { ...song, id: 'incomplete', title: 'In the Distance (feat. Guest Artist One)' };
+  const otherGuest = { ...song, id: 'different', title: 'In the Distance (feat. Guest Artist One & Other Artist)' };
+
+  assert.equal(matchReason(source, song), 'credits');
+  assert.equal(rankCandidates(source, [video, remix, song, radioEdit, incomplete, otherGuest], 'youtube').match, song);
+  assert.equal(rankCandidates(source, [remix, radioEdit, incomplete, otherGuest], 'youtube').match, null);
+  assert.equal(rankCandidates(source, [song, { ...song, id: 'another-song' }], 'youtube').match, null);
+  assert.equal(matchReason(source, { ...song, duration: 260_000 }), null);
+});
+
+test('a guest name containing an ampersand can still match as a single artist', () => {
+  const source = { title: 'Song', artist: 'Lead; Guest & The Band' };
+  const target = { title: 'Song (feat. Guest & The Band)', artist: 'Lead' };
+  assert.equal(matchReason(source, target), 'credits');
+  assert.equal(matchReason({ title: 'Song', artist: 'Lead; Guest; The Band' },
+    { title: 'Song', artist: 'Lead; Guest & The Band' }), null);
+});

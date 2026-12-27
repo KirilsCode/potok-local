@@ -5,7 +5,7 @@ import { randomUUID } from 'node:crypto';
 import { mkdirSync, readFileSync, renameSync, writeFileSync } from 'node:fs';
 import { resolve, dirname } from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { AppError, youtubePlaylistId, spotifyId, youtubeId, encodeCsv, other, parseCsv, providers, serviceNames, trackUrl } from './lib/tracks.mjs';
+import { AppError, youtubePlaylistId, spotifyId, youtubeId, encodeCsv, matchReason, other, parseCsv, providers, rankCandidates, serviceNames, trackUrl } from './lib/tracks.mjs';
 import { authorize, configured, exchange, makeProvider } from './lib/providers.mjs';
 import { defaultDemo, demoProvider } from './lib/demo.mjs';
 import { readWithRetry, appendTracks, indexDestination, primeSearches, resolveTrack, summarize, validateName } from './lib/operations.mjs';
@@ -23,6 +23,7 @@ const dataDir = resolve(process.env.POTOK_DATA_DIR || resolve(root, '.data'));
 const dataFile = resolve(dataDir, 'state.json');
 const day = 86_400_000;
 const searchBatchSize = 8;
+const matchingRevision = 1;
 const draftLifetime = 14 * day;
 const hours = [0, 1, 6, 24];
 const intervals = new Map(hours.map(value => [value, value * 3_600_000]));
@@ -51,6 +52,18 @@ for (const saved of Object.values(db.drafts)) {
     draft.error = draft.creationUnconfirmed
       ? 'Проверьте, создался ли плейлист. Начните новый перенос и выберите этот плейлист, если он появился.'
       : 'Работа остановилась при перезапуске. Продолжите с сохранённого места.';
+    db.drafts[draft.id] = { ...draft, searches: saved.searches };
+  } else if (draft.status === 'ready' && !draft.matchingRevision) {
+    // Reuse cached candidates before any writes. Explicit selections still take priority.
+    for (const [index, row] of draft.rows.entries()) {
+      if (row.status !== 'review' || row.match || Object.hasOwn(draft.choices || {}, index) || !row.options.length) continue;
+      const { match } = rankCandidates(row.track, row.options, draft.dest);
+      if (match && matchReason(row.track, match) === 'credits') {
+        row.match = match;
+        row.status = 'matched';
+      }
+    }
+    draft.matchingRevision = matchingRevision;
     db.drafts[draft.id] = { ...draft, searches: saved.searches };
   }
   drafts.set(draft.id, draft);
@@ -925,7 +938,7 @@ const server = createServer(async (request, response) => {
         reject(source === 'csv' && typeof body.csv !== 'string', 'Выберите CSV-файл.');
         reject(source === 'csv' && Buffer.byteLength(body.csv) > 4_000_000, 'Файл слишком большой. Максимум 4 МБ.', 413);
         const name = body.targetId || !body.name && source !== 'csv' ? undefined : validateName(body.name, dest);
-        const draft = { id: randomUUID(), demo, accounts: userIds(), source, dest, name, targetId: body.targetId,
+        const draft = { id: randomUUID(), demo, accounts: userIds(), source, dest, name, targetId: body.targetId, matchingRevision,
           sourceId: body.sourceId, csv: body.csv, rows: [], searches: new Map(), expiresAt: Date.now() + draftLifetime, added: 0 };
         prepareDraft(draft);
         drafts.set(draft.id, draft);
