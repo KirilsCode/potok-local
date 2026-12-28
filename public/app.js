@@ -1136,6 +1136,7 @@ async function action(button) {
   if (action === 'premium') {
     displayModal('Spotify Premium',`<form class="stack" data-form="premium">
       <p>Создайте приложение в ${external('https://developer.spotify.com/dashboard','Spotify Dashboard')}. Укажите Redirect URI</p>
+      <p>Для Personal владельцу приложения нужен Premium. Для Business требуется отдельное одобрение. ${external('https://developer.spotify.com/personal/documentation/web-api/concepts/access-tiers','Уровни доступа')}</p>
       <input readonly aria-label="Redirect URI" value="${location.origin}/auth/spotify/callback">
       <label class="field">Client ID<input name="clientId" autocomplete="off" maxlength="32" pattern="[A-Za-z0-9]{32}" ${state.status.configured.spotify?'placeholder="Из настроек .env"':'required'}></label>
       <div class="form-actions split"><a class="muted-link" href="#guides/premium">Инструкция</a><button class="btn primary">Войти в Spotify</button></div></form>`);

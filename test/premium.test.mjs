@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { authorize, exchange, makeProvider } from '../lib/providers.mjs';
+import { authorize, exchange, makeProvider, spotifyErrorEnglish } from '../lib/providers.mjs';
 import { encodeCsv,parseCsv } from '../lib/tracks.mjs';
 
 test('Premium PKCE login, refresh, playlist pages, CSV and private destination',async t=>{
@@ -49,4 +49,35 @@ test('Premium PKCE login, refresh, playlist pages, CSV and private destination',
   const dest=await api.create('Test');
   await api.add(dest.id,Array(101).fill(track.id),()=>{});
   assert.deepEqual(batches,[100,1]);
+});
+
+test('Spotify PKCE distinguishes permission, rate and quota errors without retrying or echoing credentials', async t => {
+  const origin = 'http://127.0.0.1:4317';
+  let calls, failure;
+  t.mock.method(globalThis, 'fetch', async url => {
+    calls.push(new URL(url).pathname);
+    if (calls.length === 1) return Response.json({ access_token:'private-fixture', expires_in:3600 });
+    return failure.clone();
+  });
+  for (const [status, reason, delay, expected, ru, en] of [
+    [403, 'FORBIDDEN', '', 403, /права аккаунта/, /permissions/],
+    [429, 'RATE_LIMIT', '37', 429, /через 37 с/, /37 seconds/],
+    [429, 'RATE_LIMIT', 'private-fixture', 429, /позже/, /later/],
+    [403, 'QUOTA_EXCEEDED', '', 429, /Квота/, /quota exhausted/],
+    [429, 'QUOTA_EXCEEDED', '37', 429, /Квота/, /quota exhausted/]
+  ]) {
+    calls = [];
+    failure = Response.json({error:{reason, message:'private-fixture'}}, {status, headers:{'Retry-After':delay}});
+    const query = new URL(authorize('spotify',origin,'a'.repeat(32))).searchParams;
+    query.set('code','private-fixture');
+    await assert.rejects(exchange('spotify',origin,query), error => {
+      assert.equal(error.status, expected);
+      assert.match(error.message, ru);
+      const english = spotifyErrorEnglish(error.message);
+      assert.match(english, en);
+      assert.doesNotMatch(error.message + english, /private-fixture|Premium/i);
+      return true;
+    });
+    assert.deepEqual(calls, ['/api/token','/v1/me']);
+  }
 });

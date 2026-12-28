@@ -1136,6 +1136,7 @@ async function action(button) {
   if (action === 'premium') {
     displayModal('Spotify Premium',`<form class="stack" data-form="premium">
       <p>Create an application in ${external('https://developer.spotify.com/dashboard','Spotify Dashboard')}. Specify the Redirect URI</p>
+      <p>Personal requires Premium on the app owner’s account. Business requires separate approval. ${external('https://developer.spotify.com/personal/documentation/web-api/concepts/access-tiers','Access tiers')}</p>
       <input readonly aria-label="Redirect URI" value="${location.origin}/auth/spotify/callback">
       <label class="field">Client ID<input name="clientId" autocomplete="off" maxlength="32" pattern="[A-Za-z0-9]{32}" ${state.status.configured.spotify?'placeholder="From Settings .env"':'required'}></label>
       <div class="form-actions split"><a class="muted-link" href="#guides/premium">Instructions</a><button class="btn primary">Log in to Spotify</button></div></form>`);
@@ -1351,7 +1352,7 @@ async function start() {
   fromHash();
   for (const page of ['transfer', 'csv']) void restorePreview(page);
   if (params.get('notice')) {
-    const message = params.get('notice');
+    const message = params.get('noticeEn') || params.get('notice');
     toast(/[а-яё]/i.test(message) ? (message.endsWith(' подключён.') ? 'Account connected.' : 'Connection failed. Check Accounts and try again.') : message);
     history.replaceState(null, '', modeUrl(false, 'settings'));
   }

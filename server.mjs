@@ -11,7 +11,7 @@ import { mkdirSync, readFileSync, renameSync, writeFileSync } from 'node:fs';
 import { resolve, dirname } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { AppError, youtubePlaylistId, spotifyId, youtubeId, encodeCsv, matchReason, other, parseCsv, providers, rankCandidates, serviceNames, trackUrl } from './lib/tracks.mjs';
-import { authorize, configured, exchange, makeProvider } from './lib/providers.mjs';
+import { spotifyErrorEnglish, authorize, configured, exchange, makeProvider } from './lib/providers.mjs';
 import { defaultDemo, demoProvider } from './lib/demo.mjs';
 import { readWithRetry, appendTracks, indexDestination, primeSearches, resolveTrack, summarize, validateName } from './lib/operations.mjs';
 import { spotifyBrowser } from './lib/spotify-browser.mjs';
@@ -168,7 +168,7 @@ const localizedError = (error, language) =>
     error.startsWith('Spotify не подтвердил запись: ') ? error.replace('Spotify не подтвердил запись: ', 'Spotify could not confirm these additions: ').replace(/ и ещё (\d+)\.$/, ' and $1 more.') :
     /^Получено \d+ из \d+ треков/.test(error) ? error.replace(/Получено (\d+) из (\d+) треков.*/, 'Read $1 of $2 tracks. Retry or export available tracks to CSV.') :
     /^В строке трека №\d+ больше полей/.test(error) ? error.replace(/^В строке трека №(\d+).*$/, 'Track row $1 has more fields than the CSV header. Check delimiters and quotes.') :
-    englishErrors.get(error) ?? (/квот|лимит запросов/i.test(error) ? 'Request limit reached. Try again after the quota resets.'
+    spotifyErrorEnglish(error) ?? englishErrors.get(error) ?? (/квот|лимит запросов/i.test(error) ? 'Request limit reached. Try again after the quota resets.'
       : /сесси|подключите|авторизац/i.test(error) ? 'Check your connection in Accounts and reconnect the service.'
       : /плейлист/i.test(error) ? 'Playlist operation failed. Check access to the playlist and try again.'
       : 'Operation failed. Check your connection and try again.');
@@ -1018,7 +1018,10 @@ const server = createServer(async (request, response) => {
         save();
         message = `${serviceNames[provider]} подключён.`;
       } catch (error) { message = labelError(error); }
-      return send(response, 303, '', 'text/plain', { Location: `/?demo=0&notice=${encodeURIComponent(message)}#settings` });
+      const notice = new URLSearchParams({ demo:'0', notice:message });
+      const english = spotifyErrorEnglish(message);
+      if (english) notice.set('noticeEn', english);
+      return send(response, 303, '', 'text/plain', { Location: `/?${notice}#settings` });
     }
     const json = (body, status = 200) => send(response, status,
       path.startsWith('/api/') && url.searchParams.get('lang') === 'en' ? englishResponse(body, demo) : body);
