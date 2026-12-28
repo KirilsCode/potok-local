@@ -2,7 +2,7 @@ import { draftSchema, upgradeDrafts, validateReview } from './lib/draft-review.m
 import { priorSearches, fillBatch, supportsBatch } from './lib/spotify-search.mjs';
 import { writeCheckpoints } from './lib/write-checkpoint.mjs';
 import { checkpoints } from './lib/checkpoints.mjs';
-import { matchingProgress, timedSearch, resolvePosition, searchQueue, checkStop } from './lib/recovery.mjs';
+import { writingProgress, matchingProgress, timedSearch, resolvePosition, searchQueue, checkStop } from './lib/recovery.mjs';
 import { reconcileSelections, verifyDestination, readPlaylist, snapshotRows, transferReport, diagnosticSummary } from './lib/potok-engine.mjs';
 import { applePlaylist, appleLink } from './lib/apple-music.mjs';
 import { createServer } from 'node:http';
@@ -261,7 +261,8 @@ function visibleDraft(draft) {
     outcomeTimes: draft.outcomeTimes, review: draft.review, reviewGeneration: draft.reviewGeneration ?? 0,
     outcomes: draft.outcomes, hasCsv: Boolean(draft.snapshot), choices: draft.choices,
     id, status, error, source, sourceId: draft.sourceId, sourceName: draft.sourceName, dest, targetId: draft.targetId, name, target, total, added,
-    progress: status === 'preparing' ? matchingProgress(progress, draft.searchStats) : progress,
+    progress: status === 'preparing' ? matchingProgress(progress, draft.searchStats) :
+      status === 'applying' && !draft.stopRequested ? writingProgress(progress) : progress,
     createdAt: draft.expiresAt - draftLifetime, lastReadAt: draft.lastReadAt, canResume: canResumeDraft(draft),
     creationUnconfirmed: draft.creationUnconfirmed, connectionRecovery: connectionRecovery.get(error),
     canUsePartial: status === 'paused' && Boolean(draft.partialSource),
@@ -550,8 +551,13 @@ function applyDraft(draft, changes = {}, retry, verifyOnly = false, recovery = n
         draft.pendingIds = check.missing.filter(id => pending.has(id));
         let checked = 0;
         const offset = checkpoint ? allowed.size - requested.length : 0;
-        const writing = () => reportProgress(draft, 'writing', draft.dest, offset + checked,
-          offset + requested.length, selectedById.get(requested[checked]));
+        const writeStartedAt = Date.now();
+        let accepted = 0;
+        const writing = () => {
+          reportProgress(draft, 'writing', draft.dest, offset + checked,
+            offset + requested.length, selectedById.get(requested[checked]));
+          Object.assign(draft.progress, { writeStartedAt, accepted });
+        };
         const tick = () => { checked++; writing(); };
         const outcomes = missing => transferReport(draft.rows, choices, present, added, missing, draft.total);
         updateOutcomes(draft, outcomes(new Set(check.missing)));
@@ -566,6 +572,7 @@ function applyDraft(draft, changes = {}, retry, verifyOnly = false, recovery = n
             checkStop(draft);
             await appendTracks(client, draft.target.id, existing, requested, id => {
               checkpoint?.received(id);
+              accepted++;
               tick();
               // Account for the entire reply. beforeWrite checks stop before the next batch.
               if (draft.demo) checkStop(draft);

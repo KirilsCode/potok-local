@@ -658,7 +658,10 @@ function draftView(page) {
   const searchInfo = draft.searchStats ? `<p class="meta">Из кеша · ${draft.searchStats.reused} · Результаты пакетного поиска · ${draft.searchStats.network} · Отдельные запросы · ${draft.searchStats.individual}</p>` : '';
   const searchDetails = status === 'ready' && searchInfo
     ? `<details class="search-details"><summary>Подробности поиска</summary>${searchInfo}</details>` : '';
-  const route = `${sourceInfo}${unavailableInfo}${searchDetails ? '' : searchInfo}<p class="meta">${sources[draft.source] || 'CSV'} → ${names[draft.dest]}${draft.target?.id ? " · ID " + esc(draft.target.id) : ""}</p>`;
+  const left = status === 'paused' ? draft.total - rows.length
+    : status === 'preparing' && progress?.phase === 'matching' ? progress.total - progress.done : null;
+  const checked = Number.isSafeInteger(left) && left >= 0 ? `<p class="meta">Проверено · ${draft.total - left} · Осталось проверить · ${left}</p>` : '';
+  const route = `${checked}${sourceInfo}${unavailableInfo}${searchDetails ? '' : searchInfo}<p class="meta">${sources[draft.source] || 'CSV'} → ${names[draft.dest]}${draft.target?.id ? " · ID " + esc(draft.target.id) : ""}</p>`;
   const heading = status === 'partial' ? 'Проверка переноса' : status === 'done' ? 'Перенос завершён' : status === 'applying' ? 'Переносим треки' : 'Проверка совпадений';
   const applying = status === 'applying' || status === 'preparing';
   if (draft.canUsePartial) return `${top}<section class="panel stack"><h2>Неполный плейлист</h2>${route}${notice(error, 'error')}<p>В отчёте сохранится расхождение. Названия недостающих треков сервис не передал.</p><div class="form-actions"><button class="btn secondary" data-action="start-over">Начать с начала</button><button class="btn secondary" data-action="resume-draft">Повторить чтение</button><button class="btn primary" data-action="accept-partial">Продолжить с доступными</button></div></section>`;
@@ -670,8 +673,11 @@ function draftView(page) {
     return `${top}<section class="panel stack"><h2>${heading}</h2>${route}${csvLink}${notice(error, 'error')}<button class="btn secondary" data-action="close-draft">К настройке переноса</button></section>`;
   }
   if (applying) {
-    const pace = !draft.pollFailed && progress?.phase === 'matching' && status === 'preparing'
-      ? `<p class="meta">${progress.perMinute ?? '—'} треков/мин · Осталось ${progress.etaSeconds == null ? '—' : progress.etaSeconds < 60 ? '~' + progress.etaSeconds + ' с' : '~' + Math.ceil(progress.etaSeconds / 60) + ' мин'} · Последний ответ поиска ${progress.lastSearchAt ? new Date(progress.lastSearchAt).toLocaleTimeString() : '—'}</p>` : '';
+    const eta = () => `${progress.etaSeconds == null ? '—' : progress.etaSeconds < 60 ? '~' + progress.etaSeconds + ' с' : '~' + Math.ceil(progress.etaSeconds / 60) + ' мин'}`;
+    const pace = draft.pollFailed ? '' : progress?.phase === 'writing' && progress.remaining != null
+      ? `<p class="meta">Принято за попытку · ${progress.accepted} · Осталось обработать · ${progress.remaining} · До конца записи · ${eta()}</p>`
+      : progress?.phase === 'matching' && status === 'preparing'
+      ? `<p class="meta">${progress.perMinute ?? '—'} треков/мин · Осталось ${eta()} · Последний ответ поиска ${progress.lastSearchAt ? new Date(progress.lastSearchAt).toLocaleTimeString() : '—'}</p>` : '';
     const lastRead = draft.lastReadAt ? `<p class="meta">Последний ответ при чтении плейлиста · ${date(draft.lastReadAt)}</p>` : '';
     const checkpoint = draft.writeProgress;
     const savedAt = checkpoint ? `<p class="meta">Прогресс сохранён · ${date(checkpoint.at)} · Ответов по трекам · ${checkpoint.responded} / ${checkpoint.total}</p>` : '';

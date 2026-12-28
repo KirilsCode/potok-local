@@ -1,7 +1,8 @@
+import { keyFor, priorSearches } from "../lib/spotify-search.mjs";
 import {test} from 'node:test';
 import assert from 'node:assert/strict';
 import {AppError, rankCandidates} from '../lib/tracks.mjs';
-import {matchingProgress, timedSearch, resolvePosition, searchQueue, spotifyFailure, checkStop} from '../lib/recovery.mjs';
+import {writingProgress, matchingProgress, timedSearch, resolvePosition, searchQueue, spotifyFailure, checkStop} from '../lib/recovery.mjs';
 import {resolveTrack,indexDestination} from '../lib/operations.mjs';
 import {formatReport} from '../lib/transfer-report.mjs';
 
@@ -185,4 +186,44 @@ test('matching pace counts finished positions, includes waiting and resets after
   const resumed = { startedAt: time, queued: 6, completed: 0 };
   assert.equal(matchingProgress({ phase: 'matching' }, resumed, time).done, 0);
   assert.equal(matchingProgress({ phase: 'matching' }, resumed, time).etaSeconds, undefined);
+});
+
+test('stop at 200 of 632, then resume only remaining positions with eligible Spotify history', async () => {
+  const tracks = Array.from({length:632}, (_, i) => ({ title:'Fixture '+i, artist:'Artist', position:i+1 }));
+  const draft = { id:'job', tracks, rows:[], dest:'spotify', accounts:{spotify:'owner'}, matchingRevision:3 };
+  const match = track => [{ ...track, id:String(track.position) }];
+  const now = 10 * 86400000;
+  const history = [ {}, { accounts:{spotify:'other'} }, { matchingRevision:2 }, { events:[{at:1}] } ]
+    .map((override,i) => {
+      const track = tracks[200+i];
+      return { ...draft, id:'old'+i, events:[{at:now}], tracks:[track],
+        searches:new Map([[keyFor(track),match(track)]]), ...override };
+    });
+  const calls = [], searches = new Map(), destination = indexDestination([]);
+  const client = { search(track) { calls.push(track.position); return match(track); } };
+  async function run(stopAt) {
+    const cache = priorSearches(draft, history, now);
+    for (const index of searchQueue(draft)) {
+      if (index === stopAt) draft.stopRequested = true;
+      checkStop(draft);
+      draft.rows.push(await resolveTrack(tracks[index], client, 'spotify', destination, undefined, searches, cache));
+    }
+  }
+  await assert.rejects(run(200), e => e.status === 409);
+  assert.equal(draft.rows.length, 200);
+  assert.equal(searchQueue(draft).length, 432);
+  draft.stopRequested = false;
+  await run();
+  assert.deepEqual(calls, tracks.map(t => t.position).filter(n => n !== 201));
+  assert.deepEqual(draft.rows.map(row => row.match.id), tracks.map(t => String(t.position)));
+});
+
+test('write ETA excludes previous attempts, unverified ticks and pause time', () => {
+  const progress = { phase:'writing', writeStartedAt:1000, accepted:0, done:200, total:630 };
+  assert.equal(writingProgress(progress, 11000).etaSeconds, undefined);
+  const batch = { ...progress, accepted:100, done:301 };
+  assert.equal(writingProgress(batch, 1500).etaSeconds, undefined);
+  assert.equal(writingProgress(batch, 11000).etaSeconds, 33);
+  assert.equal(writingProgress({ ...batch, writeStartedAt:601000 }, 611000).etaSeconds, 33);
+  assert.equal(writingProgress({ ...batch, phase:'verifying' }, 611000).etaSeconds, undefined);
 });

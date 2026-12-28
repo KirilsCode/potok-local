@@ -658,7 +658,10 @@ function draftView(page) {
   const searchInfo = draft.searchStats ? `<p class="meta">Cached · ${draft.searchStats.reused} · Batch results · ${draft.searchStats.network} · Single requests · ${draft.searchStats.individual}</p>` : '';
   const searchDetails = status === 'ready' && searchInfo
     ? `<details class="search-details"><summary>Search details</summary>${searchInfo}</details>` : '';
-  const route = `${sourceInfo}${unavailableInfo}${searchDetails ? '' : searchInfo}<p class="meta">${sources[draft.source] || 'CSV'} → ${names[draft.dest]}${draft.target?.id ? " · ID " + esc(draft.target.id) : ""}</p>`;
+  const left = status === 'paused' ? draft.total - rows.length
+    : status === 'preparing' && progress?.phase === 'matching' ? progress.total - progress.done : null;
+  const checked = Number.isSafeInteger(left) && left >= 0 ? `<p class="meta">Checked · ${draft.total - left} · Left to check · ${left}</p>` : '';
+  const route = `${checked}${sourceInfo}${unavailableInfo}${searchDetails ? '' : searchInfo}<p class="meta">${sources[draft.source] || 'CSV'} → ${names[draft.dest]}${draft.target?.id ? " · ID " + esc(draft.target.id) : ""}</p>`;
   const heading = status === 'partial' ? 'Transfer verification' : status === 'done' ? 'Transfer complete' : status === 'applying' ? 'Transferring tracks' : 'Checking matches';
   const applying = status === 'applying' || status === 'preparing';
   if (draft.canUsePartial) return `${top}<section class="panel stack"><h2>Incomplete playlist</h2>${route}${notice(error, 'error')}<p>The report keeps the difference. The service did not supply the missing titles.</p><div class="form-actions"><button class="btn secondary" data-action="start-over">Start over</button><button class="btn secondary" data-action="resume-draft">Retry reading</button><button class="btn primary" data-action="accept-partial">Continue with available tracks</button></div></section>`;
@@ -670,8 +673,11 @@ function draftView(page) {
     return `${top}<section class="panel stack"><h2>${heading}</h2>${route}${csvLink}${notice(error, 'error')}<button class="btn secondary" data-action="close-draft">Back to transfer setup</button></section>`;
   }
   if (applying) {
-    const pace = !draft.pollFailed && progress?.phase === 'matching' && status === 'preparing'
-      ? `<p class="meta">${progress.perMinute ?? '—'} tracks/min · Remaining ${progress.etaSeconds == null ? '—' : progress.etaSeconds < 60 ? '~' + progress.etaSeconds + ' s' : '~' + Math.ceil(progress.etaSeconds / 60) + ' min'} · Last search response ${progress.lastSearchAt ? new Date(progress.lastSearchAt).toLocaleTimeString() : '—'}</p>` : '';
+    const eta = () => `${progress.etaSeconds == null ? '—' : progress.etaSeconds < 60 ? '~' + progress.etaSeconds + ' s' : '~' + Math.ceil(progress.etaSeconds / 60) + ' min'}`;
+    const pace = draft.pollFailed ? '' : progress?.phase === 'writing' && progress.remaining != null
+      ? `<p class="meta">Accepted this attempt · ${progress.accepted} · Left to process · ${progress.remaining} · Write ETA · ${eta()}</p>`
+      : progress?.phase === 'matching' && status === 'preparing'
+      ? `<p class="meta">${progress.perMinute ?? '—'} tracks/min · Remaining ${eta()} · Last search response ${progress.lastSearchAt ? new Date(progress.lastSearchAt).toLocaleTimeString() : '—'}</p>` : '';
     const lastRead = draft.lastReadAt ? `<p class="meta">Last playlist read response · ${date(draft.lastReadAt)}</p>` : '';
     const checkpoint = draft.writeProgress;
     const savedAt = checkpoint ? `<p class="meta">Progress saved · ${date(checkpoint.at)} · Track receipts · ${checkpoint.responded} / ${checkpoint.total}</p>` : '';
