@@ -1,0 +1,44 @@
+"""Wrap the SwiftPM arm64 executable in a local macOS demo bundle."""
+import argparse
+import json
+from pathlib import Path
+import plistlib
+import re
+import shutil
+import struct
+
+parser = argparse.ArgumentParser(description=__doc__)
+parser.add_argument("binary", type=Path)
+parser.add_argument("output_dir", type=Path)
+args = parser.parse_args()
+
+# SwiftPM --arch arm64 produces a thin, little-endian Mach-O executable.
+with args.binary.open("rb") as source:
+    header = source.read(32)
+if len(header) != 32 or struct.unpack_from("<II4xI", header) != (0xFEEDFACF, 0x0100000C, 2):
+    parser.error("Expected a thin arm64 Mach-O executable")
+
+manifest = Path(__file__).resolve().parents[1] / "package.json"
+version = json.loads(manifest.read_text(encoding="utf-8"))["version"]
+if not re.fullmatch(r"[0-9]+\.[0-9]+\.[0-9]+", version):
+    parser.error("Expected a numeric major.minor.patch version")
+
+app = args.output_dir / "Potok Demo.app"
+app.mkdir(parents=True, exist_ok=False)
+contents = app / "Contents"
+executable = contents / "MacOS" / "Potok"
+executable.parent.mkdir(parents=True)
+shutil.copyfile(args.binary, executable)
+executable.chmod(0o755)
+with (contents / "Info.plist").open("wb") as output:
+    plistlib.dump({
+        "CFBundleInfoDictionaryVersion": "6.0",
+        "CFBundleIdentifier": "app.potok.native.demo",
+        "CFBundleName": "Potok Demo",
+        "CFBundleExecutable": executable.name,
+        "CFBundlePackageType": "APPL",
+        "CFBundleShortVersionString": version,
+        "CFBundleVersion": version,
+        "LSMinimumSystemVersion": "13.0",
+    }, output)
+print(app)
