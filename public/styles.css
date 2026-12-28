@@ -26,6 +26,7 @@
   --soft-accent: #9eafbf;
   --radius: 12px;
   --control-radius: 8px;
+  --caption-size: .8125rem;
   --gutter: clamp(16px, 4vw, 40px);
   --workspace: 1040px;
   --wizard-width: 640px;
@@ -125,7 +126,7 @@ form.stack > .notice { margin-bottom: 0; }
 .btn.danger:hover:enabled { background: color-mix(in srgb, var(--error-ink) 80%, var(--text)); }
 .muted-link { width: fit-content; color: var(--muted); font-size: 14px; text-decoration: underline; text-underline-offset: 3px; }
 
-.meta { display: block; color: var(--muted); font-size: 13px; line-height: 1.45; }
+.meta { display: block; color: var(--muted); font-size: var(--caption-size); line-height: 1.45; }
 .description, .empty { color: var(--muted); }
 .notice { padding: 11px 13px; border: 1px solid var(--border); background: var(--raised); color: var(--text); border-radius: var(--control-radius); overflow-wrap: anywhere; }
 .notice.error { border-color: var(--error-border); background: var(--error-bg); color: var(--error-ink); }
@@ -152,7 +153,7 @@ form.stack > .notice { margin-bottom: 0; }
   border: 1px solid var(--border);
   border-radius: var(--control-radius);
   color: var(--muted);
-  font-size: .8125rem;
+  font-size: var(--caption-size);
   font-weight: 600;
   line-height: 1.4;
 }
@@ -269,7 +270,7 @@ dialog::backdrop { background: #000a; }
 .recent-row:hover { background: var(--surface); }
 .recent-row:hover strong { color: var(--accent); }
 .recent-result { display: grid; justify-items: end; gap: 4px; }
-.recent-row .report-link { color: var(--accent); font-weight: 550; font-size: 13px; }
+.recent-row .report-link { color: var(--accent); font-weight: 550; font-size: var(--caption-size); }
 .recent-row:is(:hover, :focus-visible) .report-link { text-decoration: underline; }
 .recent summary { width:fit-content; color:var(--muted); font-size:14px; padding:14px 12px; }
 #draft-slot .heading { display: grid; justify-items: center; justify-content: stretch; gap: 24px; margin-bottom: 24px; text-align: center; }
@@ -280,8 +281,8 @@ dialog::backdrop { background: #000a; }
 .preview-scroll .track-name a { text-decoration: none; }
 .preview-scroll .track-name a:hover { text-decoration:underline; }
 @media (max-width: 820px) {
-  .recent-row { grid-template-columns: minmax(0,1fr) auto; gap:5px; font-size:13px; padding:12px 0; }
-  .recent-row strong { grid-column:1/-1; }
+  .recent-row { grid-template-columns: minmax(0,1fr) auto; gap:5px; font-size:var(--caption-size); padding:12px 0; }
+  .recent-row strong { grid-column: 1 / -1; white-space: normal; overflow-wrap: anywhere; }
   .recent-count { display:none; }
 }
 @media (max-width: 760px) {
