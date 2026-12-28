@@ -80,3 +80,11 @@ test('review rows distinguish automatic and manual choices without color in both
     assert.equal(new Set(symbols).size, states.length);
   }
 });
+
+test('finished and partial reports offer a restart without promising cancellation', () => {
+  for (const [file, label] of [['public/app.js', 'Начать с начала'], ['public/app.en.js', 'Start over']]) {
+    const source = read(file).toString();
+    const report = source.slice(source.indexOf("if (draft.outcomes && (status === 'done'"), source.indexOf(' + transferResults(draft,'));
+    assert.ok(report.includes(`data-action="start-over">${label}</button>`), file);
+  }
+});
