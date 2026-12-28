@@ -65,5 +65,32 @@ test('destination lookup preserves match priority and sees tracks added during s
   assert.equal((await resolve({ title: 'Another listing', artist: 'Artist', isrc: 'test12345678' })).match.id, known.id);
   const added = { id: 'added', title: 'New track', artist: 'Artist', duration: 200_000 };
   destination.add(added);
-  assert.equal((await resolve({ ...added, title: '  new   track  ', duration: 240_000 })).match.id, added.id);
+  assert.equal((await resolve({ ...added, title: '  new   track  ', duration: 212_000 })).match.id, added.id);
+  const direct = { ...added, title: '  new   track  ', duration: 240_000, ids: { youtube: added.id } };
+  assert.equal((await resolve(direct)).match.id, added.id);
 });
+
+for (const change of [{ isrc: 'USABC2400002' }, { explicit: true }, { duration: 192001 }]) {
+  test(`destination metadata cannot bypass review for conflicting ${Object.keys(change)[0]}`, async () => {
+    const source = { title: 'Song', artist: 'Artist', isrc: 'USABC2400001', explicit: false, duration: 180000 };
+    const variant = { ...source, id: 'other', ...change };
+    const correct = { ...source, id: 'correct' };
+    const destination = indexDestination([variant]);
+    const resolve = (track, search) => resolveTrack(track, { search }, 'youtube', destination, undefined, new Map());
+    const review = await resolve(source, async () => [variant]);
+    assert.equal(review.status, 'review');
+    assert.equal(review.match, null);
+    assert.deepEqual(review.options, [variant]);
+    const found = await resolve(source, async () => [variant, correct]);
+    assert.equal(found.status, 'matched');
+    assert.equal(found.match, correct);
+    destination.add(correct);
+    const noSearch = async () => assert.fail('Unexpected remote search');
+    const repeat = await resolve(source, noSearch);
+    assert.equal(repeat.status, 'existing');
+    assert.equal(repeat.match, correct);
+    const direct = await resolve({ ...source, ids: { youtube: variant.id } }, noSearch);
+    assert.equal(direct.status, 'existing');
+    assert.equal(direct.match, variant);
+  });
+}
