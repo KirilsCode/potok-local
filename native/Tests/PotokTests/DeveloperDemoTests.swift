@@ -13,6 +13,9 @@ final class DeveloperDemoTests: XCTestCase {
         var profile: URL?
         var idle = false
         let engine = DemoEngine { config in
+            XCTAssertEqual(config.origin, "http://127.0.0.1:\(port)")
+            XCTAssertTrue(try FileManager.default.contentsOfDirectory(atPath: config.profile.path).isEmpty)
+            XCTAssertEqual(config.environment, ["PORT": String(port), "POTOK_DATA_DIR": config.profile.path])
             profile = config.profile
             return try DemoProcess(developerDemo: config) { idle }
         }

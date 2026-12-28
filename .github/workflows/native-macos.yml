@@ -25,8 +25,23 @@ jobs:
           swift --version
       - name: Build demo
         run: swift build --arch arm64
-      - name: Test native demo
-        run: swift test --arch arm64
+      - uses: actions/setup-node@v6
+        with:
+          node-version: '24'
+          architecture: arm64
+          package-manager-cache: false
+      - name: Test native demo with the checkout engine
+        env:
+          POTOK_TEST_NODE: '1'
+        run: |
+          set -eo pipefail
+          runtime=/opt/homebrew/bin/node
+          if [ ! -e "$runtime" ]; then
+            ln -s "$(command -v node)" "$runtime"
+          fi
+          "$runtime" -e 'console.log(process.version, process.arch); if (process.arch !== "arm64" || parseInt(process.versions.node) < 22) process.exit(1)'
+          swift test --arch arm64 2>&1 | tee "$RUNNER_TEMP/native-tests.log"
+          grep -E 'Test Case .*DeveloperDemoTests testCheckoutDemo.* passed' "$RUNNER_TEMP/native-tests.log"
       - name: Package and verify the extracted demo app
         run: |
           bin="$(swift build --arch arm64 --show-bin-path)"
