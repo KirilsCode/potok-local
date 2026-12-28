@@ -438,3 +438,33 @@ dialog:has(.compare) { width:min(820px,calc(100% - 24px)); }
   .compare .candidates { min-height: 0; overscroll-behavior: contain; }
   .compare :is(.panel-heading,.search-track) { flex: none; }
 }
+
+/* Review keeps the current step visible while leaving room for the tracks. */
+#draft-slot:has([data-action="review-next"]) [data-action="apply-draft"] {
+  background: var(--field);
+  border-color: var(--control-border);
+  color: var(--text);
+}
+#draft-slot:has([data-action="review-next"]) [data-action="apply-draft"]:hover:enabled {
+  background: var(--raised);
+}
+
+@media (min-width: 960px) {
+  main:has(#draft-slot .preview-tools) { padding-top: 20px; }
+  #draft-slot:has(.preview-tools) .heading {
+    grid-template-columns: minmax(0, 1fr) 60%;
+    align-items: center;
+    justify-items: stretch;
+    text-align: left;
+    margin-bottom: 16px;
+  }
+  #draft-slot:has(.preview-tools) h1 { font-size: 1.5rem; }
+  #draft-slot:has(.preview-tools) .steps li {
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    padding-top: 8px;
+    gap: 6px;
+  }
+  #draft-slot .panel:has(.preview-tools) { gap: 10px; padding-block: 18px; }
+}
