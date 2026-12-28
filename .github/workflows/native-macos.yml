@@ -1,6 +1,8 @@
 name: Native macOS arm64
 
 on:
+  push:
+    branches: [native-macos-preview]
   workflow_dispatch:
 
 permissions:
