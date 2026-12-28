@@ -28,7 +28,7 @@ final class DemoReviewModel: ObservableObject {
         phase = .searching
         searchState = .idle
         do {
-            let api = try DemoAPI(port: 4317, transport: transport)
+            let api = try DemoAPI(port: port, transport: transport)
             do {
                 let results = try await api.search(current, at: index, query: query)
                 draft = try await api.snapshot(current.id)
@@ -46,10 +46,14 @@ final class DemoReviewModel: ObservableObject {
     }
 
     private var selection: DemoSelection?
+    private let port: Int
     private let transport: DemoAPI.Transport?
     private var busy = false
 
-    init(transport: DemoAPI.Transport? = nil) { self.transport = transport }
+    init(port: Int = 4317, transport: DemoAPI.Transport? = nil) {
+        self.port = port
+        self.transport = transport
+    }
 
     var canEdit: Bool {
         guard let draft, phase == .ready || phase == .conflict else { return false }
@@ -68,7 +72,7 @@ final class DemoReviewModel: ObservableObject {
             draft = nil
         }
         do {
-            let api = try DemoAPI(port: 4317, transport: transport)
+            let api = try DemoAPI(port: port, transport: transport)
             if let id = draft?.id {
                 draft = try await api.snapshot(id)
             } else {
@@ -96,7 +100,7 @@ final class DemoReviewModel: ObservableObject {
         phase = .saving
         searchState = .idle
         do {
-            let api = try DemoAPI(port: 4317, transport: transport)
+            let api = try DemoAPI(port: port, transport: transport)
             do {
                 current.review = try await api.decide(current, at: index, optionID: optionID)
                 draft = current

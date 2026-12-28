@@ -2,13 +2,62 @@ import SwiftUI
 
 @main
 struct PotokApp: App {
+    #if DEBUG
+    @NSApplicationDelegateAdaptor(DemoAppDelegate.self) private var delegate
+    #endif
     var body: some Scene {
         Window("Potok", id: "playlists") {
+            #if DEBUG
+            if let controller = delegate.checkout {
+                CheckoutSelection(controller: controller)
+            } else {
+                PlaylistSelection()
+            }
+            #else
             PlaylistSelection()
+            #endif
         }
         .defaultSize(width: 560, height: 400)
     }
 }
+
+#if DEBUG
+@MainActor
+private final class DemoAppDelegate: NSObject, NSApplicationDelegate {
+    let checkout = ProcessInfo.processInfo.environment["POTOK_DEMO_CHECKOUT"] == "1"
+        && Bundle.main.bundleURL.pathExtension != "app" ? DemoController.checkout() : nil
+
+    func applicationShouldTerminate(_ sender: NSApplication) -> NSApplication.TerminateReply {
+        guard let checkout, !checkout.canStart else { return .terminateNow }
+        checkout.stop()
+        Task {
+            while checkout.state == .starting || checkout.state == .stopping {
+                try? await Task.sleep(for: .milliseconds(50))
+            }
+            sender.reply(toApplicationShouldTerminate: checkout.canStart)
+        }
+        return .terminateLater
+    }
+}
+
+@MainActor
+private struct CheckoutSelection: View {
+    @ObservedObject var controller: DemoController
+    @Environment(\.locale) private var locale
+
+    var body: some View {
+        VStack(spacing: 0) {
+            DemoControls(controller: controller, russian: locale.language.languageCode?.identifier == "ru")
+                .padding()
+            if controller.state == .ready, let port = controller.port {
+                PlaylistSelection(port: Int(port), transport: controller.send)
+            }
+        }
+        .frame(minWidth: 440, minHeight: 300)
+        .onDisappear { controller.stop() }
+    }
+}
+#endif
 
 struct DemoPlaylist {
     let id: String
@@ -51,7 +100,15 @@ private struct PlaylistSelection: View {
         var revision = 0
     }
     @State private var load = Load()
-    @StateObject private var review = DemoReviewModel()
+    @StateObject private var review: DemoReviewModel
+    private let managedPort: Int?
+    private let transport: DemoAPI.Transport?
+
+    init(port: Int? = nil, transport: DemoAPI.Transport? = nil) {
+        managedPort = port
+        self.transport = transport
+        _review = StateObject(wrappedValue: DemoReviewModel(port: port ?? 4317, transport: transport))
+    }
     @State private var showingReview = false
 
     private var russian: Bool { locale.language.languageCode?.identifier == "ru" }
@@ -59,8 +116,9 @@ private struct PlaylistSelection: View {
     var body: some View {
         Form {
             #if DEBUG
-            if ProcessInfo.processInfo.environment["POTOK_DEMO_LIFECYCLE"] == "1" {
+            if managedPort == nil && ProcessInfo.processInfo.environment["POTOK_DEMO_LIFECYCLE"] == "1" {
                 DemoControls(controller: controller, russian: russian)
+                    .onDisappear { controller.stop() }
             } else {
                 serverControls
             }
@@ -91,16 +149,19 @@ private struct PlaylistSelection: View {
         }
         .onChange(of: russian) { _ in load.revision += 1 }
         .task(id: load) {
-            await library.refresh(port: load.useServer ? 4317 : nil, language: russian ? .ru : .en)
+            await library.refresh(port: managedPort ?? (load.useServer ? 4317 : nil),
+                                  language: russian ? .ru : .en, transport: transport)
         }
         .frame(minWidth: 440, minHeight: 320)
     }
 
     @ViewBuilder
     private var serverControls: some View {
-        Toggle(russian ? "Читать демо с 127.0.0.1:4317" : "Read demo from 127.0.0.1:4317",
+        if managedPort == nil {
+            Toggle(russian ? "Читать демо с 127.0.0.1:4317" : "Read demo from 127.0.0.1:4317",
                isOn: $load.useServer)
-        if load.useServer {
+        }
+        if managedPort != nil || load.useServer {
             if case .loaded(let sp) = library.spotify, !sp.isEmpty,
                case .loaded(let yt) = library.youtube, !yt.isEmpty {
                 Button(russian ? "Проверить совпадения…" : "Review matches…") { showingReview = true }

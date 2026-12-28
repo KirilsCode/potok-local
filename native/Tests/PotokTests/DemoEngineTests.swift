@@ -135,7 +135,7 @@ extension DemoEngineTests {
 
         let failed = DemoController(engine: DemoEngine { _ in throw DemoEngine.Failure.portInUse })
         await failed.start()
-        XCTAssertEqual(failed.state, .error)
+        XCTAssertEqual(failed.state, .portInUse)
         XCTAssertTrue(failed.canStart)
         XCTAssertFalse(failed.canStop)
     }

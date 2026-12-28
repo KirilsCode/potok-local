@@ -4,6 +4,37 @@ import XCTest
 @testable import Potok
 
 final class DeveloperDemoTests: XCTestCase {
+    @MainActor
+    func testCheckoutControllerReviewAndPortConflict() async throws {
+        try XCTSkipUnless(ProcessInfo.processInfo.environment["POTOK_TEST_NODE"] == "1")
+        let owner = DemoController.checkout()
+        let port = try XCTUnwrap(owner.port)
+        let other = DemoController.checkout(port: port)
+        defer { owner.stop(); other.stop() }
+        await owner.start()
+        XCTAssertEqual(owner.state, .ready)
+        await other.start()
+        for _ in 0..<200 where other.state == .stopping {
+            try await Task.sleep(for: .milliseconds(50))
+        }
+        XCTAssertTrue(other.state == .error || other.state == .portInUse)
+        XCTAssertTrue(other.canStart)
+        let library = DemoLibrary()
+        await library.refresh(port: Int(port), language: .en, transport: owner.send)
+        guard case .loaded(let playlists) = library.spotify else { return XCTFail() }
+        XCTAssertFalse(playlists.isEmpty)
+        let model = DemoReviewModel(port: Int(port), transport: owner.send)
+        await model.load(library.selection)
+        XCTAssertEqual(model.phase, .ready)
+        XCTAssertFalse(try XCTUnwrap(model.draft?.rows).isEmpty)
+        owner.stop()
+        for _ in 0..<200 where owner.state == .stopping {
+            try await Task.sleep(for: .milliseconds(50))
+        }
+        XCTAssertEqual(owner.state, .idle)
+        XCTAssertTrue(owner.canStart)
+    }
+
     // From native/ with trusted Homebrew Node 22+ at /opt/homebrew/bin/node:
     // POTOK_TEST_NODE=1 swift test --filter DeveloperDemoTests
     @MainActor

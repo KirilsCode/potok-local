@@ -3,17 +3,42 @@ import SwiftUI
 
 @MainActor
 final class DemoController: ObservableObject {
-    enum State { case idle, starting, ready, error, timeout }
+    enum State { case idle, starting, ready, stopping, error, timeout, portInUse }
     @Published private(set) var state = State.idle
     private let engine: DemoEngine
+    private(set) var port: UInt16?
     private let timeout: Duration
     private var stopRequested = false
-    var canStart: Bool { state != .starting && !engine.hasChild }
-    var canStop: Bool { state != .starting && engine.hasChild }
+    var canStart: Bool { state != .starting && state != .stopping && !engine.hasChild }
+    var canStop: Bool { state != .starting && state != .stopping && engine.hasChild }
 
     init(engine: DemoEngine, timeout: Duration = .seconds(5)) {
         self.engine = engine
         self.timeout = timeout
+    }
+
+    // Isolated checkout only. This controller never submits playlist writes.
+    static func checkout(port: UInt16 = .random(in: 49152...65535)) -> DemoController {
+        let activity = Activity()
+        let controller = DemoController(engine: DemoEngine { config in
+            try DemoProcess(developerDemo: config) { activity.count == 0 }
+        })
+        controller.activity = activity
+        controller.port = port
+        return controller
+    }
+
+    private final class Activity { var count = 0 }
+    private var activity = Activity()
+
+    func send(_ request: URLRequest) async throws -> (Data, Int) {
+        guard state == .ready, engine.isRunning, let port,
+              request.url?.port == Int(port), request.url?.host == "127.0.0.1" else {
+            throw URLError(.cannotConnectToHost)
+        }
+        activity.count += 1
+        defer { activity.count -= 1 }
+        return try await DemoAPI.send(request)
     }
 
     func start() async {
@@ -21,25 +46,61 @@ final class DemoController: ObservableObject {
         stopRequested = false
         state = .starting
         do {
-            try await engine.start(port: 4578, timeout: timeout) { _ in
-                let json = #"{"version":"1","accounts":{"spotify":{"name":"Demo"},"youtube":{"name":"Demo"}}}"#
-                return (Data(json.utf8), 200)
+            if let port {
+                try await engine.start(port: port, timeout: timeout)
+            } else {
+                try await engine.start(port: 4578, timeout: timeout) { _ in
+                    let json = #"{"version":"1","accounts":{"spotify":{"name":"Demo"},"youtube":{"name":"Demo"}}}"#
+                    return (Data(json.utf8), 200)
+                }
             }
             state = .ready
+            if port != nil {
+                Task { [weak self] in
+                    while self?.state == .ready {
+                        if self?.engine.isRunning == false {
+                            self?.finishStop(result: .error)
+                            return
+                        }
+                        try await Task.sleep(for: .milliseconds(500))
+                    }
+                }
+            }
+        } catch DemoEngine.Failure.portInUse {
+            state = .portInUse
         } catch DemoEngine.Failure.timeout {
             state = .timeout
         } catch {
             state = .error
         }
         if stopRequested { stop() }
+        else if port != nil && state != .ready && engine.hasChild {
+            finishStop(result: state)
+        }
     }
 
     func stop() {
         if state == .starting { stopRequested = true; return }
         guard canStop else { return }
+        if port != nil {
+            finishStop(result: .idle)
+            return
+        }
         do {
             if try engine.stop() { state = .idle }
         } catch {
+            state = .error
+        }
+    }
+    private func finishStop(result: State) {
+        state = .stopping
+        Task {
+            for _ in 0..<150 {
+                do {
+                    if try engine.stop() { state = result; return }
+                    try await Task.sleep(for: .milliseconds(50))
+                } catch { break }
+            }
             state = .error
         }
     }
@@ -63,6 +124,8 @@ struct DemoControls: View {
         switch controller.state {
         case .idle: return russian ? "Остановлен" : "Idle"
         case .starting: return russian ? "Запуск…" : "Starting…"
+        case .stopping: return russian ? "Остановка…" : "Stopping…"
+        case .portInUse: return russian ? "Порт занят" : "Port in use"
         case .ready: return russian ? "Готов" : "Ready"
         case .error: return russian ? "Ошибка" : "Error"
         case .timeout: return russian ? "Время ожидания истекло" : "Timed out"
@@ -70,7 +133,10 @@ struct DemoControls: View {
     }
 
     var body: some View {
-        Section(russian ? "Демо · имитация движка" : "Demo · simulated engine") {
+        let title = controller.port == nil
+            ? (russian ? "Демо · имитация движка" : "Demo · simulated engine")
+            : (russian ? "Демо из исходников · Node 22+" : "Checkout demo · Node 22+")
+        Section(title) {
             Text(status)
             HStack {
                 Button(russian ? "Запустить" : "Start") { Task { await controller.start() } }
@@ -79,7 +145,7 @@ struct DemoControls: View {
                     .disabled(!controller.canStop)
             }
         }
-        .onDisappear { controller.stop() }
+
     }
 }
 #endif

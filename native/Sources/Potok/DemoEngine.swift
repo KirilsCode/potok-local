@@ -30,6 +30,7 @@ final class DemoEngine {
 
     private var owned: (child: DemoChild, profile: URL)?
     var hasChild: Bool { owned != nil }
+    var isRunning: Bool { owned?.child.exited == false }
     private let launch: (DemoLaunch) throws -> DemoChild
 
     init(launch: @escaping (DemoLaunch) throws -> DemoChild) {

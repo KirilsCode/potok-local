@@ -115,7 +115,7 @@ struct DemoAPI {
         return result
     }
 
-    private static func send(_ request: URLRequest) async throws -> (Data, Int) {
+    static func send(_ request: URLRequest) async throws -> (Data, Int) {
         let config = URLSessionConfiguration.ephemeral
         config.httpCookieStorage = nil
         config.urlCredentialStorage = nil
