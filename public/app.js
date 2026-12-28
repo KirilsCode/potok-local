@@ -1101,7 +1101,12 @@ async function action(button) {
     reviewState(page).bulk.delete(i);
     saveDecision(page, i);
     updateDraft(page);
-    if (queue) nextReview(); else modal.close();
+    if (queue) nextReview();
+    else {
+      modal.close();
+      // updateDraft replaced the button that opened the dialog.
+      main.querySelector(`[data-action="compare"][data-id="${i}"]`)?.focus();
+    }
     if (!modal.open && state.drafts[page].status === 'partial') {
       main.querySelector('[data-action="retry-result"]')?.focus();
     }
