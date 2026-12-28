@@ -81,6 +81,7 @@ async function start() {
     ]}
   ]));
   win = new BrowserWindow({width:1060,height:800,minWidth:640,minHeight:580,
+    ...(mac ? { frame:true, titleBarStyle:'default', titleBarOverlay:false } : {}),
     icon:join(process.resourcesPath,'Potok.png'),backgroundColor:'#101014',title:'Поток',show:false,
     webPreferences:{sandbox:true,contextIsolation:true,nodeIntegration:false}});
   const external = raw => {
@@ -98,6 +99,15 @@ async function start() {
     if (new URL(url).origin!==origin) { e.preventDefault(); external(url); }
   });
   win.webContents.on('did-navigate', (_event, url) => setMenu(new URL(url).pathname === '/en.html'));
+  if (mac) {
+    // Only reserve a traffic-light row if the client area starts at the window edge.
+    win.webContents.on('dom-ready', () => {
+      const inset = win.getContentBounds().y - win.getBounds().y;
+      if (inset === 0 && !win.isFullScreen()) {
+        win.webContents.insertCSS('.topbar { padding-block-start: 38px; }').catch(console.error);
+      }
+    });
+  }
   await win.loadURL(origin+'/?demo=0#transfer');
   win.show();
   app.on('window-all-closed',()=>app.quit());
