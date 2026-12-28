@@ -4,6 +4,8 @@
 
 [English](README.en.md) · [Сайт](https://kirilscode.github.io/potok-local/) · [Что нового в 1.9.8](https://github.com/KirilsCode/potok-local/releases/tag/v1.9.8)
 
+[Предварительная сборка 1.9.15 и список изменений](https://github.com/KirilsCode/potok-local/releases/tag/preview-1.9.15)
+
 ## Установка
 
 - На Mac с Apple Silicon скачайте [архив для macOS](https://github.com/KirilsCode/potok-local/releases/download/v1.9.8/Potok-Mac-arm64.zip), распакуйте его и перенесите «Поток.app» в «Программы».

@@ -4,6 +4,8 @@ Move playlists between Spotify and YouTube Music. Import public Apple Music play
 
 [Русский](README.md) · [Website](https://kirilscode.github.io/potok-local/en/) · [What’s new in 1.9.8](https://github.com/KirilsCode/potok-local/releases/tag/v1.9.8)
 
+[1.9.15 preview and release notes](https://github.com/KirilsCode/potok-local/releases/tag/preview-1.9.15)
+
 ## Install
 
 - On an Apple Silicon Mac, download the [macOS archive](https://github.com/KirilsCode/potok-local/releases/download/v1.9.8/Potok-Mac-arm64.zip), unpack it and move Potok to Applications.
