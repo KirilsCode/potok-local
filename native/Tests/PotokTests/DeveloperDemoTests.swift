@@ -37,7 +37,11 @@ final class DeveloperDemoTests: XCTestCase {
                 draft = try await api.snapshot(draft.id)
             }
             XCTAssertEqual(draft.status, "ready")
-            let option = try XCTUnwrap(draft.rows?.first?.options.first?.id)
+            let title = try XCTUnwrap(draft.rows?[1].source.title)
+            let found = try await api.search(draft, at: 0, query: title)
+            let option = try XCTUnwrap(found.first?.id)
+            draft = try await api.snapshot(draft.id)
+            XCTAssertTrue(draft.rows?[0].options.contains { $0.id == option } == true)
             _ = try await api.decide(draft, at: 0, optionID: option)
             do {
                 _ = try await api.decide(draft, at: 0, optionID: nil)

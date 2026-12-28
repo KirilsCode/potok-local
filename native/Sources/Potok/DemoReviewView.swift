@@ -14,11 +14,13 @@ struct DemoReviewView: View {
                 Spacer()
                 Button(russian ? "Обновить" : "Refresh") { Task { await model.load(selection) } }
                     .keyboardShortcut("r")
-                    .disabled(model.phase == .loading || model.phase == .saving)
+                    .disabled(model.phase == .loading || model.phase == .saving || model.phase == .searching)
             }
             switch model.phase {
             case .loading:
                 ProgressView(russian ? "Сопоставление…" : "Matching…")
+            case .searching:
+                ProgressView(russian ? "Поиск…" : "Searching…")
             case .saving:
                 ProgressView(russian ? "Сохранение…" : "Saving…")
             case .failed:
@@ -35,6 +37,9 @@ struct DemoReviewView: View {
                 }
             }
             let rows = model.draft?.rows ?? []
+            if let index = model.searchIndex, rows.indices.contains(index) {
+                searchPanel(index, row: rows[index])
+            }
             List(rows.indices, id: \.self) { index in
                 reviewRow(rows[index], index: index)
             }
@@ -45,13 +50,48 @@ struct DemoReviewView: View {
                 Spacer()
                 Button(russian ? "Закрыть" : "Close") { dismiss() }
                     .keyboardShortcut(.cancelAction)
-                    .disabled(model.phase == .saving)
+                    .disabled(model.phase == .saving || model.phase == .searching)
             }
         }
         .padding()
         .frame(width: 560, height: 410)
-        .interactiveDismissDisabled(model.phase == .saving)
+        .interactiveDismissDisabled(model.phase == .saving || model.phase == .searching)
         .task { await model.load(selection) }
+    }
+
+    @FocusState private var searchFocused: Bool
+
+    private func searchPanel(_ index: Int, row: DemoDraft.Row) -> some View {
+        VStack(alignment: .leading) {
+            Text("\(index + 1). \(label(row.source))").font(.headline).lineLimit(1)
+            HStack {
+                TextField(russian ? "Название или ссылка" : "Title or link", text: $model.query)
+                    .focused($searchFocused)
+                    .onSubmit { Task { await model.search() } }
+                Button(russian ? "Найти" : "Search") { Task { await model.search() } }
+                    .disabled(model.query.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
+                Button(russian ? "Скрыть" : "Hide") { model.openSearch(nil) }
+            }
+            switch model.searchState {
+            case .idle: EmptyView()
+            case .failed: Text(russian ? "Ошибка поиска. Повторите запрос." : "Search failed. Try again.")
+            case .results(let results):
+                if results.isEmpty {
+                    Text(russian ? "Ничего не найдено" : "No results")
+                } else {
+                    Menu(russian ? "Выбрать из найденных (\(results.count))" : "Choose a result (\(results.count))") {
+                        ForEach(results.indices, id: \.self) { i in
+                            if let id = results[i].id, results[i].unavailable != true {
+                                Button(label(results[i])) { Task { await model.decide(index, optionID: id) } }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+        .disabled(!model.canEdit)
+        .id(index)
+        .onAppear { searchFocused = true }
     }
 
     private func status(_ code: String) -> String {
@@ -97,6 +137,9 @@ struct DemoReviewView: View {
                     }
                 }
                 Divider()
+                Button(russian ? "Найти другой трек…" : "Find another track…") {
+                    model.openSearch(index)
+                }
                 Button(russian ? "Пропустить" : "Skip") {
                     Task { await model.decide(index, optionID: nil) }
                 }

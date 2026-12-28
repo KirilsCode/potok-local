@@ -63,6 +63,15 @@ struct DemoAPI {
         return draft
     }
 
+    func search(_ draft: DemoDraft, at index: Int, query: String) async throws -> [DemoDraft.Track] {
+        struct Search: Encodable { let index: Int; let query: String }
+        let text = query.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard draft.rows?.indices.contains(index) == true, (1...500).contains(text.utf16.count)
+        else { throw Failure.invalidDecision }
+        return try await request("drafts/\(draft.id.uuidString.lowercased())/search?",
+                                 body: JSONEncoder().encode(Search(index: index, query: text)))
+    }
+
     private struct Receipt: Decodable { let sequence: Int }
 
     func decide(_ draft: DemoDraft, at index: Int, optionID: String?) async throws -> DemoDraft.Review {

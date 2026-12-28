@@ -60,4 +60,57 @@ final class DemoReviewModelTests: XCTestCase {
         XCTAssertEqual(model.draft?.rows?.compactMap { $0.source.id }, ["A", "B", "A"])
         XCTAssertEqual(model.draft?.review?.choices, ["0": "x", "2": nil])
     }
+
+    @MainActor
+    func testSearchByOriginalPosition() async throws {
+        let id = UUID()
+        let source = DemoDraft.Track(id: "A", title: "One", artist: "P", unavailable: false)
+        let hit = DemoDraft.Track(id: "y", title: "Two", artist: "Q", unavailable: false)
+        var calls = 0
+        let model = DemoReviewModel { request in
+            if request.url?.path.hasSuffix("/search") == true {
+                calls += 1
+                XCTAssertEqual(request.url?.absoluteString,
+                               "http://127.0.0.1:4317/api/drafts/\(id.uuidString.lowercased())/search?demo=1")
+                XCTAssertEqual(request.httpMethod, "POST")
+                let data = try XCTUnwrap(request.httpBody)
+                let body = try XCTUnwrap(JSONSerialization.jsonObject(with: data) as? [String: Any])
+                XCTAssertEqual(body["index"] as? Int, 1)
+                XCTAssertEqual(body["query"] as? String, "Two")
+                switch calls {
+                case 1: return (Data("[]".utf8), 200)
+                case 2: return (Data(), 400)
+                case 3: return (Data(), 409)
+                default: return (try JSONEncoder().encode([hit]), 200)
+                }
+            }
+            let rows = [0, 1].map { i in
+                DemoDraft.Row(source: source, status: "missing", match: nil,
+                              options: i == 1 && calls == 4 ? [hit] : [], error: nil)
+            }
+            let review = DemoDraft.Review(generation: 0, sequence: calls >= 3 ? 2 : 1,
+                                          choices: ["0": nil], reviewed: [], bulk: [])
+            let draft = DemoDraft(id: id, status: "ready", processed: 2, total: 2, error: nil,
+                                  rows: rows, reviewGeneration: 0, review: review)
+            return (try JSONEncoder().encode(draft), request.httpMethod == "POST" ? 202 : 200)
+        }
+        await model.load(DemoSelection())
+        model.openSearch(1)
+        model.query = " Two "
+        await model.search()
+        guard case .results(let empty) = model.searchState, empty.isEmpty else { return XCTFail() }
+        await model.search()
+        guard case .failed = model.searchState else { return XCTFail() }
+        await model.search()
+        XCTAssertEqual(model.phase, .conflict)
+        XCTAssertEqual(model.draft?.review?.sequence, 2)
+        await model.search()
+        guard case .results(let hits) = model.searchState else { return XCTFail() }
+        XCTAssertEqual(hits.first?.id, "y")
+        XCTAssertEqual(model.draft?.rows?.map { $0.options.count }, [0, 1])
+        let next = try XCTUnwrap(model.draft).deciding(at: 1, optionID: "y")
+        XCTAssertEqual(next.choices, ["0": nil, "1": "y"])
+        model.openSearch(0)
+        guard case .idle = model.searchState else { return XCTFail() }
+    }
 }

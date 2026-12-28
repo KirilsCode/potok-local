@@ -2,9 +2,49 @@ import SwiftUI
 
 @MainActor
 final class DemoReviewModel: ObservableObject {
-    enum Phase { case loading, saving, ready, conflict, failed }
+    enum Phase { case loading, saving, searching, ready, conflict, failed }
     @Published private(set) var phase = Phase.loading
     @Published private(set) var draft: DemoDraft?
+    enum Search { case idle, results([DemoDraft.Track]), failed }
+    @Published private(set) var searchState = Search.idle
+    @Published private(set) var searchIndex: Int?
+    @Published var query = "" {
+        didSet { searchState = .idle }
+    }
+
+    func openSearch(_ index: Int?) {
+        guard !busy else { return }
+        searchIndex = index
+        query = ""
+        if let index, let rows = draft?.rows, rows.indices.contains(index) {
+            query = [rows[index].source.title, rows[index].source.artist].joined(separator: " ")
+        }
+    }
+
+    func search() async {
+        guard !busy, canEdit, let index = searchIndex, let current = draft else { return }
+        busy = true
+        defer { busy = false }
+        phase = .searching
+        searchState = .idle
+        do {
+            let api = try DemoAPI(port: 4317, transport: transport)
+            do {
+                let results = try await api.search(current, at: index, query: query)
+                draft = try await api.snapshot(current.id)
+                searchState = .results(results)
+                phase = .ready
+            } catch DemoAPI.Failure.conflict(_) {
+                phase = .loading
+                draft = try await api.snapshot(current.id)
+                phase = .conflict
+            }
+        } catch {
+            searchState = .failed
+            phase = phase == .loading ? .failed : .ready
+        }
+    }
+
     private var selection: DemoSelection?
     private let transport: DemoAPI.Transport?
     private var busy = false
@@ -21,7 +61,9 @@ final class DemoReviewModel: ObservableObject {
         busy = true
         defer { busy = false }
         phase = .loading
+        searchState = .idle
         if input != selection {
+            searchIndex = nil
             selection = input
             draft = nil
         }
@@ -52,6 +94,7 @@ final class DemoReviewModel: ObservableObject {
         busy = true
         defer { busy = false }
         phase = .saving
+        searchState = .idle
         do {
             let api = try DemoAPI(port: 4317, transport: transport)
             do {
