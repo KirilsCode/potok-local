@@ -1,6 +1,8 @@
 name: Native macOS arm64
 
 on:
+  push:
+    branches: [native-macos-preview]
   workflow_dispatch:
 
 permissions:
@@ -23,17 +25,27 @@ jobs:
           swift --version
       - name: Build demo
         run: swift build --arch arm64
-      - name: Test demo selection
+      - name: Test native demo
         run: swift test --arch arm64
-      - name: Verify architecture and preserve executable permissions
+      - name: Package and verify the extracted demo app
         run: |
           bin="$(swift build --arch arm64 --show-bin-path)"
           test -x "$bin/Potok"
           test "$(lipo -archs "$bin/Potok")" = arm64
-          tar -czf Potok-arm64.tar.gz -C "$bin" Potok
+          python3 package_demo.py "$bin/Potok" .
+          zip -qr Potok-Demo-arm64.zip "Potok Demo.app"
+          unzip -q Potok-Demo-arm64.zip -d "$RUNNER_TEMP/verified"
+          contents="$RUNNER_TEMP/verified/Potok Demo.app/Contents"
+          plist="$contents/Info.plist"
+          plutil -lint "$plist"
+          test "$(plutil -extract CFBundleIdentifier raw "$plist")" = app.potok.native.demo
+          test "$(plutil -extract CFBundleExecutable raw "$plist")" = Potok
+          test -x "$contents/MacOS/Potok"
+          test "$(lipo -archs "$contents/MacOS/Potok")" = arm64
+          cmp "$bin/Potok" "$contents/MacOS/Potok"
       - uses: actions/upload-artifact@v4
         with:
-          name: Potok-arm64
-          path: native/Potok-arm64.tar.gz
+          name: Potok-Demo-arm64-artifact
+          path: native/Potok-Demo-arm64.zip
           if-no-files-found: error
           retention-days: 7
