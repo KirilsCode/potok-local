@@ -655,7 +655,7 @@ function draftView(page) {
   const gap = draft.sourceExpected - draft.sourceReceived;
   const sourceInfo = gap > 0 ? `<p class="meta">Received ${draft.sourceReceived} / ${draft.sourceExpected} · Difference ${gap}</p>` : '';
   const unavailableInfo = draft.sourceUnavailable ? `<p class="meta">Unavailable at source · ${draft.sourceUnavailable}</p>` : '';
-  const searchInfo = draft.searchStats ? `<p class="meta">Cached · ${draft.searchStats.reused} · Batch · ${draft.searchStats.network} · Single requests · ${draft.searchStats.individual}</p>` : '';
+  const searchInfo = draft.searchStats ? `<p class="meta">Cached · ${draft.searchStats.reused} · Batch results · ${draft.searchStats.network} · Single requests · ${draft.searchStats.individual}</p>` : '';
   const searchDetails = status === 'ready' && searchInfo
     ? `<details class="search-details"><summary>Search details</summary>${searchInfo}</details>` : '';
   const route = `${sourceInfo}${unavailableInfo}${searchDetails ? '' : searchInfo}<p class="meta">${sources[draft.source] || 'CSV'} → ${names[draft.dest]}${draft.target?.id ? " · ID " + esc(draft.target.id) : ""}</p>`;
@@ -670,13 +670,15 @@ function draftView(page) {
     return `${top}<section class="panel stack"><h2>${heading}</h2>${route}${csvLink}${notice(error, 'error')}<button class="btn secondary" data-action="close-draft">Back to transfer setup</button></section>`;
   }
   if (applying) {
+    const pace = !draft.pollFailed && progress?.phase === 'matching' && status === 'preparing'
+      ? `<p class="meta">${progress.perMinute ?? '—'} tracks/min · Remaining ${progress.etaSeconds == null ? '—' : progress.etaSeconds < 60 ? '~' + progress.etaSeconds + ' s' : '~' + Math.ceil(progress.etaSeconds / 60) + ' min'} · Last search response ${progress.lastSearchAt ? new Date(progress.lastSearchAt).toLocaleTimeString() : '—'}</p>` : '';
     const lastRead = draft.lastReadAt ? `<p class="meta">Last playlist read response · ${date(draft.lastReadAt)}</p>` : '';
     const checkpoint = draft.writeProgress;
     const savedAt = checkpoint ? `<p class="meta">Progress saved · ${date(checkpoint.at)} · Track receipts · ${checkpoint.responded} / ${checkpoint.total}</p>` : '';
     const stopWrite = status === 'applying' ? `<button class="btn primary" data-action="stop-check" ${draft.stopRequested?'disabled':''}>${draft.stopRequested?'Stopping transfer…':'Stop and save'}</button>
       <p class="cancel-note meta" id="cancel-note">Canceling leaves tracks already added in the playlist.</p>` : '';
     const recovery = draft.pollFailed ? `${notice('Could not refresh the transfer status.', 'error')}<button class="btn secondary" data-action="refresh-draft-status">Refresh status</button>` : '';
-    return `${top}<section class="panel stack"><h2>${heading}</h2>${route}${csvLink}${draft.pollFailed ? '' : operationProgress(progress, 'Let’s start the operation')}${lastRead}${savedAt}${recovery}${stopWrite}<button class="btn ${stopWrite ? 'text' : 'secondary'}" ${stopWrite ? 'aria-describedby="cancel-note"' : ''} data-action="start-over">Cancel and start over</button>${status === 'preparing' ? `<button class="btn secondary" data-action="stop-check" ${draft.stopRequested?'disabled':''}>Stop checking</button>` : ''}</section>`;
+    return `${top}<section class="panel stack"><h2>${heading}</h2>${route}${csvLink}${draft.pollFailed ? '' : operationProgress(progress, 'Let’s start the operation')}${pace}${lastRead}${savedAt}${recovery}${stopWrite}<button class="btn ${stopWrite ? 'text' : 'secondary'}" ${stopWrite ? 'aria-describedby="cancel-note"' : ''} data-action="start-over">Cancel and start over</button>${status === 'preparing' ? `<button class="btn secondary" data-action="stop-check" ${draft.stopRequested?'disabled':''}>Stop checking</button>` : ''}</section>`;
   }
   if (draft.outcomes && (status === 'done' || status === 'partial' && draft.outcomes.includes('unverified'))) {
     return top + '<button class="btn secondary" data-action="start-over">Cancel and start over</button>' + transferResults(draft, reviewState(page), choices, {esc, external, trackCell, selectedId, outcomeLabels, csvLink, route, demo:state.demo, connectionLink});

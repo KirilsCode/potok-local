@@ -655,7 +655,7 @@ function draftView(page) {
   const gap = draft.sourceExpected - draft.sourceReceived;
   const sourceInfo = gap > 0 ? `<p class="meta">Получено ${draft.sourceReceived} / ${draft.sourceExpected} · Расхождение ${gap}</p>` : '';
   const unavailableInfo = draft.sourceUnavailable ? `<p class="meta">Недоступно в источнике · ${draft.sourceUnavailable}</p>` : '';
-  const searchInfo = draft.searchStats ? `<p class="meta">Из кеша · ${draft.searchStats.reused} · Пакетный поиск · ${draft.searchStats.network} · Отдельные запросы · ${draft.searchStats.individual}</p>` : '';
+  const searchInfo = draft.searchStats ? `<p class="meta">Из кеша · ${draft.searchStats.reused} · Результаты пакетного поиска · ${draft.searchStats.network} · Отдельные запросы · ${draft.searchStats.individual}</p>` : '';
   const searchDetails = status === 'ready' && searchInfo
     ? `<details class="search-details"><summary>Подробности поиска</summary>${searchInfo}</details>` : '';
   const route = `${sourceInfo}${unavailableInfo}${searchDetails ? '' : searchInfo}<p class="meta">${sources[draft.source] || 'CSV'} → ${names[draft.dest]}${draft.target?.id ? " · ID " + esc(draft.target.id) : ""}</p>`;
@@ -670,13 +670,15 @@ function draftView(page) {
     return `${top}<section class="panel stack"><h2>${heading}</h2>${route}${csvLink}${notice(error, 'error')}<button class="btn secondary" data-action="close-draft">К настройке переноса</button></section>`;
   }
   if (applying) {
+    const pace = !draft.pollFailed && progress?.phase === 'matching' && status === 'preparing'
+      ? `<p class="meta">${progress.perMinute ?? '—'} треков/мин · Осталось ${progress.etaSeconds == null ? '—' : progress.etaSeconds < 60 ? '~' + progress.etaSeconds + ' с' : '~' + Math.ceil(progress.etaSeconds / 60) + ' мин'} · Последний ответ поиска ${progress.lastSearchAt ? new Date(progress.lastSearchAt).toLocaleTimeString() : '—'}</p>` : '';
     const lastRead = draft.lastReadAt ? `<p class="meta">Последний ответ при чтении плейлиста · ${date(draft.lastReadAt)}</p>` : '';
     const checkpoint = draft.writeProgress;
     const savedAt = checkpoint ? `<p class="meta">Прогресс сохранён · ${date(checkpoint.at)} · Ответов по трекам · ${checkpoint.responded} / ${checkpoint.total}</p>` : '';
     const stopWrite = status === 'applying' ? `<button class="btn primary" data-action="stop-check" ${draft.stopRequested?'disabled':''}>${draft.stopRequested?'Останавливаем перенос…':'Остановить и сохранить'}</button>
       <p class="cancel-note meta" id="cancel-note">При отмене уже добавленные треки останутся в плейлисте.</p>` : '';
     const recovery = draft.pollFailed ? `${notice('Не удалось обновить статус переноса.', 'error')}<button class="btn secondary" data-action="refresh-draft-status">Обновить статус</button>` : '';
-    return `${top}<section class="panel stack"><h2>${heading}</h2>${route}${csvLink}${draft.pollFailed ? '' : operationProgress(progress, 'Запускаем операцию')}${lastRead}${savedAt}${recovery}${stopWrite}<button class="btn ${stopWrite ? 'text' : 'secondary'}" ${stopWrite ? 'aria-describedby="cancel-note"' : ''} data-action="start-over">Отменить и начать сначала</button>${status === 'preparing' ? `<button class="btn secondary" data-action="stop-check" ${draft.stopRequested?'disabled':''}>Остановить проверку</button>` : ''}</section>`;
+    return `${top}<section class="panel stack"><h2>${heading}</h2>${route}${csvLink}${draft.pollFailed ? '' : operationProgress(progress, 'Запускаем операцию')}${pace}${lastRead}${savedAt}${recovery}${stopWrite}<button class="btn ${stopWrite ? 'text' : 'secondary'}" ${stopWrite ? 'aria-describedby="cancel-note"' : ''} data-action="start-over">Отменить и начать сначала</button>${status === 'preparing' ? `<button class="btn secondary" data-action="stop-check" ${draft.stopRequested?'disabled':''}>Остановить проверку</button>` : ''}</section>`;
   }
   if (draft.outcomes && (status === 'done' || status === 'partial' && draft.outcomes.includes('unverified'))) {
     return top + '<button class="btn secondary" data-action="start-over">Отменить и начать сначала</button>' + transferResults(draft, reviewState(page), choices, {esc, external, trackCell, selectedId, outcomeLabels, csvLink, route, demo:state.demo, connectionLink});

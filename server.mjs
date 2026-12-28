@@ -2,7 +2,7 @@ import { draftSchema, upgradeDrafts, validateReview } from './lib/draft-review.m
 import { priorSearches, fillBatch, supportsBatch } from './lib/spotify-search.mjs';
 import { writeCheckpoints } from './lib/write-checkpoint.mjs';
 import { checkpoints } from './lib/checkpoints.mjs';
-import { resolvePosition, searchQueue, checkStop } from './lib/recovery.mjs';
+import { matchingProgress, timedSearch, resolvePosition, searchQueue, checkStop } from './lib/recovery.mjs';
 import { reconcileSelections, verifyDestination, readPlaylist, snapshotRows, transferReport, diagnosticSummary } from './lib/potok-engine.mjs';
 import { applePlaylist, appleLink } from './lib/apple-music.mjs';
 import { createServer } from 'node:http';
@@ -260,7 +260,8 @@ function visibleDraft(draft) {
     failedPosition: draft.failedPosition,
     outcomeTimes: draft.outcomeTimes, review: draft.review, reviewGeneration: draft.reviewGeneration ?? 0,
     outcomes: draft.outcomes, hasCsv: Boolean(draft.snapshot), choices: draft.choices,
-    id, status, error, source, sourceId: draft.sourceId, sourceName: draft.sourceName, dest, targetId: draft.targetId, name, target, total, added, progress,
+    id, status, error, source, sourceId: draft.sourceId, sourceName: draft.sourceName, dest, targetId: draft.targetId, name, target, total, added,
+    progress: status === 'preparing' ? matchingProgress(progress, draft.searchStats) : progress,
     createdAt: draft.expiresAt - draftLifetime, lastReadAt: draft.lastReadAt, canResume: canResumeDraft(draft),
     creationUnconfirmed: draft.creationUnconfirmed, connectionRecovery: connectionRecovery.get(error),
     canUsePartial: status === 'paused' && Boolean(draft.partialSource),
@@ -337,17 +338,19 @@ function prepareDraft(draft, retryErrors = false, choices = {}) {
         draft.target = await availablePlaylist(draft.dest, draft.target?.id || draft.targetId, draft.demo, true);
       }
       checkStop(draft);
-      const client = api(draft.dest, draft.demo);
+      const provider = api(draft.dest, draft.demo);
       const destination = indexDestination(draft.target ? await readTracks(draft, draft.dest, draft.target, draft.demo) : []);
       checkStop(draft);
       reportProgress(draft, 'matching', draft.dest, draft.rows.length, draft.total);
-      const browser = client === webSpotify.provider;
+      const browser = provider === webSpotify.provider;
       const cache = browser ? priorSearches(draft,drafts.values()) : undefined;
-      const stats = draft.searchStats = {reused:0,network:0,individual:0,startedAt:Date.now()};
+      const queue = searchQueue(draft, retryErrors, choices);
+      const stats = draft.searchStats = {queued:queue.length,completed:0,reused:0,network:0,individual:0,startedAt:Date.now()};
+      const client = timedSearch(provider, stats);
       let batchEnd=0;
       let batchEnabled=browser && supportsBatch(extensionVersion);
       let failures = 0;
-      for (const index of searchQueue(draft, retryErrors, choices)) {
+      for (const index of queue) {
         checkStop(draft);
         reportProgress(draft, 'matching', draft.dest, index, draft.total, draft.tracks[index]);
         if (batchEnabled && index>=batchEnd) {
@@ -405,6 +408,7 @@ function prepareDraft(draft, retryErrors = false, choices = {}) {
         draft.rows[index] = { track, ...result, searchedAt: Date.now() };
         reportProgress(draft, 'matching', draft.dest, draft.rows.length, draft.total);
         journal.append(draft,index);
+        stats.completed++;
         if (failures >= 3)
           throw new AppError('Поиск не отвечает. Проверьте подключение и повторите ошибки.',503);
       }

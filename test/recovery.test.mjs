@@ -1,7 +1,7 @@
 import {test} from 'node:test';
 import assert from 'node:assert/strict';
 import {AppError, rankCandidates} from '../lib/tracks.mjs';
-import {resolvePosition, searchQueue, spotifyFailure, checkStop} from '../lib/recovery.mjs';
+import {matchingProgress, timedSearch, resolvePosition, searchQueue, spotifyFailure, checkStop} from '../lib/recovery.mjs';
 import {resolveTrack,indexDestination} from '../lib/operations.mjs';
 import {formatReport} from '../lib/transfer-report.mjs';
 
@@ -161,4 +161,28 @@ test('unavailable guest recordings distinguish missing labels from competing edi
     }
   }
   assert.equal((await resolve(null, [near, { ...far, explicit: null }])).match, near);
+});
+
+test('matching pace counts finished positions, includes waiting and resets after pause', async () => {
+  let time = 1000, reply;
+  const stats = { startedAt: time, queued: 8, completed: 0 };
+  const client = timedSearch({ searchBatch: () => new Promise(resolve => { reply = resolve; }) }, stats, () => time);
+  const view = () => matchingProgress({ phase: 'matching', done: 44 }, stats, time);
+  const pending = client.searchBatch(['a', 'b']);
+  time += 10000;
+  assert.equal(view().etaSeconds, undefined);
+  assert.equal(view().lastSearchAt, undefined);
+  reply([[], []]);
+  await pending;
+  assert.equal(view().lastSearchAt, time);
+  assert.equal(view().done, 0);
+  stats.completed = 2;
+  assert.equal(view().perMinute, 12);
+  assert.equal(view().etaSeconds, 30);
+  time += 10000;
+  assert.equal(view().etaSeconds, 60);
+  time += 600000;
+  const resumed = { startedAt: time, queued: 6, completed: 0 };
+  assert.equal(matchingProgress({ phase: 'matching' }, resumed, time).done, 0);
+  assert.equal(matchingProgress({ phase: 'matching' }, resumed, time).etaSeconds, undefined);
 });
