@@ -24,6 +24,32 @@ test('detects partial reads even if only pagination supplies a total',async()=>{
     onProgress(39,625);return rows.slice(0,39);
   }},{count:null},undefined,instant),/39 из 625/);
 });
+test('retry without a page total keeps 619 of 632 partial, including unavailable and repeated positions', async () => {
+  const items = rows.slice(0, 619).map((row, i) => ({
+    ...row, position: i + 1, unavailable: i < 15
+  }));
+  items[50] = { ...items[49], position: 51 };
+  let reads = 0;
+  const client = { async tracks(id, { onProgress }) {
+    reads++;
+    const snapshot = [];
+    for (let i = 0; i < items.length; i += 50) {
+      snapshot.push(...items.slice(i, i + 50));
+      onProgress(snapshot.length, reads === 1 && i === 0 ? 632 : undefined);
+    }
+    return snapshot;
+  } };
+  await assert.rejects(readPlaylist(client, { count: null }, undefined, instant), error => {
+    assert.equal(error.status, 502);
+    const { tracks, expected } = error.partial;
+    assert.equal(expected, 632);
+    assert.equal(expected - tracks.length, 13);
+    assert.equal(tracks.filter(t => t.unavailable).length, 15);
+    assert.deepEqual(tracks, items);
+    return true;
+  });
+  assert.equal(reads, 2);
+});
 test('playlist edits and authentication failures cannot leak partial results',async()=>{
   await assert.rejects(readPlaylist({tracks:async(id,{onProgress})=>{
     onProgress(625,625);return rows;
