@@ -71,8 +71,10 @@ test('empty first launch, linked data and invalid paths cannot erase external fi
 });
 
 test('cleanup failure stops startup and never removes an unexpected directory', t => {
-  const { dir, run } = fixture(t);
-  fs.mkdirSync(join(dir, '.data', 'state.json'), { recursive: true });
-  assert.throws(run, { code: 'EISDIR' });
-  assert.ok(fs.statSync(join(dir, '.data', 'state.json')).isDirectory());
+  const { dir, external, run } = fixture(t);
+  const path = join(dir, '.data', 'state.json');
+  fs.mkdirSync(path, { recursive: true });
+  assert.throws(run, { syscall: 'unlink', path, code: process.platform === 'darwin' ? 'EPERM' : 'EISDIR' });
+  assert.ok(fs.statSync(path).isDirectory());
+  assert.equal(fs.readFileSync(join(external, 'state.json'), 'utf8'), 'keep');
 });

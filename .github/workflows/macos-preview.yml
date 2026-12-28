@@ -4,6 +4,7 @@ on:
   push:
     branches:
       - native-macos-preview
+    # Build Electron only on workflow edits so Swift-only pushes skip packaging.
     paths:
       - .github/workflows/macos-preview.yml
 
