@@ -745,6 +745,13 @@ async function watchDraft(page) {
     discardUnsafeBulk(page);
     updateDraft(page);
   }
+  if (page === 'transfer' && state.page === page && document.activeElement === document.body) {
+    const heading = main.querySelector('#draft-slot h2');
+    if (heading) {
+      heading.tabIndex = -1;
+      heading.focus();
+    }
+  }
   if (['done', 'partial', 'paused'].includes(current.status) && current.target) await refreshPlaylists();
 }
 function displayModal(title, content, headerAction = '') {
@@ -889,7 +896,8 @@ async function submit(form) {
     state.transfer.sourceId = formValues.sourceId;
     if (!state.exportJob?.running) state.exportJob = null;
     state.stage = 'target';
-    return render();
+    render();
+    return main.querySelector('[data-field="dest"], select[name="targetId"]')?.focus();
   }
   if (kind === 'youtube-music') {
     form.elements.copied.value = '';
@@ -1128,7 +1136,9 @@ async function action(button) {
       f.targetName = '';
       f.name = [...f.name].slice(0,id==='spotify'?100:150).join('');
     }
-    return render();
+    render();
+    return main.querySelector(button.dataset.field === 'source'
+      ? '[name="sourceId"]:not([type="hidden"])' : 'select[name="targetId"]')?.focus();
   }
   if (action === 'close-modal') modal.close();
   if (action === 'youtube-link') {
