@@ -4,6 +4,7 @@ import { encodeCsv, matchReason, parseCsv, parseSpotifyArchive, rankCandidates, 
 import { appendTracks, indexDestination, resolveTrack } from '../lib/operations.mjs';
 import { parseSpotifyTrack } from '../lib/parser-spotify.mjs';
 import { parseYouTubeMusicTrack } from '../lib/parser-youtube.mjs';
+import { transferReport, verifyDestination } from '../lib/potok-engine.mjs';
 
 test('CSV preserves IDs and escaped metadata on export and reimport', () => {
   const id = 'sp12345678901234567890';
@@ -150,5 +151,62 @@ test('equally ranked recordings retain search order after duplicate IDs are remo
     const result = rankCandidates(source, [a, { ...a }, b], 'spotify');
     assert.equal(result.match, a);
     assert.deepEqual(result.options, [a, b]);
+  }
+});
+
+test('Spotify → YouTube Music: 622 positions keep order across interruption and replay', async () => {
+  const order = Array.from({ length: 620 }, (_, i) => (i * 17) % 620);
+  order.splice(300, 0, order[1], order[0]);
+  const source = order.map((n, i) => parseSpotifyTrack({
+    type: 'track', id: String(n).padStart(22, '0'), name: 'Song ' + n,
+    artists: [{ name: 'Artist' }], duration_ms: 180000,
+  }, i + 1));
+  const catalog = Array.from({ length: 620 }, (_, n) => parseYouTubeMusicTrack({
+    id: String(n).padStart(11, '0'), title: 'Song ' + n, artist: 'Artist', duration: 180000,
+  }));
+  const destination = [catalog[34], catalog[0]];
+  const expected = order.filter((n, i) => order.indexOf(n) === i && ![0, 34, 51].includes(n));
+  const batches = [];
+  const youtube = {
+    tracks: async () => destination.slice(),
+    search: async track => catalog.filter(item => item.title === track.title && item !== catalog[51]),
+    async add(target, ids, added) {
+      batches.push(ids.length);
+      for (const id of ids) {
+        if (destination.length === 202 && batches.length === 1) throw new Error('interrupted');
+        destination.push(catalog[Number(id)]);
+        added(id);
+      }
+    },
+  };
+  async function run() {
+    const index = indexDestination(destination);
+    const existing = new Set(destination.map(track => track.id));
+    const searches = new Map();
+    const rows = [];
+    for (const track of source) rows.push(await resolveTrack(track, youtube, 'youtube', index, null, searches));
+    const ids = rows.flatMap(row => row.match ? [row.match.id] : []);
+    const added = new Set();
+    await appendTracks(youtube, 'target', destination, ids, id => added.add(id));
+    const check = await verifyDestination(youtube, { id: 'target' }, new Set(ids));
+    assert.deepEqual(check.missing, []);
+    return transferReport(rows, {}, existing, added, new Set(check.missing), source.length);
+  }
+
+  await assert.rejects(run(), /interrupted/);
+  assert.deepEqual(destination.slice(2), expected.slice(0, 200).map(n => catalog[n]));
+  const interrupted = await verifyDestination(youtube, { id: 'target' },
+    expected.map(n => catalog[n].id), undefined, async () => {});
+  assert.deepEqual(interrupted.missing, expected.slice(200).map(n => catalog[n].id));
+  const alreadyPresent = new Set([34, 0, ...expected.slice(0, 200)]);
+  for (const replay of [false, true]) {
+    const report = await run();
+    assert.deepEqual(report, order.map((n, i) => {
+      if (order.indexOf(n) !== i) return 'duplicate';
+      if (n === 51) return 'missing';
+      return replay || alreadyPresent.has(n) ? 'existing' : 'added';
+    }));
+    assert.deepEqual(destination, [34, 0, ...expected].map(n => catalog[n]));
+    assert.deepEqual(batches, [617, 417]);
   }
 });
