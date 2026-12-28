@@ -1,0 +1,43 @@
+name: Package Potok macOS preview
+
+on:
+  push:
+    branches:
+      - macos-preview
+
+permissions:
+  contents: read
+
+jobs:
+  macos-preview:
+    runs-on: macos-15
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '24'
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.13'
+      - run: test "$(uname -m)" = arm64
+      - run: npm test
+      - name: Build and verify macOS archive
+        run: |
+          mkdir -p .build
+          python3 desktop/runtime.py
+          swift desktop/Icon.swift
+          python3 desktop/icon.py
+          python3 desktop/build.py
+          ditto -c -k --sequesterRsrc --keepParent dist/Поток.app dist/Potok-Mac-arm64.zip
+          cd dist
+          unzip -tq Potok-Mac-arm64.zip
+          shasum -a 256 Potok-Mac-arm64.zip > SHA256SUMS-macOS.txt
+      - uses: actions/upload-artifact@v4
+        with:
+          name: Potok-macOS-preview
+          path: |
+            dist/Potok-Mac-arm64.zip
+            dist/SHA256SUMS-macOS.txt
+          if-no-files-found: error
+          retention-days: 7
