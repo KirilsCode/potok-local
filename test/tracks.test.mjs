@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import { encodeCsv, matchReason, parseCsv, parseSpotifyArchive, rankCandidates, youtubeTrack } from '../lib/tracks.mjs';
-import { appendTracks } from '../lib/operations.mjs';
+import { appendTracks, indexDestination, resolveTrack } from '../lib/operations.mjs';
 import { parseSpotifyTrack } from '../lib/parser-spotify.mjs';
 import { parseYouTubeMusicTrack } from '../lib/parser-youtube.mjs';
 
@@ -77,12 +77,22 @@ test('a repeated transfer skips IDs in the destination and duplicates in the inp
   assert.deepEqual(pushed, ['new']);
 });
 
-test('full title and artist resolve a one-second difference even across releases', () => {
+test('full title and artist resolve a one-second difference when ISRC is missing', () => {
   const source = { title:'Song', artist:'Artist', duration:120000, isrc:'A' };
-  const exact = { ...source, id:'exact', duration:121000, artist:'ARTIST', isrc:'B' };
+  const exact = { ...source, id:'exact', duration:121000, artist:'ARTIST', isrc:undefined };
   const wrong = { ...exact, artist:'Other' };
   assert.equal(rankCandidates(source,[wrong,exact],'youtube').match,exact);
   assert.equal(rankCandidates(source,[wrong],'youtube').match,null);
+});
+
+test('conflicting ISRC keeps an otherwise exact search result for manual review', async () => {
+  const source = { title: 'Song', artist: 'Artist', duration: 120000, isrc: 'USABC2400001' };
+  const candidate = { ...source, id: 'other', duration: 121000, isrc: 'USABC2400002' };
+  const client = { search: async () => [candidate] };
+  const result = await resolveTrack(source, client, 'youtube', indexDestination([]), null, new Map());
+  assert.equal(result.status, 'review');
+  assert.equal(result.match, null);
+  assert.deepEqual(result.options, [candidate]);
 });
 
 test('collaborations match title credits and artist sets without substituting a different version', () => {
