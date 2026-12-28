@@ -55,7 +55,15 @@ for (const scenario of ['stop between batches', 'partial batch', 'fresh', 'delay
         if (large) {
           const { progress, writeProgress } = (await request()).body;
           samples.push([progress.phase, progress.done, progress.total, writeProgress.responded]);
-          if (samples.length === 2) await request('/stop', {});
+          if (samples.length === 2) {
+            // The second provider reply is still in flight when the client asks to quit.
+            const stop = await request('/stop', {});
+            assert.equal(stop.status, 202);
+            assert.equal(stop.body.status, 'applying');
+            assert.equal(stop.body.stopRequested, true);
+            assert.equal(isBusy(), true);
+            assert.equal(stop.body.writeProgress.responded, 100);
+          }
         }
         present.push(...JSON.parse(options.body).uris.map(uri => uri.split(':').at(-1)));
         return Response.json({});
@@ -68,7 +76,7 @@ for (const scenario of ['stop between batches', 'partial batch', 'fresh', 'delay
         item: { id, type: 'track', name: id, artists: [{ name: 'Artist' }] }
       })) });
     });
-    let request;
+    let request, isBusy;
     t.mock.method(Server.prototype, 'listen', function (port, host, ready) {
       const handler = this.listeners('request')[0];
       request = (action = '', body) => new Promise(resolve => handler(Object.assign(
@@ -83,7 +91,7 @@ for (const scenario of ['stop between batches', 'partial batch', 'fresh', 'delay
       return this;
     });
     async function restart(n) {
-      await import('../server.mjs?restart=' + encodeURIComponent(scenario) + n);
+      ({ isBusy } = await import('../server.mjs?restart=' + encodeURIComponent(scenario) + n));
       // All provider replies are synchronous promises. Drain the startup job.
       await new Promise(resolve => setImmediate(resolve));
       return request();
@@ -100,6 +108,13 @@ for (const scenario of ['stop between batches', 'partial batch', 'fresh', 'delay
       assert.deepEqual(samples, [['writing', 0, 630, 0], ['writing', 100, 630, 100]]);
       assert.deepEqual(present, ids.slice(0, 201));
       assert.equal(stopped.progress.done, 200);
+      assert.equal(stopped.writeProgress, undefined);
+      assert.equal(isBusy(), false);
+      const reopened = (await restart(2)).body;
+      assert.equal(reopened.status, 'partial');
+      assert.deepEqual(reopened.outcomes, stopped.outcomes);
+      assert.deepEqual(reopened.choices, stopped.choices);
+      assert.deepEqual(present, ids.slice(0, 201));
       const verified = await settle('/verify', {});
       const expected = n => ['existing', ...Array(n).fill('added'), ...Array(630 - n).fill('unverified'), 'skipped'];
       assert.equal(verified.added, 200);
