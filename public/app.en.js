@@ -585,7 +585,7 @@ function previewActions(page, { review, pending, pickable }, status) {
     <button type="button" class="btn secondary" data-action="order-review" aria-pressed="${Boolean(pendingFirst)}">Unresolved first</button>
     ${pickable ? `<button type="button" class="btn secondary" data-action="pick-first">Select matches (${pickable})</button>` : ''}
     ${bulk.size ? '<button type="button" class="btn text" data-action="undo-pick-first">Cancel mass selection</button>' : ''}
-    ${pending > pickable ? `<span class="meta">Need to check manually: ${pending - pickable}</span>` : ''}`;
+    ${pickable > 0 && pending > pickable ? `<span class="meta">Need to check manually: ${pending - pickable}</span>` : ''}`;
 }
 function choiceMeta(row, selectedTrack, explicit) {
   const label = explicit ? (selectedTrack ? 'Selected' : 'Skipped') : rowLabels[row.status];

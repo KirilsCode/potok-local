@@ -585,7 +585,7 @@ function previewActions(page, { review, pending, pickable }, status) {
     <button type="button" class="btn secondary" data-action="order-review" aria-pressed="${Boolean(pendingFirst)}">Спорные сначала</button>
     ${pickable ? `<button type="button" class="btn secondary" data-action="pick-first">Выбрать совпадения (${pickable})</button>` : ''}
     ${bulk.size ? '<button type="button" class="btn text" data-action="undo-pick-first">Отменить массовый выбор</button>' : ''}
-    ${pending > pickable ? `<span class="meta">Нужно проверить вручную: ${pending - pickable}</span>` : ''}`;
+    ${pickable > 0 && pending > pickable ? `<span class="meta">Нужно проверить вручную: ${pending - pickable}</span>` : ''}`;
 }
 function choiceMeta(row, selectedTrack, explicit) {
   const label = explicit ? (selectedTrack ? 'Выбран' : 'Пропущен') : rowLabels[row.status];
