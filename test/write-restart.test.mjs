@@ -1,0 +1,103 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import { Server } from 'node:http';
+import { mkdtempSync, readFileSync, writeFileSync, rmSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { writeCheckpoints } from '../lib/write-checkpoint.mjs';
+
+for (const scenario of ['fresh', 'delayed visibility', 'stopped', 'expired', 'changed account', 'already resumed']) {
+  test('restart after Spotify accepted a write without replying: ' + scenario, async t => {
+    const dir = mkdtempSync(join(tmpdir(), 'potok-restart-'));
+    const previous = process.env.POTOK_DATA_DIR;
+    process.env.POTOK_DATA_DIR = dir;
+    t.after(() => {
+      if (previous === undefined) delete process.env.POTOK_DATA_DIR;
+      else process.env.POTOK_DATA_DIR = previous;
+      rmSync(dir, { recursive: true, force: true });
+    });
+    const ids = ['A'.repeat(22), 'B'.repeat(22)];
+    const rows = ids.map(id => {
+      const track = { id, title: id[0], artist: 'Artist' };
+      return { track, match: track, options: [track], status: 'matched' };
+    });
+    const draft = { id: 'job', demo: false, source: 'csv', dest: 'spotify', accounts: { spotify: 'owner' },
+      status: 'applying', target: { id: 'list' }, targetId: 'list', progress: { phase: 'writing' },
+      expiresAt: Date.now() + 60000, rows, total: 2, added: 0, outcomes: ['unverified', 'unverified'],
+      stopRequested: scenario === 'stopped' };
+    const account = { userId: scenario === 'changed account' ? 'other' : 'owner',
+      accessToken: 'stub', expiresAt: Date.now() + 3600000 };
+    const checkpoint = writeCheckpoints(dir).begin(draft, new Set(ids), scenario === 'already resumed' ? {} : null);
+    writeFileSync(join(dir, 'state.json'), JSON.stringify({ accounts: { spotify: account }, pairs: [], drafts: { job: draft } }));
+    checkpoint.sending([ids[0]]);
+    // The provider accepted A, but the process stopped before received() or a new draft save.
+    const present = [ids[0]];
+    if (scenario === 'expired') {
+      const file = join(dir, 'write-job.json');
+      const saved = JSON.parse(readFileSync(file));
+      saved.at -= 16 * 60000;
+      writeFileSync(file, JSON.stringify(saved));
+    }
+    let delayed = scenario === 'delayed visibility';
+    const calls = [];
+    t.mock.method(globalThis, 'fetch', async (url, options) => {
+      const path = new URL(url).pathname;
+      calls.push([options.method, path]);
+      if (path === '/v1/me/playlists') return Response.json({ items: [
+        { id: 'list', name: 'Test', owner: { id: account.userId }, items: { total: delayed ? 0 : present.length } }
+      ] });
+      assert.equal(path, '/v1/playlists/list/items');
+      if (options.method === 'POST') {
+        present.push(...JSON.parse(options.body).uris.map(uri => uri.split(':').at(-1)));
+        return Response.json({});
+      }
+      if (delayed) {
+        delayed = false;
+        return Response.json({ total: 0, items: [] });
+      }
+      return Response.json({ total: present.length, items: present.map(id => ({
+        item: { id, type: 'track', name: id[0], artists: [{ name: 'Artist' }] }
+      })) });
+    });
+    let request;
+    t.mock.method(Server.prototype, 'listen', function (port, host, ready) {
+      const handler = this.listeners('request')[0];
+      request = () => new Promise(resolve => handler({
+        url: '/api/drafts/job', method: 'GET', headers: { host: host + ':' + port }
+      }, {
+        writeHead(status) { this.status = status; },
+        end(data) { resolve({ status: this.status, body: JSON.parse(data) }); },
+      }));
+      ready();
+      return this;
+    });
+    async function restart(n) {
+      await import('../server.mjs?restart=' + encodeURIComponent(scenario) + n);
+      // All provider replies are synchronous promises. Drain the startup job.
+      await new Promise(resolve => setImmediate(resolve));
+      return request();
+    }
+    const { status, body } = await restart(1);
+    if (scenario !== 'fresh' && scenario !== 'delayed visibility') {
+      assert.deepEqual(calls, []);
+      if (scenario === 'changed account') assert.equal(status, 409);
+      else {
+        assert.equal(body.status, 'partial');
+        assert.ok(body.error);
+      }
+      return;
+    }
+    assert.equal(body.status, 'done', body.error);
+    assert.equal(body.added, 2);
+    assert.deepEqual(body.outcomes, ['added', 'added']);
+    assert.equal(body.events.filter(event => event.status === 'resuming').length, 1);
+    assert.deepEqual(present, ids);
+    assert.deepEqual(calls.filter(([, path]) => path.endsWith('/items')).map(([method]) => method),
+      ['GET', 'POST', 'GET']);
+    calls.length = 0;
+    const again = await restart(2);
+    assert.equal(again.body.status, 'done');
+    assert.deepEqual(again.body.outcomes, body.outcomes);
+    assert.deepEqual(calls, []);
+  });
+}
