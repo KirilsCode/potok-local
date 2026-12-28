@@ -30,11 +30,29 @@ final class DeveloperDemoTests: XCTestCase {
                 let playlists = try await api.playlists(provider)
                 XCTAssertFalse(playlists.isEmpty)
             }
+            var draft = try await api.preview(source: .youtube, sourceId: "yt-night",
+                                              dest: .spotify, targetId: "sp-city")
+            for _ in 0..<100 where draft.status == "preparing" {
+                try await Task.sleep(for: .milliseconds(50))
+                draft = try await api.snapshot(draft.id)
+            }
+            XCTAssertEqual(draft.status, "ready")
+            let option = try XCTUnwrap(draft.rows?.first?.options.first?.id)
+            _ = try await api.decide(draft, at: 0, optionID: option)
+            do {
+                _ = try await api.decide(draft, at: 0, optionID: nil)
+                XCTFail("Stale sequence accepted")
+            } catch DemoAPI.Failure.conflict(_) {}
+            let refreshed = try await api.snapshot(draft.id)
+            XCTAssertEqual(refreshed.review?.choices, ["0": option])
+            _ = try await api.decide(refreshed, at: 1, optionID: nil)
+            let finalDraft = try await api.snapshot(draft.id)
+            XCTAssertEqual(finalDraft.review?.choices, ["0": option, "1": nil])
         } catch {
             failure = error
         }
 
-        // Fresh profile, no schedules or writes, all read-only requests finished.
+        // Fresh profile, no schedules or writes, only demo draft requests, no playlist writes.
         idle = true
         for _ in 0..<100 {
             if try engine.stop() { break }

@@ -21,7 +21,7 @@ struct DemoAPI {
     }
 
     enum Failure: Error, Equatable {
-        case invalidPort, invalidResponse
+        case invalidPort, invalidResponse, invalidDecision, conflict(String?)
         case badRequest(String?), forbidden(String?), http(Int)
         case connection(URLError.Code)
     }
@@ -48,12 +48,45 @@ struct DemoAPI {
 
     private func get<T: Decodable>(provider: Provider?, language: Language) async throws -> T {
         let route = provider.map { "playlists?provider=\($0.rawValue)&" } ?? "status?"
+        return try await request(route, language: language)
+    }
+
+    func preview(source: Provider, sourceId: String, dest: Provider, targetId: String) async throws -> DemoDraft {
+        let body = ["source": source.rawValue, "sourceId": sourceId,
+                    "dest": dest.rawValue, "targetId": targetId]
+        return try await request("drafts?", body: JSONEncoder().encode(body), expected: 202)
+    }
+
+    func snapshot(_ id: UUID) async throws -> DemoDraft {
+        let draft: DemoDraft = try await request("drafts/\(id.uuidString.lowercased())?")
+        guard draft.id == id else { throw Failure.invalidResponse }
+        return draft
+    }
+
+    private struct Receipt: Decodable { let sequence: Int }
+
+    func decide(_ draft: DemoDraft, at index: Int, optionID: String?) async throws -> DemoDraft.Review {
+        let next = try draft.deciding(at: index, optionID: optionID)
+        let receipt: Receipt = try await request("drafts/\(draft.id.uuidString.lowercased())/review?",
+                                                 body: JSONEncoder().encode(next))
+        guard receipt.sequence == next.sequence else { throw Failure.invalidResponse }
+        return next
+    }
+
+    private func request<T: Decodable>(_ route: String, language: Language = .ru,
+                                       body: Data? = nil, expected: Int = 200) async throws -> T {
         let query = language == .en ? "demo=1&lang=en" : "demo=1"
         guard let url = URL(string: "http://127.0.0.1:\(port)/api/\(route)\(query)") else {
             throw Failure.invalidPort
         }
         var request = URLRequest(url: url, timeoutInterval: 5)
-        request.httpMethod = "GET"
+        if let body {
+            request.httpMethod = "POST"
+            request.setValue("application/json", forHTTPHeaderField: "Content-Type")
+            request.httpBody = body
+        } else {
+            request.httpMethod = "GET"
+        }
         let data: Data
         let code: Int
         do {
@@ -67,7 +100,8 @@ struct DemoAPI {
             let message = try? decoder.decode(ErrorBody.self, from: data).error
             throw code == 400 ? Failure.badRequest(message) : Failure.forbidden(message)
         }
-        guard code == 200 else { throw Failure.http(code) }
+        if code == 409 { throw Failure.conflict(try? decoder.decode(ErrorBody.self, from: data).error) }
+        guard code == expected else { throw Failure.http(code) }
         guard let result = try? decoder.decode(T.self, from: data) else { throw Failure.invalidResponse }
         return result
     }
