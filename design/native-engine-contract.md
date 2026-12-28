@@ -56,3 +56,13 @@
 3. После открытия частичного результата выполнить сверку через `/verify`, затем по подтверждению дозаписать недостающие позиции через `/apply` с `retry`. Путь `/resume` относится к подготовке.
 
 Проверка — `node --test --test-name-pattern="stop between batches" test/write-restart.test.mjs`. Заглушка Spotify удерживает второй ответ до запроса остановки. Затем 200 ответов, статус partial, writeProgress снят, isBusy() ложен. Повторная загрузка сервера с тем же временным профилем сохраняет решения без автоматической дозаписи. После сверки добавлены только оставшиеся 430. Из 632 позиций 630 добавлены, одна уже была, одна пропущена. Проверены порядок и отсутствие дублей. Это перезагрузка модуля, без отправки сигнала работающему процессу и без проверки macOS.
+
+## Предпросмотр и ручная сверка в демо
+
+Сверено по `server.mjs` (visibleDraft, prepareDraft, drafts), `lib/operations.mjs`, `lib/recovery.mjs`, `lib/draft-review.mjs`. Только временный профиль на loopback. Каждый путь ниже получает суффикс `?demo=1`. POST передаёт JSON. Отдельных HTTP-маршрутов preview/resolve нет.
+
+- `POST /api/drafts` с `{"source":"youtube","sourceId":"<id>","dest":"spotify","targetId":"<id>"}` → 202 и черновик. Брать ID из списков соответствующих сервисов. Опрос `GET /api/drafts/{id}` до выхода из preparing. Читать id, status, processed, total, counts, progress, error, reviewGeneration, review. При preparing/applying поле rows отсутствует. Проверять error и при ready/paused.
+- `rows[]` содержит source, status, match при наличии и options[]. Статусы строк — existing, matched, review, missing, unavailable, searchFailed. Ключ позиции — пара (draft.id, исходный индекс rows с нуля). ID трека может повторяться. Поле source.row и номер после сортировки для запросов не использовать.
+- При ready/paused/partial доступен `POST /api/drafts/{id}/search` с `{"index":0,"query":"<текст>"}` → массив до 10 треков. Сервер дополняет options по ID, выбор сохраняется отдельно.
+- `POST /api/drafts/{id}/review` в тех же состояниях сохраняет полный снимок, например `{"generation":0,"sequence":1,"choices":{"0":"<id>","1":null},"reviewed":[],"bulk":[],"position":0}` → `{"sequence":1}`. generation брать из reviewGeneration, sequence увеличивать от review.sequence либо нуля. ID только из доступных options данной строки, null — пропуск, отсутствие ключа — нет ручного решения. reviewed и bulk содержат индексы с choices, reviewed сохраняется только для unverified. При 409 перечитать черновик.
+- Приёмка на двух повторениях одного ID — выбрать вариант для первого, пропустить второе, отфильтровать и отсортировать, затем повторить GET и сверить review.choices и исходный порядок. Устаревший sequence и чужой ID должны дать 409 без потери снимка. Не вызывать apply.
