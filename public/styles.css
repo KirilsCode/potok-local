@@ -278,6 +278,9 @@ dialog::backdrop { background: #000a; }
 #draft-slot .panel-heading h2 { margin-bottom:5px; }
 #draft-slot .form-actions { border-top: 1px solid var(--border); padding-top: 18px; }
 .preview-scroll { max-height: min(52vh,580px); }
+@media (min-width: 541px) {
+  #draft-slot .preview-scroll:not(.result-panel *) .tracks-table td { padding-block: 6px; }
+}
 .preview-scroll tbody tr:hover { background: var(--raised); }
 .preview-scroll .track-name a { text-decoration: none; }
 .preview-scroll .track-name a:hover { text-decoration:underline; }
