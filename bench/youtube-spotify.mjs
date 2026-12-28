@@ -78,6 +78,19 @@ async function run(id, history) {
   const recovery = await checkRecovery(draft, cache, client);
   console.log({ id, recovery, calls: measuredCalls, reused: stats.reused, flushes, totalMs: ms(totalMs),
     resolveMs: ms(resolveMs), rankReplayMs: ms(rankReplayMs), journalMs: ms(journalMs), flushMs: ms(flushMs) });
+  // Replay against the populated destination outside the timed cold/warm runs.
+  const existing = draft.rows.map(row => row.match);
+  const populated = indexDestination(existing);
+  const replayedIds = [];
+  for (const track of tracks) {
+    const row = await resolveTrack(track, client, draft.dest, populated, undefined, new Map());
+    assert.equal(row.status, 'existing');
+    replayedIds.push(row.match.id);
+  }
+  assert.deepEqual(replayedIds, expected);
+  await appendTracks(client, 'fixture', existing, replayedIds);
+  assert.equal(calls.add, 1);
+  assert.deepEqual(written, expected);
   return draft;
 }
 
