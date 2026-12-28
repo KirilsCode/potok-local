@@ -5,6 +5,7 @@ on:
     branches:
       - native-macos-preview
     # Build Electron only on workflow edits so Swift-only pushes skip packaging.
+    # Verify the manual Spotify search regression on macOS before packaging.
     paths:
       - .github/workflows/macos-preview.yml
 
