@@ -36,7 +36,7 @@ final class DemoEngine {
     }
 
     func start(port: UInt16, timeout: Duration = .seconds(5),
-               transport: @escaping DemoAPI.Transport) async throws {
+               transport: DemoAPI.Transport? = nil) async throws {
         guard port != 0 else { throw Failure.invalidPort }
         guard timeout > .zero else { throw Failure.timeout }
         guard owned == nil else { throw Failure.alreadyRunning }

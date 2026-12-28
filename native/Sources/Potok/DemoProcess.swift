@@ -9,16 +9,31 @@ final class DemoProcess: DemoChild {
     private(set) var portConflict = false
     var exited: Bool { !process.isRunning }
 
-    // Only the system echo fixture is trusted here. No path or argv from UI.
-    init(config: DemoLaunch, fixtureInput: Pipe, idleConfirmed: @escaping () -> Bool) throws {
+    convenience init(config: DemoLaunch, fixtureInput: Pipe, idleConfirmed: @escaping () -> Bool) throws {
+        try self.init(config: config, executable: URL(fileURLWithPath: "/bin/cat"),
+                      arguments: ["-u"], input: fixtureInput, idleConfirmed: idleConfirmed)
+    }
+
+    #if DEBUG
+    convenience init(developerDemo config: DemoLaunch, idleConfirmed: @escaping () -> Bool) throws {
+        let source = URL(fileURLWithPath: #filePath)
+        let checkout = source.deletingLastPathComponent().appendingPathComponent("../../..").standardizedFileURL
+        let script = checkout.appendingPathComponent("server.mjs")
+        try self.init(config: config, executable: config.executable, arguments: [script.path],
+                      input: FileHandle.nullDevice, idleConfirmed: idleConfirmed)
+    }
+    #endif
+
+    private init(config: DemoLaunch, executable: URL, arguments: [String], input: Any,
+                 idleConfirmed: @escaping () -> Bool) throws {
         self.idleConfirmed = idleConfirmed
         let output = Pipe()
         let errors = Pipe()
-        process.executableURL = URL(fileURLWithPath: "/bin/cat")
-        process.arguments = ["-u"]
+        process.executableURL = executable
+        process.arguments = arguments
         process.currentDirectoryURL = config.profile
         process.environment = config.environment
-        process.standardInput = fixtureInput
+        process.standardInput = input
         process.standardOutput = output
         process.standardError = errors
         try process.run()
