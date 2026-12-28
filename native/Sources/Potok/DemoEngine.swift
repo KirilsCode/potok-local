@@ -29,6 +29,7 @@ final class DemoEngine {
     enum Failure: Error, Equatable { case invalidPort, alreadyRunning, portInUse, exited, timeout }
 
     private var owned: (child: DemoChild, profile: URL)?
+    var hasChild: Bool { owned != nil }
     private let launch: (DemoLaunch) throws -> DemoChild
 
     init(launch: @escaping (DemoLaunch) throws -> DemoChild) {

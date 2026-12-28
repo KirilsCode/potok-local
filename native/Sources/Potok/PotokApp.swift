@@ -43,6 +43,9 @@ struct DemoSelection {
 private struct PlaylistSelection: View {
     @Environment(\.locale) private var locale
     @StateObject private var library = DemoLibrary()
+    #if DEBUG
+    @StateObject private var controller = DemoController(engine: DemoEngine { SimulatedDemoChild($0) })
+    #endif
     private struct Load: Equatable {
         var useServer = false
         var revision = 0
@@ -53,11 +56,15 @@ private struct PlaylistSelection: View {
 
     var body: some View {
         Form {
-            Toggle(russian ? "Читать демо с 127.0.0.1:4317" : "Read demo from 127.0.0.1:4317",
-                   isOn: $load.useServer)
-            if load.useServer {
-                Button(russian ? "Обновить списки" : "Refresh playlists") { load.revision += 1 }
+            #if DEBUG
+            if ProcessInfo.processInfo.environment["POTOK_DEMO_LIFECYCLE"] == "1" {
+                DemoControls(controller: controller, russian: russian)
+            } else {
+                serverControls
             }
+            #else
+            serverControls
+            #endif
             Section {
                 playlistPicker(source: true)
                 playlistPicker(source: false)
@@ -82,6 +89,15 @@ private struct PlaylistSelection: View {
             await library.refresh(port: load.useServer ? 4317 : nil, language: russian ? .ru : .en)
         }
         .frame(minWidth: 440, minHeight: 320)
+    }
+
+    @ViewBuilder
+    private var serverControls: some View {
+        Toggle(russian ? "Читать демо с 127.0.0.1:4317" : "Read demo from 127.0.0.1:4317",
+               isOn: $load.useServer)
+        if load.useServer {
+            Button(russian ? "Обновить списки" : "Refresh playlists") { load.revision += 1 }
+        }
     }
 
     @ViewBuilder

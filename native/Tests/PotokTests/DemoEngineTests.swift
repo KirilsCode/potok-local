@@ -1,3 +1,4 @@
+import Combine
 import Foundation
 import XCTest
 @testable import Potok
@@ -93,3 +94,50 @@ final class DemoEngineTests: XCTestCase {
         XCTAssertTrue(try engine.stop())
     }
 }
+
+#if DEBUG
+extension DemoEngineTests {
+    @MainActor
+    func testDemoControlsRespectOwnershipAndIdleConfirmation() async {
+        let child = FakeChild()
+        let controller = DemoController(engine: DemoEngine { config in
+            child.readyLine = "Поток · \(config.origin)"
+            return child
+        })
+        var states: [DemoController.State] = []
+        let observation = controller.$state.sink { states.append($0) }
+        defer { observation.cancel() }
+        XCTAssertTrue(controller.canStart)
+        XCTAssertFalse(controller.canStop)
+        await controller.start()
+        await controller.start()
+        child.idle = false
+        controller.stop()
+        XCTAssertEqual(child.stops, 0)
+        XCTAssertFalse(controller.canStart)
+        XCTAssertTrue(controller.canStop)
+        child.idle = true
+        controller.stop()
+        XCTAssertEqual(states, [.idle, .starting, .ready, .idle])
+        XCTAssertEqual(child.stops, 1)
+    }
+
+    @MainActor
+    func testDemoControlsTimeoutAndLaunchFailure() async {
+        let child = FakeChild()
+        let controller = DemoController(engine: DemoEngine { _ in child }, timeout: .milliseconds(10))
+        await controller.start()
+        XCTAssertEqual(controller.state, .timeout)
+        XCTAssertFalse(controller.canStart)
+        child.idle = true
+        controller.stop()
+        XCTAssertTrue(controller.canStart)
+
+        let failed = DemoController(engine: DemoEngine { _ in throw DemoEngine.Failure.portInUse })
+        await failed.start()
+        XCTAssertEqual(failed.state, .error)
+        XCTAssertTrue(failed.canStart)
+        XCTAssertFalse(failed.canStop)
+    }
+}
+#endif
