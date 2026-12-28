@@ -2,7 +2,8 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import {readFileSync} from 'node:fs';
 import {runInNewContext} from 'node:vm';
-import {priorSearches,keyFor,fillBatch,supportsBatch} from '../lib/spotify-search.mjs';
+import {spotifyQuery,priorSearches,keyFor,fillBatch,supportsBatch} from '../lib/spotify-search.mjs';
+import {indexDestination, resolveTrack} from "../lib/operations.mjs";
 import {spotifyBrowser} from '../lib/spotify-browser.mjs';
 const a='A'.repeat(22), b='B'.repeat(22);
 const one={title:'One',artist:'Artist',duration:146000};
@@ -66,4 +67,41 @@ test('YouTube Topic suffix does not invalidate the same artist search',()=>{
   const topic={...one,provider:'youtube',artist:'Artist - Topic'};
   assert.equal(keyFor(topic),keyFor(one));
   assert.notEqual(keyFor({...topic,provider:'spotify'}),keyFor(one));
+});
+
+test('632 Spotify positions reuse raw queries across batches but rank each edition separately', async () => {
+  const tracks = Array.from({length:632}, (_,i) => {
+    const n = i % 158, edition = Math.floor(i / 158) % 2;
+    return { title:'Fixture '+n, artist:'Artist', duration:180000 + edition*20000,
+      isrc:'USAAA'+String(n*2+edition).padStart(7,'0'), position:i+1 };
+  });
+  const catalog = new Map();
+  for (const track of tracks.slice(0,316)) {
+    const query = spotifyQuery(track);
+    if (!catalog.has(query)) catalog.set(query, []);
+    catalog.get(query).push({...track, id:track.isrc});
+  }
+  const draft = { id:'new', dest:'spotify', accounts:{spotify:'owner'}, matchingRevision:3 };
+  const raw = track => catalog.get(spotifyQuery(track));
+  for (const [count, expectedCalls] of [[0,20],[80,10],[158,0]]) {
+    const saved = tracks.slice(0,316).filter((_,i) => i%158 < count);
+    const old = {...draft, id:'old', events:[{at:Date.now()}], tracks:saved,
+      searches:new Map(saved.map(track => [keyFor(track),raw(track)]))};
+    const cache = priorSearches(draft,[old]), searches = new Map(), dest = indexDestination([]);
+    const calls = [], ids = [], stats = {network:0,individual:0,reused:0};
+    const client = {
+      async searchBatch(batch) { calls.push(batch.map(spotifyQuery)); return batch.map(raw); },
+      async search(track) { calls.push([spotifyQuery(track)]); return raw(track); }
+    };
+    for (const [i,track] of tracks.entries()) {
+      if (i%8 === 0) await fillBatch(tracks.slice(i,i+8),client,searches,cache,dest,stats);
+      const row = await resolveTrack(track,client,'spotify',dest,undefined,searches,cache,stats);
+      ids.push(row.match?.id);
+    }
+    assert.deepEqual(ids, tracks.map(track => track.isrc));
+    assert.equal(calls.length, expectedCalls);
+    assert.equal(calls.flat().length, 158 - count);
+    assert.equal(new Set(calls.flat()).size, 158 - count);
+    assert.ok([...searches.keys()].every(key => !key.startsWith('query:')));
+  }
 });
