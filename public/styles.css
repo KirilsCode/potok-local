@@ -259,7 +259,9 @@ dialog::backdrop { background: #000a; }
 .recent-row strong { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color:var(--text); font-weight:550; }
 .recent-row:hover { background: var(--surface); }
 .recent-row:hover strong { color: var(--accent); }
-.recent-row .status-chip { justify-self: end; }
+.recent-result { display: grid; justify-items: end; gap: 4px; }
+.recent-row .report-link { color: var(--accent); font-weight: 550; font-size: 13px; }
+.recent-row:is(:hover, :focus-visible) .report-link { text-decoration: underline; }
 .recent summary { width:fit-content; color:var(--muted); font-size:14px; padding:14px 12px; }
 .status-chip { border-radius: 4px; padding: 4px 8px; }
 #draft-slot .heading { display: grid; justify-items: center; justify-content: stretch; gap: 24px; margin-bottom: 24px; text-align: center; }
@@ -373,6 +375,9 @@ dialog::backdrop { background: #000a; }
 .search-track { margin-bottom: 4px; }
 .match-row .btn { flex:none; }
 .compare { gap: 16px; }
+[data-action="choose"] kbd { margin-inline-start: 8px; }
+.cancel-note { border-top: 1px solid var(--border); padding-top: 12px; }
+.cancel-note + .btn { margin-top: -10px; }
 .compare .panel-heading { margin-bottom: 0; }
 .original { padding:16px; background:var(--field); border-radius:var(--control-radius); }
 .original small { color:var(--muted); }

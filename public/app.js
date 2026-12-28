@@ -137,7 +137,8 @@ function recentTransfers() {
   const row = item => `<a class="recent-row" href="/?demo=${Number(state.demo)}&draft=${esc(item.id)}#transfer">
     <strong>${esc(item.name)}${item.unverified ? '<small class="meta">Не подтверждено · '+item.unverified+'</small>' : ''}</strong><span>${sources[item.source] || 'CSV'} → ${names[item.dest]}${item.createdAt ? '<small class="meta">' + date(item.createdAt) + '</small>' : ''}</span>
     <span class="recent-count">${item.status === 'done' ? 'Добавлено ' + item.added : (item.total || 0) + ' в списке'}</span>
-    <span class="status-chip ${item.status === 'done' ? 'green' : 'amber'}">${historyLabels[item.status]}</span></a>`;
+    <span class="recent-result"><span class="status-chip ${item.status === 'done' ? 'green' : 'amber'}">${historyLabels[item.status]}</span>
+      ${item.status === 'done' ? '<span class="report-link">Открыть отчёт <span aria-hidden="true">›</span></span>' : ''}</span></a>`;
   return `<section class="recent"><h2>Последние переносы</h2><div class="report-links">
     <label class="field">Плейлист<input type="search" name="history-query" value="${esc(query)}" placeholder="Поиск по названию"></label>
     ${select('history-order', 'Порядок', options({activity:'По активности', created:'По дате создания', name:'По названию'}, order))}
@@ -610,8 +611,8 @@ function candidateList(row,index,options) {
   const reasons = { metadata: 'Совпадают название и исполнители', credits: 'Совпадают участники коллаборации', isrc: 'Совпадает ISRC' };
   return options.map((t,n) => {
     const reason = reasons[matchReason(row.source, t)];
-    return `<div class="match-row ${selected===t.id?'picked':''}"><div><small>${n+1} · ${reason ? reason + ' · ' : ''}${selected===t.id?'Текущий выбор':'Вариант'}</small>${recording(t,row.source)}</div>
-    <button type="button" class="btn secondary" data-action="choose" data-index="${index}" data-id="${esc(t.id)}">${selected===t.id?(state.drafts[state.page].status === 'partial' ? 'Оставить' : 'Подтвердить'):'Выбрать'}</button></div>`;
+    return `<div class="match-row ${selected===t.id?'picked':''}"><div><small>${n >= 9 ? (n+1) + " · " : ""}${reason ? reason + ' · ' : ''}${selected===t.id?'Текущий выбор':'Вариант'}</small>${recording(t,row.source)}</div>
+    <button type="button" class="btn secondary" ${n < 9 ? `aria-keyshortcuts="${n+1}"` : ''} data-action="choose" data-index="${index}" data-id="${esc(t.id)}">${selected===t.id?(state.drafts[state.page].status === 'partial' ? 'Оставить' : 'Подтвердить'):'Выбрать'}${n < 9 ? `<kbd aria-hidden="true">${n+1}</kbd>` : ''}</button></div>`;
   }).join('') || '<p class="meta">Нет вариантов. Уточните запрос или вставьте ссылку на трек.</p>';
 }
 function remainingResults(page) {
@@ -631,8 +632,8 @@ function compare(index, queue=false) {
     <form class="search-track" data-form="search-track" data-index="${index}">
       <input type="search" aria-label="Название или ссылка на трек" placeholder="Название или ссылка" maxlength="500" required value="${esc([row.source.title,row.source.artist].filter(Boolean).join(' '))}">
       <button class="btn secondary" data-pending="Ищем…">Найти</button></form>
-    <div class="panel-heading"><h3>${names[draft.dest]}</h3><small class="meta"><kbd>1–9</kbd> выбрать · <kbd>0</kbd> пропустить</small></div><div class="candidates" aria-live="polite">${candidateList(row,index,row.options)}</div></div>`,
-    `<button type="button" class="btn secondary" data-action="choose" data-index="${index}" data-id="">Пропустить${queue?' и продолжить':''}</button>`);
+    <div class="panel-heading"><h3>${names[draft.dest]}</h3></div><div class="candidates" aria-live="polite">${candidateList(row,index,row.options)}</div></div>`,
+    `<button type="button" class="btn secondary" aria-keyshortcuts="0" data-action="choose" data-index="${index}" data-id="">Пропустить${queue?' и продолжить':''}<kbd aria-hidden="true">0</kbd></button>`);
   modal.scrollTop = 0;
   if (keepSkipFocus) modal.querySelector('[data-action="choose"][data-id=""]')?.focus();
 }
@@ -672,9 +673,10 @@ function draftView(page) {
     const lastRead = draft.lastReadAt ? `<p class="meta">Последний ответ при чтении плейлиста · ${date(draft.lastReadAt)}</p>` : '';
     const checkpoint = draft.writeProgress;
     const savedAt = checkpoint ? `<p class="meta">Прогресс сохранён · ${date(checkpoint.at)} · Ответов по трекам · ${checkpoint.responded} / ${checkpoint.total}</p>` : '';
-    const stopWrite = status === 'applying' ? `<button class="btn secondary" data-action="stop-check" ${draft.stopRequested?'disabled':''}>${draft.stopRequested?'Останавливаем перенос…':'Остановить и сохранить'}</button>` : '';
+    const stopWrite = status === 'applying' ? `<button class="btn primary" data-action="stop-check" ${draft.stopRequested?'disabled':''}>${draft.stopRequested?'Останавливаем перенос…':'Остановить и сохранить'}</button>
+      <p class="cancel-note meta" id="cancel-note">При отмене уже добавленные треки останутся в плейлисте.</p>` : '';
     const recovery = draft.pollFailed ? `${notice('Не удалось обновить статус переноса.', 'error')}<button class="btn secondary" data-action="refresh-draft-status">Обновить статус</button>` : '';
-    return `${top}<section class="panel stack"><h2>${heading}</h2>${route}${csvLink}${draft.pollFailed ? '' : operationProgress(progress, 'Запускаем операцию')}${lastRead}${savedAt}${recovery}${stopWrite}<button class="btn secondary" data-action="start-over">Отменить и начать сначала</button>${status === 'preparing' ? `<button class="btn secondary" data-action="stop-check" ${draft.stopRequested?'disabled':''}>Остановить проверку</button>` : ''}</section>`;
+    return `${top}<section class="panel stack"><h2>${heading}</h2>${route}${csvLink}${draft.pollFailed ? '' : operationProgress(progress, 'Запускаем операцию')}${lastRead}${savedAt}${recovery}${stopWrite}<button class="btn ${stopWrite ? 'text' : 'secondary'}" ${stopWrite ? 'aria-describedby="cancel-note"' : ''} data-action="start-over">Отменить и начать сначала</button>${status === 'preparing' ? `<button class="btn secondary" data-action="stop-check" ${draft.stopRequested?'disabled':''}>Остановить проверку</button>` : ''}</section>`;
   }
   if (draft.outcomes && (status === 'done' || status === 'partial' && draft.outcomes.includes('unverified'))) {
     return top + '<button class="btn secondary" data-action="start-over">Отменить и начать сначала</button>' + transferResults(draft, reviewState(page), choices, {esc, external, trackCell, selectedId, outcomeLabels, csvLink, route, demo:state.demo, connectionLink});

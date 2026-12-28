@@ -137,7 +137,8 @@ function recentTransfers() {
   const row = item => `<a class="recent-row" href="/?demo=${Number(state.demo)}&draft=${esc(item.id)}#transfer">
     <strong>${esc(item.name)}${item.unverified ? '<small class="meta">Unverified · '+item.unverified+'</small>' : ''}</strong><span>${sources[item.source] || 'CSV'} → ${names[item.dest]}${item.createdAt ? '<small class="meta">' + date(item.createdAt) + '</small>' : ''}</span>
     <span class="recent-count">${item.status === 'done' ? 'Added ' + item.added : (item.total || 0) + ' on the list'}</span>
-    <span class="status-chip ${item.status === 'done' ? 'green' : 'amber'}">${historyLabels[item.status]}</span></a>`;
+    <span class="recent-result"><span class="status-chip ${item.status === 'done' ? 'green' : 'amber'}">${historyLabels[item.status]}</span>
+      ${item.status === 'done' ? '<span class="report-link">Open report <span aria-hidden="true">›</span></span>' : ''}</span></a>`;
   return `<section class="recent"><h2>Latest transfers</h2><div class="report-links">
     <label class="field">Playlist<input type="search" name="history-query" value="${esc(query)}" placeholder="Search by name"></label>
     ${select('history-order', 'Order', options({activity:'Last activity', created:'Date created', name:'Name'}, order))}
@@ -610,8 +611,8 @@ function candidateList(row,index,options) {
   const reasons = { metadata: 'Title and artists match', credits: 'Collaboration credits match', isrc: 'ISRC matches' };
   return options.map((t,n) => {
     const reason = reasons[matchReason(row.source, t)];
-    return `<div class="match-row ${selected===t.id?'picked':''}"><div><small>${n+1} · ${reason ? reason + ' · ' : ''}${selected===t.id?'Current selection':'Option'}</small>${recording(t,row.source)}</div>
-    <button type="button" class="btn secondary" data-action="choose" data-index="${index}" data-id="${esc(t.id)}">${selected===t.id?(state.drafts[state.page].status === 'partial' ? 'Keep selection' : 'Confirm'):'Choose'}</button></div>`;
+    return `<div class="match-row ${selected===t.id?'picked':''}"><div><small>${n >= 9 ? (n+1) + " · " : ""}${reason ? reason + ' · ' : ''}${selected===t.id?'Current selection':'Option'}</small>${recording(t,row.source)}</div>
+    <button type="button" class="btn secondary" ${n < 9 ? `aria-keyshortcuts="${n+1}"` : ''} data-action="choose" data-index="${index}" data-id="${esc(t.id)}">${selected===t.id?(state.drafts[state.page].status === 'partial' ? 'Keep selection' : 'Confirm'):'Choose'}${n < 9 ? `<kbd aria-hidden="true">${n+1}</kbd>` : ''}</button></div>`;
   }).join('') || '<p class="meta">No options. Clarify your request or insert a link to the track.</p>';
 }
 function remainingResults(page) {
@@ -631,8 +632,8 @@ function compare(index, queue=false) {
     <form class="search-track" data-form="search-track" data-index="${index}">
       <input type="search" aria-label="Track title or link" placeholder="Title or link" maxlength="500" required value="${esc([row.source.title,row.source.artist].filter(Boolean).join(' '))}">
       <button class="btn secondary" data-pending="Looking for…">Find</button></form>
-    <div class="panel-heading"><h3>${names[draft.dest]}</h3><small class="meta">1–9 select · 0 skip</small></div><div class="candidates" aria-live="polite">${candidateList(row,index,row.options)}</div></div>`,
-    `<button type="button" class="btn secondary" data-action="choose" data-index="${index}" data-id="">Skip${queue?' and continue':''}</button>`);
+    <div class="panel-heading"><h3>${names[draft.dest]}</h3></div><div class="candidates" aria-live="polite">${candidateList(row,index,row.options)}</div></div>`,
+    `<button type="button" class="btn secondary" aria-keyshortcuts="0" data-action="choose" data-index="${index}" data-id="">Skip${queue?' and continue':''}<kbd aria-hidden="true">0</kbd></button>`);
   modal.scrollTop = 0;
   if (keepSkipFocus) modal.querySelector('[data-action="choose"][data-id=""]')?.focus();
 }
@@ -672,9 +673,10 @@ function draftView(page) {
     const lastRead = draft.lastReadAt ? `<p class="meta">Last playlist read response · ${date(draft.lastReadAt)}</p>` : '';
     const checkpoint = draft.writeProgress;
     const savedAt = checkpoint ? `<p class="meta">Progress saved · ${date(checkpoint.at)} · Track receipts · ${checkpoint.responded} / ${checkpoint.total}</p>` : '';
-    const stopWrite = status === 'applying' ? `<button class="btn secondary" data-action="stop-check" ${draft.stopRequested?'disabled':''}>${draft.stopRequested?'Stopping transfer…':'Stop and save'}</button>` : '';
+    const stopWrite = status === 'applying' ? `<button class="btn primary" data-action="stop-check" ${draft.stopRequested?'disabled':''}>${draft.stopRequested?'Stopping transfer…':'Stop and save'}</button>
+      <p class="cancel-note meta" id="cancel-note">Canceling leaves tracks already added in the playlist.</p>` : '';
     const recovery = draft.pollFailed ? `${notice('Could not refresh the transfer status.', 'error')}<button class="btn secondary" data-action="refresh-draft-status">Refresh status</button>` : '';
-    return `${top}<section class="panel stack"><h2>${heading}</h2>${route}${csvLink}${draft.pollFailed ? '' : operationProgress(progress, 'Let’s start the operation')}${lastRead}${savedAt}${recovery}${stopWrite}<button class="btn secondary" data-action="start-over">Cancel and start over</button>${status === 'preparing' ? `<button class="btn secondary" data-action="stop-check" ${draft.stopRequested?'disabled':''}>Stop checking</button>` : ''}</section>`;
+    return `${top}<section class="panel stack"><h2>${heading}</h2>${route}${csvLink}${draft.pollFailed ? '' : operationProgress(progress, 'Let’s start the operation')}${lastRead}${savedAt}${recovery}${stopWrite}<button class="btn ${stopWrite ? 'text' : 'secondary'}" ${stopWrite ? 'aria-describedby="cancel-note"' : ''} data-action="start-over">Cancel and start over</button>${status === 'preparing' ? `<button class="btn secondary" data-action="stop-check" ${draft.stopRequested?'disabled':''}>Stop checking</button>` : ''}</section>`;
   }
   if (draft.outcomes && (status === 'done' || status === 'partial' && draft.outcomes.includes('unverified'))) {
     return top + '<button class="btn secondary" data-action="start-over">Cancel and start over</button>' + transferResults(draft, reviewState(page), choices, {esc, external, trackCell, selectedId, outcomeLabels, csvLink, route, demo:state.demo, connectionLink});
