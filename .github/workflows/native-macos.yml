@@ -48,8 +48,11 @@ jobs:
           test -x "$bin/Potok"
           test "$(lipo -archs "$bin/Potok")" = arm64
           python3 package_demo.py "$bin/Potok" .
+          cmp "$bin/Potok" "Potok Demo.app/Contents/MacOS/Potok"
+          codesign --force --sign - --timestamp=none "Potok Demo.app"
           zip -qr Potok-Demo-arm64.zip "Potok Demo.app"
           unzip -q Potok-Demo-arm64.zip -d "$RUNNER_TEMP/verified"
+          codesign --verify --deep --strict --verbose=2 "$RUNNER_TEMP/verified/Potok Demo.app"
           contents="$RUNNER_TEMP/verified/Potok Demo.app/Contents"
           plist="$contents/Info.plist"
           plutil -lint "$plist"
@@ -57,7 +60,7 @@ jobs:
           test "$(plutil -extract CFBundleExecutable raw "$plist")" = Potok
           test -x "$contents/MacOS/Potok"
           test "$(lipo -archs "$contents/MacOS/Potok")" = arm64
-          cmp "$bin/Potok" "$contents/MacOS/Potok"
+          cmp "Potok Demo.app/Contents/MacOS/Potok" "$contents/MacOS/Potok"
       - uses: actions/upload-artifact@v4
         with:
           name: Potok-Demo-arm64-artifact
