@@ -103,10 +103,10 @@ def playlist_item(item):
 
 def duration_ms(item):
     seconds = item.get("duration_seconds")
-    if isinstance(seconds, (int, float)) and 0 < seconds < 864000:
+    if isinstance(seconds, str) and re.fullmatch(r"[0-9]{1,6}", seconds.strip()):
+        seconds = int(seconds)
+    if type(seconds) in (int, float) and 0 < seconds < 864000:
         return round(seconds * 1000)
-    if re.fullmatch(r"[0-9]{1,6}", str(seconds)):
-        return int(seconds) * 1000
     clock = str(item.get("duration") or "").strip()
     if not re.fullmatch(r"[0-9]{1,3}:[0-5][0-9](?::[0-5][0-9])?", clock):
         return 0
