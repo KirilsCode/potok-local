@@ -4,19 +4,75 @@ import SwiftUI
 struct PotokApp: App {
     var body: some Scene {
         Window("Potok", id: "playlists") {
-            VStack(spacing: 12) {
-                Image(systemName: "music.note.list")
-                    .font(.largeTitle)
-                    .foregroundStyle(.secondary)
-                    .accessibilityHidden(true)
-                Text("Демо-плейлисты")
-                    .font(.title2.bold())
-                Text("Движок пока не подключён.")
-                    .foregroundStyle(.secondary)
-            }
-            .padding(32)
-            .frame(minWidth: 420, minHeight: 280)
+            PlaylistSelection()
         }
-        .defaultSize(width: 640, height: 420)
+        .defaultSize(width: 560, height: 400)
+    }
+}
+
+private struct DemoPlaylist: Identifiable {
+    let id: String
+    let ru: String
+    let en: String
+    let count: Int
+
+    static let spotify = [
+        DemoPlaylist(id: "sp-slow", ru: "Тихий час", en: "Quiet Hour", count: 8),
+        DemoPlaylist(id: "sp-night", ru: "Ночное радио", en: "Night Radio", count: 8),
+        DemoPlaylist(id: "sp-city", ru: "Город в движении", en: "City in Motion", count: 6)
+    ]
+    static let youtube = [
+        DemoPlaylist(id: "yt-night", ru: "Ночное радио", en: "Night Radio", count: 7),
+        DemoPlaylist(id: "yt-city", ru: "Город в движении", en: "City in Motion", count: 5),
+        DemoPlaylist(id: "yt-sunday", ru: "Воскресное утро", en: "Sunday Morning", count: 5)
+    ]
+}
+
+private struct PlaylistSelection: View {
+    @Environment(\.locale) private var locale
+    @State private var spotifyFirst = true
+    @State private var spotifyID = "sp-slow"
+    @State private var youtubeID = "yt-night"
+
+    private var russian: Bool { locale.language.languageCode?.identifier == "ru" }
+
+    var body: some View {
+        Form {
+            Section {
+                playlistPicker(source: true)
+                playlistPicker(source: false)
+            } header: {
+                Text(russian ? "Демо-плейлисты" : "Demo playlists")
+            } footer: {
+                Text(russian ? "Демо без подключения к аккаунтам. Плейлисты не изменятся."
+                             : "This demo uses no accounts and leaves playlists unchanged.")
+            }
+            Button {
+                spotifyFirst.toggle()
+            } label: {
+                Label(russian ? "Поменять местами" : "Swap source and destination",
+                      systemImage: "arrow.up.arrow.down")
+            }
+            .accessibilityHint(Text(russian ? "Сохраняет выбор плейлистов в обоих сервисах."
+                                            : "Keeps the selected playlist for each service."))
+        }
+        .formStyle(.grouped)
+        .frame(minWidth: 440, minHeight: 320)
+    }
+
+    private func playlistPicker(source: Bool) -> some View {
+        let spotify = source == spotifyFirst
+        let service = spotify ? "Spotify" : "YouTube Music"
+        let role = source ? (russian ? "Откуда" : "Source") : (russian ? "Куда" : "Destination")
+        return Picker(selection: spotify ? $spotifyID : $youtubeID) {
+            ForEach(spotify ? DemoPlaylist.spotify : DemoPlaylist.youtube) { playlist in
+                let name = russian ? playlist.ru : playlist.en
+                let unit = russian ? "треков" : "tracks"
+                Text("\(name) · \(playlist.count) \(unit)").tag(playlist.id)
+            }
+        } label: {
+            Text("\(role) · \(service)")
+        }
+        .pickerStyle(.menu)
     }
 }
