@@ -530,9 +530,9 @@ async function restorePreview(page) {
       main.querySelector(`[data-action="compare"][data-id="${saved.position}"]`)?.scrollIntoView({block:'nearest'});
   } catch { /* Keep saved choices if the status request failed. */ }
 }
-function trackCell(track) {
+function trackCell(track, status = "") {
   const title = track.title || (track.row ? `String ${track.row}` : 'Track without title');
-  return `<span class="track-name">${track.url ? external(track.url, title) : esc(title)}</span>${track.artist ? `<span class="meta">${esc(track.artist)}</span>` : ''}`;
+  return `<span class="track-name">${track.url ? external(track.url, title) : esc(title)}</span>${status || track.artist ? `<span class="meta">${[status, esc(track.artist || "")].filter(Boolean).join(" · ")}</span>` : ''}`;
 }
 const rowLabels = { searchFailed:'Search error', skipped:'Skipped', matched: 'Found', existing: 'Already in the playlist', review: 'Requires choice', missing: 'Not found', unavailable: 'Not available' };
 const selectedId = (row, index, choices) => Object.hasOwn(choices, index) ? choices[index] : row.match?.id ?? null;
@@ -590,7 +590,10 @@ function previewActions(page, { review, pending, pickable }, status) {
 }
 function choiceMeta(row, selectedTrack, explicit) {
   const label = explicit ? (selectedTrack ? 'Selected' : 'Skipped') : rowLabels[row.status];
-  return `${label}${selectedTrack?.url ? ` · ${external(selectedTrack.url, 'Open')}` : ''}`;
+  const symbols = { matched:'✓', selected:'★', skipped:'↷', existing:'≡', review:'?', missing:'∅', unavailable:'⊘', searchFailed:'!' };
+  const key = explicit ? (selectedTrack ? 'selected' : 'skipped') : row.status;
+  const status = `<span aria-hidden="true">${symbols[key]}</span> ${label}`;
+  return selectedTrack ? trackCell(selectedTrack, status) : `<span class="meta">${status}</span>`;
 }
 function recording(track, source) {
   const ms = track.duration;
@@ -701,7 +704,7 @@ function draftView(page) {
 
     const decided = Object.hasOwn(choices, i) || (status === 'done' && uncertain(row));
     return `<tr><td>${trackCell(row.source)}</td><td class="choices"><div class="match-row"><div>
-      ${selectedTrack ? trackCell(selectedTrack) : `<span class="meta">${choiceMeta(row, selectedTrack, decided)}</span>`}
+      ${choiceMeta(row, selectedTrack, decided)}
       </div>${status==='done' ? '' : `<button type="button" data-action="compare" data-id="${i}" class="btn secondary">${selectedTrack?'Edit':row.options.length?'Compare':'Find'}</button>`}</div></td></tr>`;
   }).join('')}</tbody></table></div>` : '';
   const done = status === 'done' ? `<p class="notice success">Added tracks: ${added}.${targetName ? ` Playlist «${esc(targetName)}».` : ''}${draft.target?.url ? ` ${external(draft.target.url, `Open in ${names[draft.dest]}`)}.` : ''}</p>` : '';

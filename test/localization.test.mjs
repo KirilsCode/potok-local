@@ -58,3 +58,25 @@ test('both guide languages have working local links, assets and fragment targets
     }
   }
 });
+
+test('review rows distinguish automatic and manual choices without color in both languages', async () => {
+  const { runInNewContext } = await import('node:vm');
+  for (const [file, labels] of [
+    ['public/app.js', ['Найден', 'Выбран', 'Пропущен', 'Уже в плейлисте', 'Требует выбора', 'Не найден', 'Недоступен', 'Ошибка поиска']],
+    ['public/app.en.js', ['Found', 'Selected', 'Skipped', 'Already in the playlist', 'Requires choice', 'Not found', 'Not available', 'Search error']]
+  ]) {
+    const source = read(file).toString();
+    const render = runInNewContext(source.slice(source.indexOf('function trackCell'), source.indexOf('const selectedId')) +
+      source.slice(source.indexOf('function choiceMeta'), source.indexOf('function recording')) + 'choiceMeta', { esc: String });
+    const track = { title: 'Title', artist: 'Artist' };
+    const states = ['matched', 'matched', 'matched', 'existing', 'review', 'missing', 'unavailable', 'searchFailed'];
+    const symbols = states.map((status, i) => {
+      const html = render({ status }, i < 2 ? track : null, i === 1 || i === 2);
+      if (i < 2) assert.match(html, /Title.*Artist/);
+      assert.ok(html.includes(labels[i]), html);
+      return html.match(/aria-hidden="true">([^<]+)</)?.[1];
+    });
+    assert.ok(symbols.every(Boolean));
+    assert.equal(new Set(symbols).size, states.length);
+  }
+});
