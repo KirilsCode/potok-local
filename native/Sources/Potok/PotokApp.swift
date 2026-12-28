@@ -28,11 +28,20 @@ private struct DemoPlaylist: Identifiable {
     ]
 }
 
+struct DemoSelection {
+    private(set) var spotifyFirst = true
+    var sourceID = "sp-slow"
+    var destinationID = "yt-night"
+
+    mutating func swapDirection() {
+        spotifyFirst.toggle()
+        (sourceID, destinationID) = (destinationID, sourceID)
+    }
+}
+
 private struct PlaylistSelection: View {
     @Environment(\.locale) private var locale
-    @State private var spotifyFirst = true
-    @State private var spotifyID = "sp-slow"
-    @State private var youtubeID = "yt-night"
+    @State private var selection = DemoSelection()
 
     private var russian: Bool { locale.language.languageCode?.identifier == "ru" }
 
@@ -48,7 +57,7 @@ private struct PlaylistSelection: View {
                              : "This demo uses no accounts and leaves playlists unchanged.")
             }
             Button {
-                spotifyFirst.toggle()
+                selection.swapDirection()
             } label: {
                 Label(russian ? "Поменять местами" : "Swap source and destination",
                       systemImage: "arrow.up.arrow.down")
@@ -61,10 +70,10 @@ private struct PlaylistSelection: View {
     }
 
     private func playlistPicker(source: Bool) -> some View {
-        let spotify = source == spotifyFirst
+        let spotify = source == selection.spotifyFirst
         let service = spotify ? "Spotify" : "YouTube Music"
         let role = source ? (russian ? "Откуда" : "Source") : (russian ? "Куда" : "Destination")
-        return Picker(selection: spotify ? $spotifyID : $youtubeID) {
+        return Picker(selection: source ? $selection.sourceID : $selection.destinationID) {
             ForEach(spotify ? DemoPlaylist.spotify : DemoPlaylist.youtube) { playlist in
                 let name = russian ? playlist.ru : playlist.en
                 let unit = russian ? "треков" : "tracks"

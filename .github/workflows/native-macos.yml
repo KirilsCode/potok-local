@@ -1,0 +1,39 @@
+name: Native macOS arm64
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  native:
+    runs-on: macos-15
+    timeout-minutes: 15
+    defaults:
+      run:
+        working-directory: native
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Check Apple Silicon runner
+        run: |
+          test "$(uname -m)" = arm64
+          swift --version
+      - name: Build demo
+        run: swift build --arch arm64
+      - name: Test demo selection
+        run: swift test --arch arm64
+      - name: Verify architecture and preserve executable permissions
+        run: |
+          bin="$(swift build --arch arm64 --show-bin-path)"
+          test -x "$bin/Potok"
+          test "$(lipo -archs "$bin/Potok")" = arm64
+          tar -czf Potok-arm64.tar.gz -C "$bin" Potok
+      - uses: actions/upload-artifact@v4
+        with:
+          name: Potok-arm64
+          path: native/Potok-arm64.tar.gz
+          if-no-files-found: error
+          retention-days: 7
