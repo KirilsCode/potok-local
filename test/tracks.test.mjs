@@ -131,3 +131,14 @@ test('a guest name containing an ampersand can still match as a single artist', 
   assert.equal(matchReason({ title: 'Song', artist: 'Lead; Guest; The Band' },
     { title: 'Song', artist: 'Lead; Guest & The Band' }), null);
 });
+
+test('equally ranked recordings retain search order after duplicate IDs are removed', () => {
+  const source = { title: 'Song', artist: 'Artist', album: 'Album', duration: 120000 };
+  const first = { ...source, id: 'z' };
+  const second = { ...source, id: 'a' };
+  for (const [a, b] of [[first, second], [second, first]]) {
+    const result = rankCandidates(source, [a, { ...a }, b], 'spotify');
+    assert.equal(result.match, a);
+    assert.deepEqual(result.options, [a, b]);
+  }
+});
