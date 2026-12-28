@@ -567,7 +567,8 @@ function applyDraft(draft, changes = {}, retry, verifyOnly = false, recovery = n
             await appendTracks(client, draft.target.id, existing, requested, id => {
               checkpoint?.received(id);
               tick();
-              checkStop(draft);
+              // Account for the entire reply. beforeWrite checks stop before the next batch.
+              if (draft.demo) checkStop(draft);
             }, writing, (id,error) => {
               recordEvent(draft, { id, error: labelError(error) }); tick(); checkStop(draft);
             }, {

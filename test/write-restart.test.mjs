@@ -7,7 +7,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { writeCheckpoints } from '../lib/write-checkpoint.mjs';
 
-for (const scenario of ['partial batch', 'fresh', 'delayed visibility', 'stopped', 'expired', 'changed account', 'already resumed']) {
+for (const scenario of ['stop between batches', 'partial batch', 'fresh', 'delayed visibility', 'stopped', 'expired', 'changed account', 'already resumed']) {
   test('restart after Spotify accepted a write without replying: ' + scenario, async t => {
     const dir = mkdtempSync(join(tmpdir(), 'potok-restart-'));
     const previous = process.env.POTOK_DATA_DIR;
@@ -17,9 +17,10 @@ for (const scenario of ['partial batch', 'fresh', 'delayed visibility', 'stopped
       else process.env.POTOK_DATA_DIR = previous;
       rmSync(dir, { recursive: true, force: true });
     });
-    const ids = ['A'.repeat(22), 'B'.repeat(22)];
+    const large = scenario === 'stop between batches';
+    const ids = large ? Array.from({ length: 632 }, (_, i) => String(i).padStart(22, '0')) : ['A'.repeat(22), 'B'.repeat(22)];
     const rows = ids.map(id => {
-      const track = { id, title: id[0], artist: 'Artist' };
+      const track = { id, title: id, artist: 'Artist' };
       return { track, match: track, options: [track], status: 'matched' };
     });
     const draft = { id: 'job', demo: false, source: 'csv', dest: 'spotify', accounts: { spotify: 'owner' },
@@ -28,10 +29,11 @@ for (const scenario of ['partial batch', 'fresh', 'delayed visibility', 'stopped
       stopRequested: scenario === 'stopped' };
     const account = { userId: scenario === 'changed account' ? 'other' : 'owner',
       accessToken: 'stub', expiresAt: Date.now() + 3600000 };
-    const checkpoint = writeCheckpoints(dir).begin(draft, new Set(ids), scenario === 'already resumed' ? {} : null);
+    if (large) Object.assign(draft, { status: 'ready', total: ids.length, outcomes: undefined, schemaVersion: 1 });
+    const checkpoint = !large && writeCheckpoints(dir).begin(draft, new Set(ids), scenario === 'already resumed' ? {} : null);
     writeFileSync(join(dir, 'state.json'), JSON.stringify({ accounts: { spotify: account }, pairs: [], drafts: { job: draft } }));
     const partialBatch = scenario === 'partial batch';
-    checkpoint.sending(partialBatch ? ids : [ids[0]]);
+    if (!large) checkpoint.sending(partialBatch ? ids : [ids[0]]);
     // The provider accepted A, but the process stopped before received() or a new draft save.
     const present = [ids[0]];
     if (scenario === 'expired') {
@@ -41,7 +43,7 @@ for (const scenario of ['partial batch', 'fresh', 'delayed visibility', 'stopped
       writeFileSync(file, JSON.stringify(saved));
     }
     let delayed = partialBatch || scenario === 'delayed visibility';
-    const calls = [];
+    const calls = [], samples = [];
     t.mock.method(globalThis, 'fetch', async (url, options) => {
       const path = new URL(url).pathname;
       calls.push([options.method, path]);
@@ -50,6 +52,11 @@ for (const scenario of ['partial batch', 'fresh', 'delayed visibility', 'stopped
       ] });
       assert.equal(path, '/v1/playlists/list/items');
       if (options.method === 'POST') {
+        if (large) {
+          const { progress, writeProgress } = (await request()).body;
+          samples.push([progress.phase, progress.done, progress.total, writeProgress.responded]);
+          if (samples.length === 2) await request('/stop', {});
+        }
         present.push(...JSON.parse(options.body).uris.map(uri => uri.split(':').at(-1)));
         return Response.json({});
       }
@@ -58,7 +65,7 @@ for (const scenario of ['partial batch', 'fresh', 'delayed visibility', 'stopped
         return Response.json({ total: 0, items: [] });
       }
       return Response.json({ total: present.length, items: present.map(id => ({
-        item: { id, type: 'track', name: id[0], artists: [{ name: 'Artist' }] }
+        item: { id, type: 'track', name: id, artists: [{ name: 'Artist' }] }
       })) });
     });
     let request;
@@ -82,15 +89,34 @@ for (const scenario of ['partial batch', 'fresh', 'delayed visibility', 'stopped
       return request();
     }
     const { status, body } = await restart(1);
+    async function settle(action, payload) {
+      assert.equal((await request(action, payload)).status, 202);
+      await new Promise(resolve => setImmediate(resolve));
+      return (await request()).body;
+    }
+    if (large) {
+      const stopped = await settle('/apply', { choices: { 631: null } });
+      assert.equal(stopped.status, 'partial', stopped.error);
+      assert.deepEqual(samples, [['writing', 0, 630, 0], ['writing', 100, 630, 100]]);
+      assert.deepEqual(present, ids.slice(0, 201));
+      assert.equal(stopped.progress.done, 200);
+      const verified = await settle('/verify', {});
+      const expected = n => ['existing', ...Array(n).fill('added'), ...Array(630 - n).fill('unverified'), 'skipped'];
+      assert.equal(verified.added, 200);
+      assert.deepEqual(verified.outcomes, expected(200));
+      const retry = Array.from({ length: 430 }, (_, i) => 201 + i);
+      const finished = await settle('/apply', { retry });
+      assert.equal(finished.status, 'done', finished.error);
+      assert.deepEqual(samples.slice(2), [0, 100, 200, 300, 400].map(n => ['writing', n, 430, n]));
+      assert.equal(finished.added, 630);
+      assert.deepEqual(finished.outcomes, expected(630));
+      assert.deepEqual(present, ids.slice(0, 631));
+      return;
+    }
     if (partialBatch) {
       // Both IDs were sent, only A was accepted, and the first read was stale.
       assert.equal(body.status, 'partial', body.error);
       assert.deepEqual(body.outcomes, ['unverified', 'unverified']);
-      async function settle(action, payload) {
-        assert.equal((await request(action, payload)).status, 202);
-        await new Promise(resolve => setImmediate(resolve));
-        return (await request()).body;
-      }
       const verified = await settle('/verify', {});
       assert.deepEqual(verified.outcomes, ['added', 'unverified']);
       assert.ok(calls.every(([method]) => method === 'GET'));
