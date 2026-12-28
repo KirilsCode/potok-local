@@ -10,7 +10,7 @@ struct PotokApp: App {
     }
 }
 
-private struct DemoPlaylist: Identifiable {
+struct DemoPlaylist {
     let id: String
     let ru: String
     let en: String
@@ -39,14 +39,25 @@ struct DemoSelection {
     }
 }
 
+@MainActor
 private struct PlaylistSelection: View {
     @Environment(\.locale) private var locale
-    @State private var selection = DemoSelection()
+    @StateObject private var library = DemoLibrary()
+    private struct Load: Equatable {
+        var useServer = false
+        var revision = 0
+    }
+    @State private var load = Load()
 
     private var russian: Bool { locale.language.languageCode?.identifier == "ru" }
 
     var body: some View {
         Form {
+            Toggle(russian ? "Читать демо с 127.0.0.1:4317" : "Read demo from 127.0.0.1:4317",
+                   isOn: $load.useServer)
+            if load.useServer {
+                Button(russian ? "Обновить списки" : "Refresh playlists") { load.revision += 1 }
+            }
             Section {
                 playlistPicker(source: true)
                 playlistPicker(source: false)
@@ -57,7 +68,7 @@ private struct PlaylistSelection: View {
                              : "This demo uses no accounts and leaves playlists unchanged.")
             }
             Button {
-                selection.swapDirection()
+                library.selection.swapDirection()
             } label: {
                 Label(russian ? "Поменять местами" : "Swap source and destination",
                       systemImage: "arrow.up.arrow.down")
@@ -66,22 +77,37 @@ private struct PlaylistSelection: View {
                                             : "Keeps the selected playlist for each service."))
         }
         .formStyle(.grouped)
+        .onChange(of: russian) { _ in load.revision += 1 }
+        .task(id: load) {
+            await library.refresh(port: load.useServer ? 4317 : nil, language: russian ? .ru : .en)
+        }
         .frame(minWidth: 440, minHeight: 320)
     }
 
+    @ViewBuilder
     private func playlistPicker(source: Bool) -> some View {
-        let spotify = source == selection.spotifyFirst
+        let spotify = source == library.selection.spotifyFirst
         let service = spotify ? "Spotify" : "YouTube Music"
         let role = source ? (russian ? "Откуда" : "Source") : (russian ? "Куда" : "Destination")
-        return Picker(selection: source ? $selection.sourceID : $selection.destinationID) {
-            ForEach(spotify ? DemoPlaylist.spotify : DemoPlaylist.youtube) { playlist in
-                let name = russian ? playlist.ru : playlist.en
-                let unit = russian ? "треков" : "tracks"
-                Text("\(name) · \(playlist.count) \(unit)").tag(playlist.id)
+        let label = "\(role) · \(service)"
+        switch spotify ? library.spotify : library.youtube {
+        case .loading:
+            ProgressView(label)
+        case .failed:
+            LabeledContent(label) {
+                Text(russian ? "Ошибка чтения" : "Could not load")
+                Button(russian ? "Повторить" : "Retry") { load.revision += 1 }
             }
-        } label: {
-            Text("\(role) · \(service)")
+        case .loaded(let rows) where rows.isEmpty:
+            LabeledContent(label, value: russian ? "Нет плейлистов" : "No playlists")
+        case .loaded(let rows):
+            Picker(label, selection: source ? $library.selection.sourceID : $library.selection.destinationID) {
+                ForEach(rows) { playlist in
+                    let unit = russian ? "треков" : "tracks"
+                    Text("\(playlist.name) · \(playlist.count) \(unit)").tag(playlist.id)
+                }
+            }
+            .pickerStyle(.menu)
         }
-        .pickerStyle(.menu)
     }
 }
