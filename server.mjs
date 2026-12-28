@@ -1,5 +1,5 @@
 import { draftSchema, upgradeDrafts, validateReview } from './lib/draft-review.mjs';
-import { priorSearches, fillBatch, supportsBatch } from './lib/spotify-search.mjs';
+import { manualSearch, priorSearches, fillBatch, supportsBatch } from './lib/spotify-search.mjs';
 import { writeCheckpoints } from './lib/write-checkpoint.mjs';
 import { checkpoints } from './lib/checkpoints.mjs';
 import { writingProgress, matchingProgress, timedSearch, resolvePosition, searchQueue, checkStop } from './lib/recovery.mjs';
@@ -1218,7 +1218,7 @@ const server = createServer(async (request, response) => {
         reject(link && !direct, 'Вставьте ссылку на трек из ' + serviceNames[draft.dest] + '.');
         active.add(demo);
         try {
-          const tracks = direct ? [await client.lookup(direct)] : await client.search({ title:query, artist:'' });
+          const tracks = direct ? [await client.lookup(direct)] : await manualSearch(client, row.track, query, draft.dest);
           const results = tracks.filter(t => t?.id && !t.unavailable && (!direct || t.id === direct)).slice(0,10);
           const options = new Map(row.options.map(t=>[t.id,t]));
           for (const t of results) options.set(t.id,t);

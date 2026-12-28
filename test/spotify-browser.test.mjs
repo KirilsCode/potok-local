@@ -1,6 +1,9 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import { spotifyBrowser } from '../lib/spotify-browser.mjs';
+import { spotifyQuery, manualSearch } from '../lib/spotify-search.mjs';
+import { parseSpotifyBrowserTrack } from '../lib/parser-spotify.mjs';
+import { rankCandidates } from '../lib/tracks.mjs';
 
 const spotifyId = 'SP00000000000000000001';
 const playlistId = 'SP00000000000000000100';
@@ -79,4 +82,26 @@ test('Spotify browser bridge binds to the account, registers an owned playlist a
   assert.deepEqual(added, [spotifyId, secondId]);
   bridge.cancel();
   assert.equal(bridge.online(), false);
+});
+
+test('manual Spotify search promotes a credited recording only for the original query', async () => {
+  const source = { provider:'youtube', title:'Orbit 42 (feat. Zeta77)', artist:'Nova33', duration:182000 };
+  const query = source.title + ' ' + source.artist;
+  const rows = [
+    ['Orbit 42', 'Other55', 248000], ['Else 17', 'Nova33', 182100],
+    ['Away 29', 'Other55', 119000], ['Orbit 42', 'Nova33; Zeta77', 182000]
+  ].map(([title, artist, duration], i) => ({ id:String(i+1).repeat(22), title, artist, duration }));
+  const ids = rows.map(t => t.id);
+  const calls = [];
+  const client = { async search(input) {
+    calls.push(spotifyQuery(input));
+    return rows.map(row => parseSpotifyBrowserTrack(row));
+  }};
+  const results = await manualSearch(client, source, query, 'spotify');
+  assert.deepEqual(calls, [query]);
+  assert.deepEqual(results.map(t => t.id), [ids[3], ...ids.slice(0, 3)]);
+  assert.equal(rankCandidates(source, results.slice(1), 'spotify').match, null);
+  const custom = await manualSearch(client, source, 'Orbit 42', 'spotify');
+  assert.deepEqual(custom.map(t => t.id), ids);
+  assert.deepEqual(calls, [query, 'Orbit 42']);
 });
