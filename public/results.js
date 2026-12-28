@@ -52,3 +52,43 @@ export function transferResults(draft, review, choices, {esc, external, trackCel
     <td>${row && draft.outcomes[i]==='unverified'?`<button type="button" class="btn secondary" data-action="compare" data-id="${i}">${selected.has(i)?t('✓ Выбрано','✓ Reviewed'):t('Сравнить','Compare')}</button>`:''}</td></tr>`).join('')}</tbody></table></div>
   </section>`;
 }
+
+export function reviewExports(csvLink) {
+  const en = document.documentElement.lang === 'en';
+  return `<details class="review-exports">
+    <summary class="btn secondary">${en ? 'Export' : 'Экспорт'} <span aria-hidden="true">⌄</span></summary>
+    <div>${csvLink}${['json', 'csv', 'md'].map(format =>
+      `<button type="button" data-action="download-report" data-id="${format}">${en ? 'Report' : 'Отчёт'} ${format.toUpperCase()}</button>`).join('')}</div>
+  </details>`;
+}
+
+function closeExports(menu) {
+  menu.open = false;
+  menu.querySelector('summary').focus();
+}
+
+document.addEventListener('keydown', event => {
+  const menu = event.target.closest('.review-exports[open]');
+  if (!menu) return;
+  if (event.key === 'Escape') return closeExports(menu);
+  if (!['ArrowDown', 'ArrowUp', 'Home', 'End'].includes(event.key)) return;
+  event.preventDefault();
+  const items = [...menu.querySelectorAll('a, button')];
+  const index = items.indexOf(event.target);
+  const last = items.length - 1;
+  if (event.key === 'Home') items[0].focus();
+  else if (event.key === 'End') items[last].focus();
+  else if (event.key === 'ArrowDown') (items[index + 1] ?? items[0]).focus();
+  else (items[index - 1] ?? items[last]).focus();
+});
+
+document.addEventListener('click', event => {
+  const menu = document.querySelector('.review-exports[open]');
+  if (!menu) return;
+  if (!menu.contains(event.target)) menu.open = false;
+  else if (event.target.closest('a, button')) closeExports(menu);
+});
+document.addEventListener('focusin', event => {
+  const menu = document.querySelector('.review-exports[open]');
+  if (menu && !menu.contains(event.target)) menu.open = false;
+});

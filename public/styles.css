@@ -468,3 +468,18 @@ dialog:has(.compare) { width:min(820px,calc(100% - 24px)); }
   }
   #draft-slot .panel:has(.preview-tools) { gap: 10px; padding-block: 18px; }
 }
+
+.review-exports { position: relative; width: fit-content; }
+.review-exports summary { min-height: 36px; gap: 8px; }
+.review-exports > div {
+  position: absolute; top: calc(100% + 4px); z-index: 5;
+  display: grid; width: min(228px, 72vw); padding: 8px;
+  background: var(--surface); border: 1px solid var(--border);
+  border-radius: var(--radius); box-shadow: 0 6px 20px rgb(0 0 0 / 12%);
+}
+.review-exports :is(button, a) {
+  padding: 9px 12px; border: 0; border-radius: var(--control-radius);
+  color: var(--text); background: transparent; text-align: left;
+  font: inherit; font-size: 14px; text-decoration: none;
+}
+.review-exports :is(button, a):hover { background: var(--raised); }

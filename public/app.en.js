@@ -1,5 +1,5 @@
 import { queueReview, restoreReview } from '/review-save.js';
-import { transferResults } from '/results.js';
+import { transferResults, reviewExports } from '/results.js';
 import { formatReport } from '/transfer-report.js';
 import { setupFromDraft, sameTransferSetup, reviewOrder } from '/transfer-wizard.js';
 import { exactMetadata, matchReason, rankCandidates, encodeCsv, parseSpotifyArchive } from '/tracks.js';
@@ -694,8 +694,8 @@ function draftView(page) {
   }).join('')}</tbody></table></div>` : '';
   const done = status === 'done' ? `<p class="notice success">Added tracks: ${added}.${targetName ? ` Playlist «${esc(targetName)}».` : ''}${draft.target?.url ? ` ${external(draft.target.url, `Open in ${names[draft.dest]}`)}.` : ''}</p>` : '';
   return `${top}<section class="panel stack"><div class="panel-heading"><div><h2>${heading}</h2>${route}</div><button class="btn text" data-action="close-draft">${status === 'done' ? 'New transfer' : 'Back to setup'}</button></div>
-    ${csvLink}<div class="report-links report-actions">${['json','csv','md'].map(format => `<button type="button" class="btn secondary" data-action="download-report" data-id="${format}">Report ${format.toUpperCase()}</button>`).join('')}
-    ${draft.events?.some(e=>e.reported != null && e.reported !== e.observed) ? '<span class="meta">The service count differs from the list. Tracks were checked by ID.</span>' : ''}</div>${error && draft.hasCsv ? '<p class="meta">The list has been saved. Continue here or download the CSV to import later.</p>' : ''}${connectionLink || (error ? notice(error, status === 'partial' || status === 'paused' ? 'error' : '') : '')}${done}${outcomeReport(draft.outcomes,rows)}${summary}
+    ${reviewExports(csvLink)}
+    ${draft.events?.some(e=>e.reported != null && e.reported !== e.observed) ? '<span class="meta">The service count differs from the list. Tracks were checked by ID.</span>' : ''}${error && draft.hasCsv ? '<p class="meta">The list has been saved. Continue here or download the CSV to import later.</p>' : ''}${connectionLink || (error ? notice(error, status === 'partial' || status === 'paused' ? 'error' : '') : '')}${done}${outcomeReport(draft.outcomes,rows)}${summary}
     ${['paused','ready'].includes(status) && rows.some((r,i)=>r.status==='searchFailed' && !Object.hasOwn(choices,i)) ? '<button class="btn secondary" data-action="retry-errors">Retry failed searches</button>' : ''}
     ${draft.failedPosition ? `<button class="btn secondary" data-action="skip-failed">Skip and continue · №${draft.failedPosition}</button>` : ''}${table}
     ${status === 'done' ? '' : `<div class="form-actions"><button class="btn secondary" data-action="start-over">Start over</button>${draft.canResume ? '<button class="btn secondary" data-action="resume-draft">Continue checking</button>' : ''}${rows.some(row => row.options.length) ? `<button class="btn primary" data-action="apply-draft"${stats.selected ? '' : ' disabled'}>${status === 'partial' ? 'Continue transfer' : 'Transfer selected'}</button>` : ''}</div>`}</section>`;
