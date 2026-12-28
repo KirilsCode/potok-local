@@ -297,20 +297,29 @@ dialog::backdrop { background: #000a; }
   .tracks-table tr { padding:10px 0; border-bottom:1px solid var(--border); }
 }
 
+.sections { display: contents; }
+@media (min-width: 1000px) {
+  body { --sidebar: 176px; display: grid; grid-template-columns: var(--sidebar) minmax(0, 1fr); grid-template-rows: auto 1fr; min-height: 100vh; }
+  .topbar { grid-column: 1 / -1; position: relative; }
+  body::before { content: ''; grid-area: 2 / 1; background: var(--surface); border-inline-end: 1px solid var(--border); }
+  main { grid-area: 2 / 2; align-self: start; }
+  .sections { position: absolute; inset: 100% auto auto 0; width: var(--sidebar); display: grid; gap: 4px; padding: 20px 12px; }
+  .topbar .tools .sections a[aria-current]::after { inset: 8px auto 8px 0; height: auto; width: 3px; border-radius: 2px; }
+}
 .tools, .tools details { display: flex; align-items: center; gap: 4px; font-size: 14px; color: var(--muted); }
-.tools > a, .tools summary { position: relative; padding: 6px 10px; border-radius: var(--control-radius); white-space: nowrap; }
+.tools :is(.sections a, .language-switch), .tools summary { position: relative; padding: 6px 10px; border-radius: var(--control-radius); white-space: nowrap; }
 .tools > .language-switch { margin-inline-start: 10px; }
-.tools > a[aria-current] { color: var(--text); background: var(--raised); }
-.tools > a[aria-current]::after {
+.tools :is(.sections a, .language-switch)[aria-current] { color: var(--text); background: var(--raised); }
+.tools :is(.sections a, .language-switch)[aria-current]::after {
   content: ''; position: absolute; inset: auto 12px -1px; height: 2px; background: var(--accent);
 }
 @media (max-width: 760px) {
-  .tools > a, .tools summary { padding-inline: 5px; }
+  .tools :is(.sections a, .language-switch), .tools summary { padding-inline: 5px; }
 }
 .tools details { position: relative; }
 .tools summary { border: 1px solid var(--border); color: var(--text); font-weight: 500; }
-.tools nav { position: absolute; z-index: 12; top: calc(100% + 8px); right: 0; width: min(240px, 84vw); padding: 8px; border: 1px solid var(--border); border-radius: var(--radius); background: var(--surface); }
-.tools nav a { display: block; padding: 8px 12px; border-radius: var(--control-radius); }
+.tools details nav { position: absolute; z-index: 12; top: calc(100% + 8px); right: 0; width: min(240px, 84vw); padding: 8px; border: 1px solid var(--border); border-radius: var(--radius); background: var(--surface); }
+.tools details nav a { display: block; padding: 8px 12px; border-radius: var(--control-radius); }
 .tools a:hover, .tools summary:hover { background: var(--raised); color: var(--text); }
 
 .theme-switch {
@@ -369,7 +378,7 @@ dialog::backdrop { background: #000a; }
 .source-copy small { color: var(--muted); font-size: 13px; overflow-wrap: anywhere; }
 .source-chevron { width: 8px; height: 8px; border: solid var(--quiet); border-width: 1px 1px 0 0; transform: rotate(45deg); }
 @media (prefers-reduced-motion: no-preference) {
-  .btn, .provider, .tools > a, .service { transition: background-color var(--feedback), border-color var(--feedback), color var(--feedback); }
+  .btn, .provider, .tools :is(.sections a, .language-switch), .service { transition: background-color var(--feedback), border-color var(--feedback), color var(--feedback); }
   .theme-switch::before { transition: transform 200ms ease-out, background-color var(--feedback); }
   .theme-switch span { transition: color var(--feedback); }
 }
@@ -380,7 +389,7 @@ dialog::backdrop { background: #000a; }
   .tools > .language-switch { margin-inline-start: 0; }
   .topbar-inner { grid-template-columns: minmax(0, 1fr); gap: 8px; padding-block: 12px 8px; }
   .tools { flex-wrap: wrap; justify-content: space-between; gap: 4px; }
-  .tools > a, .tools summary { padding: 8px; font-size: 13px; }
+  .tools :is(.sections a, .language-switch), .tools summary { padding: 8px; font-size: 13px; }
 }
 
 .match-row, .search-track { display:flex; gap:12px; align-items:center; justify-content:space-between; }

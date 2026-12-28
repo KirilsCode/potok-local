@@ -81,7 +81,7 @@ function renderNavigation() {
   document.querySelector('#app-version').textContent = state.status?.version ? 'v' + state.status.version : '';
   document.querySelector('#mode').innerHTML = `<a class="mode" href="${modeUrl(!state.demo, state.demo ? 'settings' : state.page)}">${state.demo ? 'Выйти из демо' : 'Демо'}</a>`;
   for (const link of document.querySelectorAll('.tools a')) {
-    if (link.pathname === location.pathname && link.hash === '#' + state.page && !link.search) link.setAttribute('aria-current', 'page');
+    if (link.getAttribute('href') === '#' + state.page) link.setAttribute('aria-current', 'page');
     else link.removeAttribute('aria-current');
   }
 }
