@@ -1,12 +1,13 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
+import { Readable } from 'node:stream';
 import { Server } from 'node:http';
 import { mkdtempSync, readFileSync, writeFileSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { writeCheckpoints } from '../lib/write-checkpoint.mjs';
 
-for (const scenario of ['fresh', 'delayed visibility', 'stopped', 'expired', 'changed account', 'already resumed']) {
+for (const scenario of ['partial batch', 'fresh', 'delayed visibility', 'stopped', 'expired', 'changed account', 'already resumed']) {
   test('restart after Spotify accepted a write without replying: ' + scenario, async t => {
     const dir = mkdtempSync(join(tmpdir(), 'potok-restart-'));
     const previous = process.env.POTOK_DATA_DIR;
@@ -29,7 +30,8 @@ for (const scenario of ['fresh', 'delayed visibility', 'stopped', 'expired', 'ch
       accessToken: 'stub', expiresAt: Date.now() + 3600000 };
     const checkpoint = writeCheckpoints(dir).begin(draft, new Set(ids), scenario === 'already resumed' ? {} : null);
     writeFileSync(join(dir, 'state.json'), JSON.stringify({ accounts: { spotify: account }, pairs: [], drafts: { job: draft } }));
-    checkpoint.sending([ids[0]]);
+    const partialBatch = scenario === 'partial batch';
+    checkpoint.sending(partialBatch ? ids : [ids[0]]);
     // The provider accepted A, but the process stopped before received() or a new draft save.
     const present = [ids[0]];
     if (scenario === 'expired') {
@@ -38,7 +40,7 @@ for (const scenario of ['fresh', 'delayed visibility', 'stopped', 'expired', 'ch
       saved.at -= 16 * 60000;
       writeFileSync(file, JSON.stringify(saved));
     }
-    let delayed = scenario === 'delayed visibility';
+    let delayed = partialBatch || scenario === 'delayed visibility';
     const calls = [];
     t.mock.method(globalThis, 'fetch', async (url, options) => {
       const path = new URL(url).pathname;
@@ -62,9 +64,11 @@ for (const scenario of ['fresh', 'delayed visibility', 'stopped', 'expired', 'ch
     let request;
     t.mock.method(Server.prototype, 'listen', function (port, host, ready) {
       const handler = this.listeners('request')[0];
-      request = () => new Promise(resolve => handler({
-        url: '/api/drafts/job', method: 'GET', headers: { host: host + ':' + port }
-      }, {
+      request = (action = '', body) => new Promise(resolve => handler(Object.assign(
+        Readable.from(body ? [Buffer.from(JSON.stringify(body))] : []), {
+          url: '/api/drafts/job' + action, method: body ? 'POST' : 'GET',
+          headers: { host: host + ':' + port, 'content-type': 'application/json' }
+        }), {
         writeHead(status) { this.status = status; },
         end(data) { resolve({ status: this.status, body: JSON.parse(data) }); },
       }));
@@ -78,6 +82,28 @@ for (const scenario of ['fresh', 'delayed visibility', 'stopped', 'expired', 'ch
       return request();
     }
     const { status, body } = await restart(1);
+    if (partialBatch) {
+      // Both IDs were sent, only A was accepted, and the first read was stale.
+      assert.equal(body.status, 'partial', body.error);
+      assert.deepEqual(body.outcomes, ['unverified', 'unverified']);
+      async function settle(action, payload) {
+        assert.equal((await request(action, payload)).status, 202);
+        await new Promise(resolve => setImmediate(resolve));
+        return (await request()).body;
+      }
+      const verified = await settle('/verify', {});
+      assert.deepEqual(verified.outcomes, ['added', 'unverified']);
+      assert.ok(calls.every(([method]) => method === 'GET'));
+      const finished = await settle('/apply', { retry: [1] });
+      assert.equal(finished.status, 'done', finished.error);
+      assert.deepEqual(finished.outcomes, ['added', 'added']);
+      assert.deepEqual(present, ids);
+      assert.equal(calls.filter(([method]) => method === 'POST').length, 1);
+      calls.length = 0;
+      assert.equal((await restart(2)).body.status, 'done');
+      assert.deepEqual(calls, []);
+      return;
+    }
     if (scenario !== 'fresh' && scenario !== 'delayed visibility') {
       assert.deepEqual(calls, []);
       if (scenario === 'changed account') assert.equal(status, 409);
