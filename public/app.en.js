@@ -655,7 +655,9 @@ function draftView(page) {
   const sourceInfo = gap > 0 ? `<p class="meta">Received ${draft.sourceReceived} / ${draft.sourceExpected} · Difference ${gap}</p>` : '';
   const unavailableInfo = draft.sourceUnavailable ? `<p class="meta">Unavailable at source · ${draft.sourceUnavailable}</p>` : '';
   const searchInfo = draft.searchStats ? `<p class="meta">Cached · ${draft.searchStats.reused} · Batch · ${draft.searchStats.network} · Single requests · ${draft.searchStats.individual}</p>` : '';
-  const route = `${sourceInfo}${unavailableInfo}${searchInfo}<p class="meta">${sources[draft.source] || 'CSV'} → ${names[draft.dest]}${draft.target?.id ? " · ID " + esc(draft.target.id) : ""}</p>`;
+  const searchDetails = status === 'ready' && searchInfo
+    ? `<details class="search-details"><summary>Search details</summary>${searchInfo}</details>` : '';
+  const route = `${sourceInfo}${unavailableInfo}${searchDetails ? '' : searchInfo}<p class="meta">${sources[draft.source] || 'CSV'} → ${names[draft.dest]}${draft.target?.id ? " · ID " + esc(draft.target.id) : ""}</p>`;
   const heading = status === 'partial' ? 'Transfer verification' : status === 'done' ? 'Transfer complete' : status === 'applying' ? 'Transferring tracks' : 'Checking matches';
   const applying = status === 'applying' || status === 'preparing';
   if (draft.canUsePartial) return `${top}<section class="panel stack"><h2>Incomplete playlist</h2>${route}${notice(error, 'error')}<p>The report keeps the difference. The service did not supply the missing titles.</p><div class="form-actions"><button class="btn secondary" data-action="start-over">Start over</button><button class="btn secondary" data-action="resume-draft">Retry reading</button><button class="btn primary" data-action="accept-partial">Continue with available tracks</button></div></section>`;
@@ -694,7 +696,7 @@ function draftView(page) {
   }).join('')}</tbody></table></div>` : '';
   const done = status === 'done' ? `<p class="notice success">Added tracks: ${added}.${targetName ? ` Playlist «${esc(targetName)}».` : ''}${draft.target?.url ? ` ${external(draft.target.url, `Open in ${names[draft.dest]}`)}.` : ''}</p>` : '';
   return `${top}<section class="panel stack"><div class="panel-heading"><div><h2>${heading}</h2>${route}</div><button class="btn text" data-action="close-draft">${status === 'done' ? 'New transfer' : 'Back to setup'}</button></div>
-    ${reviewExports(csvLink)}
+    <div class="report-links">${reviewExports(csvLink)}${searchDetails}</div>
     ${draft.events?.some(e=>e.reported != null && e.reported !== e.observed) ? '<span class="meta">The service count differs from the list. Tracks were checked by ID.</span>' : ''}${error && draft.hasCsv ? '<p class="meta">The list has been saved. Continue here or download the CSV to import later.</p>' : ''}${connectionLink || (error ? notice(error, status === 'partial' || status === 'paused' ? 'error' : '') : '')}${done}${outcomeReport(draft.outcomes,rows)}${summary}
     ${['paused','ready'].includes(status) && rows.some((r,i)=>r.status==='searchFailed' && !Object.hasOwn(choices,i)) ? '<button class="btn secondary" data-action="retry-errors">Retry failed searches</button>' : ''}
     ${draft.failedPosition ? `<button class="btn secondary" data-action="skip-failed">Skip and continue · №${draft.failedPosition}</button>` : ''}${table}

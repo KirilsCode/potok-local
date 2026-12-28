@@ -655,7 +655,9 @@ function draftView(page) {
   const sourceInfo = gap > 0 ? `<p class="meta">Получено ${draft.sourceReceived} / ${draft.sourceExpected} · Расхождение ${gap}</p>` : '';
   const unavailableInfo = draft.sourceUnavailable ? `<p class="meta">Недоступно в источнике · ${draft.sourceUnavailable}</p>` : '';
   const searchInfo = draft.searchStats ? `<p class="meta">Из кеша · ${draft.searchStats.reused} · Пакетный поиск · ${draft.searchStats.network} · Отдельные запросы · ${draft.searchStats.individual}</p>` : '';
-  const route = `${sourceInfo}${unavailableInfo}${searchInfo}<p class="meta">${sources[draft.source] || 'CSV'} → ${names[draft.dest]}${draft.target?.id ? " · ID " + esc(draft.target.id) : ""}</p>`;
+  const searchDetails = status === 'ready' && searchInfo
+    ? `<details class="search-details"><summary>Подробности поиска</summary>${searchInfo}</details>` : '';
+  const route = `${sourceInfo}${unavailableInfo}${searchDetails ? '' : searchInfo}<p class="meta">${sources[draft.source] || 'CSV'} → ${names[draft.dest]}${draft.target?.id ? " · ID " + esc(draft.target.id) : ""}</p>`;
   const heading = status === 'partial' ? 'Проверка переноса' : status === 'done' ? 'Перенос завершён' : status === 'applying' ? 'Переносим треки' : 'Проверка совпадений';
   const applying = status === 'applying' || status === 'preparing';
   if (draft.canUsePartial) return `${top}<section class="panel stack"><h2>Неполный плейлист</h2>${route}${notice(error, 'error')}<p>В отчёте сохранится расхождение. Названия недостающих треков сервис не передал.</p><div class="form-actions"><button class="btn secondary" data-action="start-over">Начать с начала</button><button class="btn secondary" data-action="resume-draft">Повторить чтение</button><button class="btn primary" data-action="accept-partial">Продолжить с доступными</button></div></section>`;
@@ -694,7 +696,7 @@ function draftView(page) {
   }).join('')}</tbody></table></div>` : '';
   const done = status === 'done' ? `<p class="notice success">Добавлено треков: ${added}.${targetName ? ` Плейлист «${esc(targetName)}».` : ''}${draft.target?.url ? ` ${external(draft.target.url, `Открыть в ${names[draft.dest]}`)}.` : ''}</p>` : '';
   return `${top}<section class="panel stack"><div class="panel-heading"><div><h2>${heading}</h2>${route}</div><button class="btn text" data-action="close-draft">${status === 'done' ? 'Новый перенос' : 'К настройке'}</button></div>
-    ${reviewExports(csvLink)}
+    <div class="report-links">${reviewExports(csvLink)}${searchDetails}</div>
     ${draft.events?.some(e=>e.reported != null && e.reported !== e.observed) ? '<span class="meta">Счётчик сервиса расходится со списком. Треки сверены по ID.</span>' : ''}${error && draft.hasCsv ? '<p class="meta">Список сохранён. Продолжите здесь или скачайте CSV для импорта позже.</p>' : ''}${connectionLink || (error ? notice(error, status === 'partial' || status === 'paused' ? 'error' : '') : '')}${done}${outcomeReport(draft.outcomes,rows)}${summary}
     ${['paused','ready'].includes(status) && rows.some((r,i)=>r.status==='searchFailed' && !Object.hasOwn(choices,i)) ? '<button class="btn secondary" data-action="retry-errors">Повторить ошибки поиска</button>' : ''}
     ${draft.failedPosition ? `<button class="btn secondary" data-action="skip-failed">Пропустить и продолжить · №${draft.failedPosition}</button>` : ''}${table}

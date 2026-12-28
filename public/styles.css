@@ -483,3 +483,13 @@ dialog:has(.compare) { width:min(820px,calc(100% - 24px)); }
   font: inherit; font-size: 14px; text-decoration: none;
 }
 .review-exports :is(button, a):hover { background: var(--raised); }
+
+.search-details summary {
+  list-style: revert;
+  color: var(--muted);
+  font-size: 14px;
+  font-weight: 500;
+  padding-block: 6px;
+}
+.search-details summary::-webkit-details-marker { display: inline; }
+.search-details[open] summary { margin-bottom: 6px; }
