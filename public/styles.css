@@ -146,7 +146,16 @@ form.stack > .notice { margin-bottom: 0; }
 .preview-actions:empty { display: none; }
 .preview-actions .btn { min-height: 36px; }
 .preview-actions .btn[aria-pressed='true'] { background: var(--raised); border-color: var(--accent); color: var(--accent); }
-.status-chip { display: inline-block; padding: 4px 8px; border: 1px solid var(--border); color: var(--muted); border-radius: 5px; font-size: 12px; font-weight: 570; }
+.status-chip {
+  display: inline-block;
+  padding: .25rem .5rem;
+  border: 1px solid var(--border);
+  border-radius: var(--control-radius);
+  color: var(--muted);
+  font-size: .8125rem;
+  font-weight: 600;
+  line-height: 1.4;
+}
 .status-chip.green { border-color: var(--success-border); color: var(--success-ink); }
 .status-chip.amber { border-color: var(--warning-border); color: var(--warning-ink); }
 .status-chip.purple { border-color: var(--soft-accent); color: var(--accent); }
@@ -263,7 +272,6 @@ dialog::backdrop { background: #000a; }
 .recent-row .report-link { color: var(--accent); font-weight: 550; font-size: 13px; }
 .recent-row:is(:hover, :focus-visible) .report-link { text-decoration: underline; }
 .recent summary { width:fit-content; color:var(--muted); font-size:14px; padding:14px 12px; }
-.status-chip { border-radius: 4px; padding: 4px 8px; }
 #draft-slot .heading { display: grid; justify-items: center; justify-content: stretch; gap: 24px; margin-bottom: 24px; text-align: center; }
 #draft-slot .panel-heading h2 { margin-bottom:5px; }
 #draft-slot .form-actions { border-top: 1px solid var(--border); padding-top: 18px; }
