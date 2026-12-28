@@ -121,7 +121,7 @@ function pairList() {
 }
 function steps(draft) {
   const active = !draft ? Number(state.stage === 'target' || state.stage === 'csv') : ['applying', 'partial', 'done'].includes(draft.status) ? 3 : 2;
-  return `<ol class="steps" aria-label="Этапы переноса">${['Плейлист', 'Куда', 'Проверка', 'Перенос'].map((label, i) =>
+  return `<ol class="steps" aria-label="Этапы переноса">${['Источник', 'Назначение', 'Проверка', 'Перенос'].map((label, i) =>
     `<li${i === active ? ' aria-current="step"' : i < active ? ' class="step-complete"' : ''}><span>${i+1}</span>${label}</li>`).join('')}</ol>`;
 }
 const historyLabels = { preparing: 'Идёт поиск', ready: 'На проверке', applying: 'Переносим', paused: 'Пауза', partial: 'Не завершён', done: 'Завершён' };
@@ -171,8 +171,8 @@ function transferPage() {
   const prompt = target ? 'Куда перенести?' : sources[id];
   const targets = { ...names, csv:'CSV-файл' };
   delete targets[f.source];
-  const header = target ? `<p class="origin-label">${sources[f.source]} · ${esc(f.source === 'apple' ? 'По ссылке' : (state.playlists[f.source].find(p=>p.id===f.sourceId)?.name || f.sourceName || f.sourceId))}</p>
-    <div class="picker" role="group" aria-label="Куда">${Object.entries(targets).map(([key,name])=>`<button type="button" class="service" data-action="service" data-field="dest" data-id="${key}" aria-pressed="${key===id}">${name}</button>`).join('')}</div>` : '';
+  const header = target ? `<p class="origin-label"><strong>Источник</strong> ${sources[f.source]} · ${esc(f.source === 'apple' ? 'По ссылке' : (state.playlists[f.source].find(p=>p.id===f.sourceId)?.name || f.sourceName || f.sourceId))}</p>
+    <div class="picker" role="group" aria-label="Назначение">${Object.entries(targets).map(([key,name])=>`<button type="button" class="service" data-action="service" data-field="dest" data-id="${key}" aria-pressed="${key===id}">${name}</button>`).join('')}</div>` : '';
   if (target && id==='csv') return shell(prompt,`<form class="panel stack" data-form="export">${header}
     <input type="hidden" name="source" value="${f.source}"><input type="hidden" name="sourceId" value="${esc(f.sourceId)}">
     <p class="meta">Из-за региональных ограничений, удаления или изменения лицензий часть треков может отсутствовать в CSV.</p><div id="export-progress">${exportProgress()}</div>

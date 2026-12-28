@@ -320,7 +320,20 @@ dialog::backdrop { background: #000a; }
 .wizard-intro h1 { text-wrap: balance; }
 .wizard-workspace { min-width: 0; }
 .wizard .panel { gap: 20px; padding: clamp(16px, 3vw, 32px); }
-.wizard .picker button { flex: 1 1 auto; }
+@media (min-width: 960px) {
+  main:has(.wizard) { padding-top: 24px; }
+  .wizard { gap: 20px; }
+  .wizard-intro { gap: 16px; }
+}
+.wizard .service { display: flex; justify-content: center; align-items: center; gap: 8px; }
+.wizard .service::before {
+  content: ""; width: 5px; height: 10px; flex: none;
+  border: solid transparent; border-width: 0 2px 2px 0;
+  transform: translateY(-1px) rotate(45deg);
+}
+.wizard .service[aria-pressed=true]::before { border-color: var(--accent); }
+.wizard .service:focus-visible { outline-offset: 1px; }
+.origin-label strong { color: var(--text); margin-inline-end: 8px; }
 .origin-label { color: var(--muted); overflow-wrap: anywhere; }
 .services { display: grid; overflow: hidden; border: 1px solid var(--border); border-radius: var(--radius); background: var(--surface); }
 .provider {

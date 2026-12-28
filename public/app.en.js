@@ -121,7 +121,7 @@ function pairList() {
 }
 function steps(draft) {
   const active = !draft ? Number(state.stage === 'target' || state.stage === 'csv') : ['applying', 'partial', 'done'].includes(draft.status) ? 3 : 2;
-  return `<ol class="steps" aria-label="Transfer stages">${['Playlist', 'Destination', 'Check', 'Transfer'].map((label, i) =>
+  return `<ol class="steps" aria-label="Transfer stages">${['Source', 'Destination', 'Check', 'Transfer'].map((label, i) =>
     `<li${i === active ? ' aria-current="step"' : i < active ? ' class="step-complete"' : ''}><span>${i+1}</span>${label}</li>`).join('')}</ol>`;
 }
 const historyLabels = { preparing: 'Search in progress', ready: 'Under review', applying: 'We transfer', paused: 'Pause', partial: 'Not completed', done: 'Completed' };
@@ -171,7 +171,7 @@ function transferPage() {
   const prompt = target ? 'Choose a destination' : sources[id];
   const targets = { ...names, csv:'CSV file' };
   delete targets[f.source];
-  const header = target ? `<p class="origin-label">${sources[f.source]} · ${esc(f.source === 'apple' ? 'Use a playlist link' : (state.playlists[f.source].find(p=>p.id===f.sourceId)?.name || f.sourceName || f.sourceId))}</p>
+  const header = target ? `<p class="origin-label"><strong>Source</strong> ${sources[f.source]} · ${esc(f.source === 'apple' ? 'Use a playlist link' : (state.playlists[f.source].find(p=>p.id===f.sourceId)?.name || f.sourceName || f.sourceId))}</p>
     <div class="picker" role="group" aria-label="Destination">${Object.entries(targets).map(([key,name])=>`<button type="button" class="service" data-action="service" data-field="dest" data-id="${key}" aria-pressed="${key===id}">${name}</button>`).join('')}</div>` : '';
   if (target && id==='csv') return shell(prompt,`<form class="panel stack" data-form="export">${header}
     <input type="hidden" name="source" value="${f.source}"><input type="hidden" name="sourceId" value="${esc(f.sourceId)}">
