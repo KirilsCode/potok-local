@@ -1,4 +1,6 @@
+import { draftSchema, upgradeDrafts, validateReview } from './lib/draft-review.mjs';
 import { priorSearches, fillBatch, supportsBatch } from './lib/spotify-search.mjs';
+import { writeCheckpoints } from './lib/write-checkpoint.mjs';
 import { checkpoints } from './lib/checkpoints.mjs';
 import { resolvePosition, searchQueue, checkStop } from './lib/recovery.mjs';
 import { reconcileSelections, verifyDestination, readPlaylist, snapshotRows, transferReport, diagnosticSummary } from './lib/potok-engine.mjs';
@@ -24,6 +26,8 @@ const origin = `http://127.0.0.1:${port}`;
 const youtubePair = youtubePairing(origin);
 const dataDir = resolve(process.env.POTOK_DATA_DIR || resolve(root, '.data'));
 const journal = checkpoints(dataDir);
+const writes = writeCheckpoints(dataDir);
+const interruptedWrites = [];
 const dataFile = resolve(dataDir, 'state.json');
 const day = 86_400_000;
 const searchBatchSize = 8;
@@ -47,10 +51,19 @@ let db = initial;
 try { db = JSON.parse(readFileSync(dataFile, 'utf8')); }
 catch (error) { if (error.code !== 'ENOENT') throw error; }
 db.drafts ??= {};
+const upgradedDrafts = upgradeDrafts(db, dataDir);
 for (const saved of Object.values(db.drafts)) {
   const draft = { ...saved, searches: new Map(saved.searches) };
   if (draft.status === 'preparing' || draft.status === 'applying') {
     if (draft.status === 'preparing') journal.restore(draft);
+    if (draft.status === 'applying' && !draft.stopRequested && !draft.demo && draft.writePlan) {
+      const snapshot = writes.load(draft);
+      if (snapshot) {
+        draft.pendingIds = [...new Set([...(draft.pendingIds || []), ...snapshot.attempted])];
+        if (!draft.writePlan.resumed && snapshot.at <= Date.now() && snapshot.at >= Date.now() - 15 * 60_000)
+          interruptedWrites.push({ draft, snapshot });
+      }
+    }
     delete draft.stopRequested;
     recordEvent(draft, { status: "interrupted", targetId: draft.target?.id });
     draft.creationUnconfirmed = draft.status === 'applying' && draft.progress?.phase === 'creating' && !draft.target?.id;
@@ -78,7 +91,7 @@ for (const saved of Object.values(db.drafts)) {
 function save() {
   mkdirSync(dataDir, { recursive: true, mode: 0o700 });
   const temp = `${dataFile}.tmp`;
-  writeFileSync(temp, JSON.stringify(db), { mode: 0o600 });
+  writeFileSync(temp, JSON.stringify(db), { mode: 0o600, flush: true });
   renameSync(temp, dataFile);
 }
 function recordEvent(draft, values) {
@@ -124,6 +137,7 @@ const englishErrors = new Map([
   ['Есть одноимённые плейлисты. Для выбора по ID обновите расширение «Поток» до 1.9.12 или новее.', 'Multiple playlists share this name. Update the Potok extension to 1.9.12 or later to select by ID.'],
   ['Spotify ограничил частоту поиска. Повторите позже.', 'Spotify limited search requests. Try again later.'],
   ['Spotify не показал однозначный плейлист. Дайте плейлисту назначения уникальное название.', 'Spotify could not distinguish playlists. Give the destination a unique name.'],
+  ['Перенос остановлен. Прогресс сохранён.', 'Transfer stopped. Progress saved.'],
   ['Проверка остановлена. Прогресс сохранён.', 'Check stopped. Progress saved.'],
   ['Поиск не отвечает. Проверьте подключение и повторите ошибки.', 'Search is not responding. Check the connection and retry failed searches.'],
   ['Проверьте, создался ли плейлист. Начните новый перенос и выберите этот плейлист, если он появился.', 'Check whether the playlist was created. Start a new transfer and select that playlist if it appeared.'],
@@ -222,8 +236,8 @@ function nameForDraft(source, dest) {
 }
 
 function publicTrack(track, provider, demo) {
-  const { id, title, artist, artists, album, duration, isrc, alternative } = track;
-  return { id, title, artist, artists, album, duration, isrc, alternative, unavailable: track.unavailable,
+  const { id, title, artist, artists, album, duration, isrc, alternative, explicit } = track;
+  return { id, title, artist, artists, album, duration, isrc, alternative, explicit, unavailable: track.unavailable,
     url: !demo && id && (provider === 'apple' || providers.includes(provider)) ? trackUrl(provider, id) : undefined };
 }
 const canResumeDraft = draft => draft.status === 'paused' && !(draft.tracks && draft.rows.length >= draft.total);
@@ -238,12 +252,13 @@ const connectionRecovery = new Map([
 ]);
 function visibleDraft(draft) {
   const { id, status, error, source, dest, name, target, total, rows, added, progress } = draft;
-  return { events: draft.events, stopRequested: draft.stopRequested,
+  return { events: draft.events, stopRequested: draft.stopRequested, writeProgress: draft.writeProgress,
     sourceExpected: draft.sourceExpected ?? draft.partialSource?.expected,
     sourceReceived: draft.tracks?.length ?? draft.partialSource?.tracks.length,
     sourceUnavailable: draft.sourceUnavailable ?? (draft.tracks ?? draft.partialSource?.tracks)?.filter(t => t.unavailable).length,
     searchStats: draft.searchStats, writeProblem: draft.events?.findLast(e=>e.phase==='writing' && e.error)?.error,
     failedPosition: draft.failedPosition,
+    outcomeTimes: draft.outcomeTimes, review: draft.review, reviewGeneration: draft.reviewGeneration ?? 0,
     outcomes: draft.outcomes, hasCsv: Boolean(draft.snapshot), choices: draft.choices,
     id, status, error, source, sourceId: draft.sourceId, sourceName: draft.sourceName, dest, targetId: draft.targetId, name, target, total, added, progress,
     createdAt: draft.expiresAt - draftLifetime, lastReadAt: draft.lastReadAt, canResume: canResumeDraft(draft),
@@ -251,7 +266,7 @@ function visibleDraft(draft) {
     canUsePartial: status === 'paused' && Boolean(draft.partialSource),
     processed: rows.length, counts: summarize(rows),
     rows: ['preparing', 'applying'].includes(status) ? undefined : rows.map(row => ({
-      status: row.status, error: row.error, attempts: row.attempts, source: { ...publicTrack(row.track, source, draft.demo), row: row.track.row },
+      status: row.status, searchedAt: row.searchedAt, error: row.error, attempts: row.attempts, source: { ...publicTrack(row.track, source, draft.demo), row: row.track.row },
       match: row.match && publicTrack(row.match, dest, draft.demo),
       options: row.options.map(track => publicTrack(track, dest, draft.demo)),
     })) };
@@ -263,6 +278,22 @@ function getDraft(id, demo) {
   if (!demo) reject(providers.some(provider => draft.accounts[provider] !== accountFor(provider)?.userId), 'Аккаунт изменился. Создайте новый предпросмотр.', 409);
   return draft;
 }
+const reconnectDelays = [5000, 15000, 45000];
+async function reconnectDraft(draft, error, attempt) {
+  if (draft.demo || draft.stopRequested || attempt >= reconnectDelays.length ||
+      [401,403,429].includes(error.status)) return false;
+  const transient = [502,503,504].includes(error.status) ||
+          /Подключите расширение|не ответил|не открылась|Веб-плеер Spotify не открыл страницу|Вкладка Spotify была закрыта|Вкладка Spotify или время запроса изменились|Запрос к Spotify устарел|Время запроса истекло до добавления|message port closed|message channel closed|Receiving end does not exist|No tab with id|Вкладка Потока открыта/.test(error.message);
+  if (!transient) return false;
+  reportProgress(draft, 'reconnecting', draft.dest, attempt + 1, reconnectDelays.length);
+  recordEvent(draft, {attempt: attempt + 1, error: labelError(error)});
+  saveDraft(draft);
+  const until = Date.now() + reconnectDelays[attempt];
+  while (!draft.stopRequested && Date.now() < until)
+    await new Promise(resolve => setTimeout(resolve, 250));
+  return !draft.stopRequested;
+}
+
 function prepareDraft(draft, retryErrors = false, choices = {}) {
   startJob(draft.demo, async () => {
     draft.status = 'preparing';
@@ -353,14 +384,25 @@ function prepareDraft(draft, retryErrors = false, choices = {}) {
           if (item) track = { ...track, ...item };
         }
         reportProgress(draft, 'matching', draft.dest, index, draft.total, track);
-        const result = await resolvePosition(
-          () => resolveTrack(track, client, draft.dest, destination, undefined, draft.searches, cache, stats),
-          attempt => {
+        let result;
+        for (let attempt = 0; ; attempt++) {
+          try {
+            result = await resolvePosition(
+              () => resolveTrack(track, client, draft.dest, destination, undefined, draft.searches, cache, stats),
+              attempt => {
+                checkStop(draft);
+                if (attempt > 1) recordEvent(draft, { position:index+1, attempt });
+              });
+            break;
+          } catch (error) {
+            if (!await reconnectDraft(draft, error, attempt)) throw error;
             checkStop(draft);
-            if (attempt > 1) recordEvent(draft, { position:index+1, attempt });
-          });
+            getDraft(draft.id, draft.demo);
+            reportProgress(draft, 'matching', draft.dest, index, draft.total, track);
+          }
+        }
         failures = result.status === 'searchFailed' ? failures+1 : 0;
-        draft.rows[index] = { track, ...result };
+        draft.rows[index] = { track, ...result, searchedAt: Date.now() };
         reportProgress(draft, 'matching', draft.dest, draft.rows.length, draft.total);
         journal.append(draft,index);
         if (failures >= 3)
@@ -380,14 +422,24 @@ function prepareDraft(draft, retryErrors = false, choices = {}) {
     }
   });
 }
-function applyDraft(draft, changes = {}, retry, verifyOnly = false) {
+function updateOutcomes(draft, next) {
+  const now = Date.now();
+  const previous = draft.outcomes;
+  const times = draft.outcomeTimes || [];
+  draft.outcomeTimes = next.map((status, i) => status === 'pending' ? null :
+    previous?.[i] === status ? (times[i] ?? null) : now);
+  draft.outcomes = next;
+}
+
+function applyDraft(draft, changes = {}, retry, verifyOnly = false, recovery = null) {
+  reject(active.has(draft.demo), 'Дождитесь завершения текущей операции.', 409);
   reject(draft.creationUnconfirmed, draft.error, 409);
   reject(!['ready', 'paused', 'partial'].includes(draft.status), 'Сейчас нельзя перенести треки.', 409);
   reject(!changes || typeof changes !== 'object' || Array.isArray(changes), 'Проверьте выбранные треки.');
   delete draft.stopRequested;
   const previous = draft.status;
   const partial = previous === 'partial' && draft.outcomes?.includes('unverified');
-  if (partial) {
+  if (partial && !recovery) {
     reject(!verifyOnly && (!Array.isArray(retry) || !retry.length ||
       retry.some(i => !Number.isInteger(i) || draft.outcomes[i] !== 'unverified')), 'Проверьте выбранные треки.');
     changes = verifyOnly ? {} : Object.fromEntries(retry.map(i => [i,changes[i] === undefined ? draft.choices?.[i] : changes[i]]));
@@ -409,7 +461,16 @@ function applyDraft(draft, changes = {}, retry, verifyOnly = false) {
   const selectedById = new Map(selectedTracks.map(track => [track.id, track]));
   const ids = [...selectedById.keys()];
   reject(!ids.length && !partial, 'Выберите хотя бы один трек для переноса.');
+  const allowed = new Set(recovery ? draft.writePlan.allowed : verifyOnly ? [] : partial
+    ? retry.map(i => choices[i] === undefined ? draft.rows[i].match?.id : choices[i]).filter(Boolean) : ids);
+  reject([...allowed].some(id => !selectedById.has(id)), 'Проверьте выбранные треки.', 409);
   startJob(draft.demo, async () => {
+    delete draft.writePlan;
+    delete draft.writeProgress;
+    if (!verifyOnly && !recovery) {
+      draft.reviewGeneration = (draft.reviewGeneration ?? 0) + 1;
+      delete draft.review;
+    }
     draft.choices = choices;
     draft.status = 'applying';
     recordEvent(draft, { status: 'applying', phase: 'validating', selected: ids.length });
@@ -420,10 +481,19 @@ function applyDraft(draft, changes = {}, retry, verifyOnly = false) {
       if (received) draft.lastReadAt = Date.now();
       reportProgress(draft, retrying ? 'retrying' : 'verifying', draft.dest, done, total);
     };
-    const attempted = new Set();
+    let checkpoint;
+    if (recovery) recordEvent(draft, { status: 'resuming', targetId: draft.target.id });
+    const checkAccount = () => {
+      checkStop(draft);
+      if (!draft.demo && (draft.accounts[draft.dest] !== accountFor(draft.dest)?.userId ||
+          api(draft.dest, false) !== client))
+        throw new AppError('Аккаунт изменился. Создайте новый предпросмотр.', 409);
+    };
+    let consecutiveFailures = 0;
+    let lastConfirmed = draft.added || 0;
     for (let attempt = 0; ; attempt++) {
       try {
-        checkStop(draft);
+        checkAccount();
         saveDraft(draft);
         let existing = [];
         checkStop(draft);
@@ -441,81 +511,129 @@ function applyDraft(draft, changes = {}, retry, verifyOnly = false) {
           draft.targetId = draft.target.id;
           saveDraft(draft);
         } else {
-          draft.target = await availablePlaylist(draft.dest, draft.target?.id || draft.targetId, draft.demo, true);
+          const expectedId = draft.target?.id || draft.targetId;
+          const destination = await availablePlaylist(draft.dest, expectedId, draft.demo, true);
+          reject(destination.id !== expectedId, 'Проверьте выбранные треки.', 409);
+          draft.target = destination;
+          draft.targetId = expectedId;
           // A read-only check can confirm present IDs despite a stale count.
           // A write requires a complete snapshot before treating any ID as absent.
           existing = verifyOnly ? await readPlaylist(client, { id:draft.target.id }, verifying, undefined, true)
             : await readTracks(draft, draft.dest, draft.target, draft.demo);
         }
+        checkAccount();
         const present = new Set(existing.map(t => t.id));
         const check = reconcileSelections(selectedById, existing);
         for (const id of Object.keys(check.alternatives)) present.add(id);
-        const approved = partial ? new Set((verifyOnly ? [] : retry).map(i => choices[i] === undefined ? draft.rows[i].match?.id : choices[i])) : null;
-        const requested = verifyOnly ? [] : check.missing.filter(id => !attempted.has(id) && (!approved || approved.has(id)));
+        // Lost replies are not permission to resend. Only untouched positions
+        // in the original selection can advance automatically after a fresh read.
+        const added = new Set(draft.confirmedIds || []);
+        if (!verifyOnly && !draft.demo && !checkpoint) {
+          // A later stale read cannot expand the queue to include tracks that
+          // were already present when this operation started.
+          if (!recovery) for (const id of allowed) if (present.has(id) || added.has(id)) allowed.delete(id);
+          checkpoint = writes.begin(draft, allowed, recovery);
+        }
+        const requested = check.missing.filter(id => allowed.has(id) && !checkpoint?.attempted.has(id)
+          && !added.has(id));
         if (partial) recordEvent(draft, { phase:'verifying', targetId:draft.target.id, observed:existing.length,
           reported:draft.target.count, ...check });
-        const added = new Set(draft.confirmedIds || []);
         const pending = new Set(draft.pendingIds || []);
+        for (const id of checkpoint?.attempted || []) pending.add(id);
         for (const id of pending) if (present.has(id)) added.add(id);
         draft.confirmedIds = [...added];
         draft.added = added.size;
         draft.pendingIds = check.missing.filter(id => pending.has(id));
         let checked = 0;
-        const writing = () => reportProgress(draft, 'writing', draft.dest, checked, requested.length, selectedById.get(requested[checked]));
+        const offset = checkpoint ? allowed.size - requested.length : 0;
+        const writing = () => reportProgress(draft, 'writing', draft.dest, offset + checked,
+          offset + requested.length, selectedById.get(requested[checked]));
         const tick = () => { checked++; writing(); };
         const outcomes = missing => transferReport(draft.rows, choices, present, added, missing, draft.total);
-        draft.outcomes = outcomes(new Set(check.missing));
+        updateOutcomes(draft, outcomes(new Set(check.missing)));
         if (!requested.length && check.missing.length) throw new AppError('Не все треки подтверждены. Проверьте отчёт.', 409);
         if (requested.length) {
-          for (const id of requested) pending.add(id);
-          draft.pendingIds = check.missing.filter(id => pending.has(id));
+          if (draft.demo) for (const id of requested) pending.add(id);
           writing();
           recordEvent(draft, { targetId: draft.target.id, requested: requested.length, requestedIds: requested, before: existing.length });
           saveDraft(draft);
           let writeError;
           try {
             checkStop(draft);
-            await appendTracks(client, draft.target.id, existing, requested, () => { tick(); checkStop(draft); },
-              writing, (id,error) => { recordEvent(draft, { id, error: labelError(error) }); tick(); checkStop(draft); },
-              { selectedById, beforeWrite(id) { checkStop(draft); attempted.add(id); } });
+            await appendTracks(client, draft.target.id, existing, requested, id => {
+              checkpoint?.received(id);
+              tick();
+              checkStop(draft);
+            }, writing, (id,error) => {
+              recordEvent(draft, { id, error: labelError(error) }); tick(); checkStop(draft);
+            }, {
+              selectedById,
+              beforeWrite(...batch) {
+                checkAccount();
+                checkpoint?.sending(batch);
+                for (const id of batch) pending.add(id);
+              },
+              notDelivered(id) { checkpoint?.unsent(id); pending.delete(id); }
+            });
           } catch (error) {
             writeError = error;
             recordEvent(draft, { error: labelError(error), track: draft.progress.track, processed: checked });
           }
+          draft.pendingIds = [...pending].filter(id => !present.has(id));
+          checkStop(draft);
           reportProgress(draft, 'verifying', draft.dest);
+          saveDraft(draft);
           const fresh = await availablePlaylist(draft.dest, draft.target.id, draft.demo, true);
+          reject(fresh.id !== draft.target.id, 'Проверьте выбранные треки.', 409);
           const verification = await verifyDestination(client, fresh, selectedById, verifying);
           recordEvent(draft, { phase: "verifying", targetId: fresh.id, ...verification });
           const missing = new Set(verification.missing);
           draft.pendingIds = [...missing].filter(id => pending.has(id));
-          for (const id of requested) if (!missing.has(id)) added.add(id);
+          for (const id of pending) if (!missing.has(id)) added.add(id);
           draft.confirmedIds = [...added];
           draft.added = added.size;
-          draft.outcomes = outcomes(missing);
+          updateOutcomes(draft, outcomes(missing));
           if (missing.size && writeError) throw writeError;
           if (missing.size) throw new AppError('Не все треки подтверждены. Проверьте отчёт.', 409);
         }
         draft.status = draft.rows.length < draft.total ? 'paused' : 'done';
       } catch (error) {
-        const transient = [502,503,504].includes(error.status) ||
-          /Подключите расширение|не ответил|не открылась|Receiving end does not exist|No tab with id|Вкладка Потока открыта/.test(error.message);
-        if (client === webSpotify.provider && !verifyOnly && transient && !draft.stopRequested &&
-            draft.target?.id && attempt < 3 && !draft.creationUnconfirmed) {
-          reportProgress(draft, 'reconnecting', draft.dest, attempt+1, 3);
-          recordEvent(draft, {attempt:attempt+1,error:labelError(error)});
-          saveDraft(draft);
-          const until = Date.now() + [5000,15000,45000][attempt];
-          while (!draft.stopRequested && Date.now()<until) await new Promise(resolve=>setTimeout(resolve,250));
-          continue;
+        if (draft.added > lastConfirmed) {
+          lastConfirmed = draft.added;
+          consecutiveFailures = 0;
         }
-        draft.error = labelError(error);
+        // Independent interruptions on long playlists get a fresh delay budget
+        // only after confirmed progress. Never spin on an unresponsive service.
+        if (!verifyOnly && attempt < 12 && (draft.target?.id || draft.targetId) && !draft.creationUnconfirmed &&
+            await reconnectDraft(draft, error, consecutiveFailures++)) continue;
+        draft.error = draft.stopRequested ? 'Перенос остановлен. Прогресс сохранён.' : labelError(error);
         draft.status = 'partial';
       }
       break;
     }
     if (draft.status === 'paused' && previous === 'paused') draft.error = 'Обработанная часть перенесена. Продолжите проверку оставшихся треков.';
+    if (checkpoint) {
+      const confirmed = new Set(draft.confirmedIds);
+      draft.pendingIds = [...new Set([...(draft.pendingIds || []), ...checkpoint.attempted])]
+        .filter(id => !confirmed.has(id));
+    }
+    delete draft.writePlan;
+    delete draft.writeProgress;
     saveDraft(draft);
+    writes.clear(draft);
   });
+}
+
+function resumeInterruptedWrite() {
+  // At most one live job can have held the lock. Never infer intent from
+  // a legacy draft, a stopped operation, a check-only request or a title.
+  if (interruptedWrites.length !== 1) { interruptedWrites.length = 0; return; }
+  const { draft, snapshot } = interruptedWrites.pop();
+  if (!draft.accounts?.[draft.dest] || draft.creationUnconfirmed || draft.status !== 'partial') return;
+  try {
+    getDraft(draft.id, false);
+    applyDraft(draft, {}, undefined, false, snapshot);
+  } catch (error) { draft.error = labelError(error); }
 }
 
 function pairSettings(body) {
@@ -708,6 +826,7 @@ function runScheduled() {
   for (const [id, draft] of drafts) {
     if (draft.expiresAt >= Date.now() || ['preparing', 'applying'].includes(draft.status)) continue;
     journal.clear(draft);
+    writes.clear(draft);
     drafts.delete(id);
     delete db.drafts[id];
     expired = true;
@@ -722,6 +841,7 @@ function runScheduled() {
 setInterval(runScheduled, 15_000).unref();
 
 const staticFiles = {
+  '/review-save.js': ['public/review-save.js', 'text/javascript; charset=utf-8'],
   '/language.js': ['public/language.js', 'text/javascript; charset=utf-8'],
   '/service-spotify.png': ['public/service-spotify.png', 'image/png'],
   '/service-youtube.png': ['public/service-youtube.png', 'image/png'],
@@ -944,7 +1064,10 @@ const server = createServer(async (request, response) => {
         && (demo || providers.every(key => d.accounts[key] === accountFor(key)?.userId)));
       return json(recent.map(d => ({
         id: d.id, name: d.target?.name || d.name || d.sourceName || 'Плейлист',
-        source: d.source, dest: d.dest, status: d.status, total: d.total, added: d.added, createdAt: d.expiresAt - draftLifetime,
+        source: d.source, dest: d.dest, status: d.status, total: d.total, added: d.added,
+        lastActivity: Math.max(d.writeProgress?.at || 0, d.review?.savedAt || 0, d.events?.at(-1)?.at || 0),
+        unverified: d.outcomes?.filter(status => status === 'unverified').length || 0,
+        createdAt: d.expiresAt - draftLifetime,
       })));
     }
     if (method === 'GET' && path === '/api/pairs') return json(db.pairs.filter(pair => pair.demo === demo).map(pairView));
@@ -1035,6 +1158,8 @@ const server = createServer(async (request, response) => {
         db.pairs = db.pairs.filter(pair => pair.demo);
         for (const [key, draft] of drafts) {
           if (draft.demo) continue;
+          writes.clear(draft);
+          journal.clear(draft);
           drafts.delete(key);
           delete db.drafts[key];
         }
@@ -1049,11 +1174,19 @@ const server = createServer(async (request, response) => {
         reject(source === 'csv' && typeof body.csv !== 'string', 'Выберите CSV-файл.');
         reject(source === 'csv' && Buffer.byteLength(body.csv) > 4_000_000, 'Файл слишком большой. Максимум 4 МБ.', 413);
         const name = body.targetId || !body.name && source !== 'csv' ? undefined : validateName(body.name, dest);
-        const draft = { id: randomUUID(), demo, accounts: userIds(), source, dest, name, targetId: body.targetId, matchingRevision,
+        const draft = { id: randomUUID(), schemaVersion: draftSchema, demo, accounts: userIds(), source, dest, name, targetId: body.targetId, matchingRevision,
           sourceId: body.sourceId, csv: body.csv, rows: [], searches: new Map(), expiresAt: Date.now() + draftLifetime, added: 0 };
         prepareDraft(draft);
         drafts.set(draft.id, draft);
         return json(visibleDraft(draft), 202);
+      }
+      if (section === 'drafts' && action === 'review') {
+        const draft = getDraft(id, demo);
+        reject(!['ready','paused','partial'].includes(draft.status), 'Дождитесь завершения операции.', 409);
+        const review = validateReview(draft, body);
+        saveDraft({ ...draft, review });
+        draft.review = review;
+        return json({ sequence: review.sequence });
       }
       if (section === 'drafts' && action === 'search') {
         const draft = getDraft(id, demo);
@@ -1079,7 +1212,10 @@ const server = createServer(async (request, response) => {
       }
       if (section === 'drafts' && action === 'stop') {
         const draft = getDraft(id, demo);
-        if (['preparing','applying'].includes(draft.status)) draft.stopRequested = true;
+        if (['preparing','applying'].includes(draft.status)) {
+          draft.stopRequested = true;
+          saveDraft(draft);
+        }
         return json(visibleDraft(draft), 202);
       }
       if (section === 'drafts' && action === 'resume') {
@@ -1088,7 +1224,7 @@ const server = createServer(async (request, response) => {
         const retryErrors = body.retryErrors === true && draft.rows.some(row => row.status === 'searchFailed');
         reject(!canResumeDraft(draft) && !(retryErrors && draft.status === 'ready'), 'Сейчас проверку продолжить нельзя.', 409);
         if (body.skipFailed === true && draft.failedPosition === draft.rows.length+1 && draft.tracks?.[draft.rows.length]) {
-          draft.rows.push({ track:draft.tracks[draft.rows.length], status:'skipped', match:null, options:[] });
+          draft.rows.push({ track:draft.tracks[draft.rows.length], searchedAt:Date.now(), status:'skipped', match:null, options:[] });
         }
         if (body.acceptPartial === true && draft.partialSource) {
           const { name, tracks, expected } = draft.partialSource;
@@ -1154,6 +1290,8 @@ export const ready = new Promise((resolve, reject) => {
     server.off('error', reject);
     resolve();
     console.log(`Поток · ${origin}`);
+    resumeInterruptedWrite();
+    if (upgradedDrafts) save();
     runScheduled();
   });
 });

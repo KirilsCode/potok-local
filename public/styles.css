@@ -422,3 +422,19 @@ dialog:has(.compare) { width:min(820px,calc(100% - 24px)); }
   :root { --border: var(--control-border); --muted: var(--text); --quiet: var(--text); }
   :focus-visible { outline-width: 3px; }
 }
+
+.result-panel .result-query { flex: 1 1 260px; min-width: 0; }
+.result-panel .tracks-table th:first-child { width: 30%; }
+.result-panel .tracks-table th:nth-child(3) { width: 23%; }
+.result-detail { font-size: 14px; }
+.result-detail :is(small,time) { display: block; margin-top: 5px; }
+.result-reason { color: var(--text); overflow-wrap: anywhere; }
+.result-panel [data-result-row] { scroll-margin-block: 48px; }
+@media (min-height: 580px) {
+  dialog[open]:has(.compare) { display: flex; flex-direction: column; overflow: hidden; }
+  .compare-heading { flex: none; }
+  dialog .compare { display: flex; flex-direction: column; min-height: 0; }
+  .compare .original { max-height: 21dvh; overflow: auto; flex: none; }
+  .compare .candidates { min-height: 0; overscroll-behavior: contain; }
+  .compare :is(.panel-heading,.search-track) { flex: none; }
+}

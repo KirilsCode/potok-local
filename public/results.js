@@ -4,11 +4,13 @@ import { reportTracks } from '/transfer-report.js';
 export function transferResults(draft, review, choices, {esc, external, trackCell, selectedId, outcomeLabels, csvLink, route, demo, connectionLink}) {
   const t = (ru,en) => document.documentElement.lang === 'en' ? en : ru;
   const counts = {};
-  const items = reportTracks(draft).map(({ result: status }, i) => {
+  const time = new Intl.DateTimeFormat(document.documentElement.lang || 'ru', { dateStyle:'short', timeStyle:'short' });
+  const methods = { manual:t('Вручную','Manual'), automatic:t('Автоматически','Automatic'), skipped:t('Пропуск','Skip') };
+  const items = reportTracks(draft).map(({ result: status, error, updatedAt, selection }, i) => {
     const row = draft.rows[i];
     counts[status] = (counts[status] || 0) + 1;
     const match = row?.options.find(o => o.id === selectedId(row,i,choices));
-    return {i,row,status,match};
+    return {i,row,status,match,error,updatedAt,selection};
   });
   const empty=draft.status==='partial' && !draft.added && !counts.existing;
   const pending = (counts.unverified || 0) + (counts.writeError || 0);
@@ -30,17 +32,23 @@ export function transferResults(draft, review, choices, {esc, external, trackCel
       ? t('Выбор сохранён. Чтобы повторить запись или применить пропуски, нажмите «Применить решения».','Choices saved. Select “Apply decisions” to retry adding tracks or apply skips.')
       : t('Проверьте, появились ли треки в плейлисте. Эта проверка ничего не добавляет.','Check whether the tracks appeared in the playlist. This check adds nothing.')}</p>
       <div class="report-links">${button('verify-result',t('Проверить плейлист','Check playlist'),!selected.size)}
-      ${!selected.size && draft.dest==='spotify' && draft.target?.id ? button('retry-missing',t('Добавить отсутствующие','Add missing tracks')) : ''}
+      ${!selected.size && draft.target?.id ? button('retry-missing',t('Добавить отсутствующие','Add missing tracks')) : ''}
       ${(['unverified', 'writeError', 'all'].includes(filter) && selected.size < pending ? button('review-result',t('Разобрать по одному','Review one by one')) : '')}
       ${selected.size ? button('retry-result',t('Применить решения','Apply decisions')+' · '+selected.size,true):''}</div>` : ''}
     ${!connectionLink && draft.error && !['Не все треки подтверждены. Проверьте отчёт.', 'Some tracks could not be verified. Check the report.'].includes(draft.error) ? '<p class="meta">'+esc(draft.error)+'</p>':''}
     ${connectionLink}
     <div class="report-links">${keys.map(key=>`<button type="button" class="btn secondary" data-action="result-filter" data-id="${key}" aria-pressed="${filter===key}">${esc(label(key))} · ${key==='all'?items.length:counts[key]}</button>`).join('')}</div>
-    <div class="report-links"><input type="search" class="result-query" placeholder="${t('Трек или исполнитель','Track or artist')}" value="${esc(review.query || '')}">
+    <div class="report-links"><input type="search" class="result-query" aria-label="${t('Поиск по отчёту','Search report')}" placeholder="${t('Трек, исполнитель или #номер','Track, artist or #number')}" value="${esc(review.query || '')}">
     ${button('sort-result',review.sorted?t('По порядку','Original order'):t('По статусу','By status'))}</div>
+    <p class="meta" data-empty-results hidden>${t('Нет совпадений в выбранной категории.','No matches in this category.')}</p>
     <div class="preview-scroll" tabindex="0" aria-label="${t('Результаты переноса','Transfer results')}"><table class="tracks-table"><thead><tr>
-    <th scope="col">${t('Исходный трек','Source track')}</th><th scope="col">${t('Целевой трек','Destination track')}</th><th scope="col"><span class="visually-hidden">${t('Действия','Actions')}</span></th>
-    </tr></thead><tbody>${visible.map(({i,row,status,match})=>`<tr data-result-row><td><small class="meta">#${i+1} · ${esc(label(status))}</small>${row ? trackCell(row.source) : ''}</td>
-    <td>${match?trackCell(match):'—'}</td><td>${row && draft.outcomes[i]==='unverified'?`<button type="button" class="btn secondary" data-action="compare" data-id="${i}">${selected.has(i)?t('✓ Выбрано','✓ Reviewed'):t('Сравнить','Compare')}</button>`:''}</td></tr>`).join('')}</tbody></table></div>
+    <th scope="col">${t('Исходный трек','Source track')}</th><th scope="col">${t('Целевой трек','Destination track')}</th><th scope="col">${t('Результат','Result')}</th><th scope="col"><span class="visually-hidden">${t('Действия','Actions')}</span></th>
+    </tr></thead><tbody>${visible.map(({i,row,status,match,error,updatedAt,selection})=>`<tr data-result-row="${i+1}">
+    <td><small class="meta">#${i+1}</small>${row ? trackCell(row.source) : ''}</td>
+    <td>${match?trackCell(match):'—'}<small class="meta">${selected.has(i) ? t('Решение ещё не применено','Decision not applied yet') : methods[selection] || ''}</small></td>
+    <td class="result-detail"><span>${esc(label(status))}</span>
+    ${error ? `<small class="result-reason">${esc(error)}</small>` : ''}
+    ${updatedAt ? `<time class="meta" datetime="${updatedAt}">${time.format(new Date(updatedAt))}</time>` : ''}</td>
+    <td>${row && draft.outcomes[i]==='unverified'?`<button type="button" class="btn secondary" data-action="compare" data-id="${i}">${selected.has(i)?t('✓ Выбрано','✓ Reviewed'):t('Сравнить','Compare')}</button>`:''}</td></tr>`).join('')}</tbody></table></div>
   </section>`;
 }

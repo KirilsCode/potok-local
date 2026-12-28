@@ -95,12 +95,28 @@ async function closeWorkTab() {
 }
 
 async function page(step, expires, args = {}) {
-  const response = await chrome.tabs.sendMessage(workTab, { type: 'potok-spotify', job: activeJob?.id, step, expires, args });
+  // A frozen content script must not hold the extension's only job loop.
+  // player.js checks the same deadline before clicks. Never race a second write.
+  if (Date.now() >= expires) throw new Error('Веб-плеер Spotify не ответил.');
+  const mutating = step === 'add' || step === 'addInsidePlaylist';
+  if (activeJob && mutating) activeJob.mayHaveWritten = true;
+  let timer;
+  let response;
+  try {
+    response = await Promise.race([
+      chrome.tabs.sendMessage(workTab, { type: 'potok-spotify', job: activeJob?.id, step, expires, args }),
+      new Promise((_, reject) => {
+        timer = setTimeout(() => reject(new Error('Веб-плеер Spotify не ответил.')), expires - Date.now());
+      }),
+    ]);
+  } finally { clearTimeout(timer); }
   if (!response?.ok) {
     const error = new Error(response?.error || 'Веб-плеер Spotify не ответил.');
     error.code = response?.code;
     throw error;
   }
+  // Only an explicit false from the in-playlist path guarantees no click.
+  if (activeJob && step === 'addInsidePlaylist' && response.data === false) activeJob.mayHaveWritten = false;
   return response.data;
 }
 
@@ -166,13 +182,18 @@ export async function execute(job) {
   if (!validId(data.trackId)) throw new Error('Некорректная ссылка на трек Spotify.');
   const current = workTab && await chrome.tabs.get(workTab).catch(() => null);
   const target = { id: data.id, account, writable: true };
-  const destination = current && !current.active && current.url === spotify + path
+  const destination = current && !current.active && [spotify + path, spotify + path + "?potok-read=playlist-data"].includes(current.url)
     ? await page('playlist', expires, target)
     : await read(path, 'playlist', target);
-  const direct=data.requireId && await page('addInsidePlaylist',expires,{...data,account});
+  const direct = data.query && (data.requireId || data.deferVerification)
+    && await page('addInsidePlaylist', expires, { ...data, account });
+  if (direct && data.deferVerification) {
+    // A click is only a submission. The app reads back the batch by track ID.
+    return { id: data.trackId, playlistId: data.id, submitted: true };
+  }
   if (!direct) {
     await openPage(`/track/${data.trackId}`, expires);
-    await retryBackgroundRead('add', expires, { ...data, name: destination.name, account });
+    await page('add', expires, { ...data, name: destination.name, account });
   }
   await openPage(path, expires);
   const found = await retryBackgroundRead('contains', expires, { ...args, trackId: data.trackId });
@@ -199,7 +220,11 @@ function listen() {
       const keepAlive = setInterval(() => { void chrome.runtime.getPlatformInfo().catch(() => {}); }, 20_000);
       activeJob = { id: job.id, config: potok, reportedAt: 0 };
       try { result = { data: await execute(job) }; }
-      catch (error) { result = { code: error.code, error: error.message || 'Ошибка в веб-плеере Spotify.' }; }
+      catch (error) {
+        if (Date.now() >= job.expires) await closeWorkTab().catch(() => {});
+        const code = job.method === 'add' && !activeJob.mayHaveWritten ? 'before-write' : error.code;
+        result = { code, error: error.message || 'Ошибка в веб-плеере Spotify.' };
+      }
       finally {
         clearInterval(keepAlive);
         activeJob = undefined;

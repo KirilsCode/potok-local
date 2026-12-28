@@ -1,3 +1,4 @@
+import { queueReview, restoreReview } from '/review-save.js';
 import { transferResults } from '/results.js';
 import { formatReport } from '/transfer-report.js';
 import { setupFromDraft, sameTransferSetup, reviewOrder } from '/transfer-wizard.js';
@@ -53,7 +54,7 @@ function toast(input) {
 }
 async function call(path, body, signal) {
   const response = await fetch(`/api/${path}${path.includes('?') ? '&' : '?'}demo=${state.demo ? 1 : 0}`, body === undefined ? { signal } : {
-    method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body),
+    method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body), signal,
   });
   if (!response.ok) {
     const data = await response.json().catch(() => ({}));
@@ -88,14 +89,14 @@ function operationProgress(progress, fallback) {
   const { phase, provider, done, total } = progress || {};
   const service = sources[provider];
   const messages = {
-    reconnecting: 'Ждём восстановления связи, затем сверим плейлист',
+    reconnecting: 'Восстанавливаем связь с сервисом',
     retrying: `Повторяем чтение в ${service}`,
     validating: service ? `Открываем плейлист в ${service}` : provider === 'csv' ? 'Читаем CSV' : 'Проверяем плейлисты',
     reading: provider === 'apple' && done ? 'Загружено из Apple Music' : `Читаем треки в ${service}`,
     verifying: 'Сверяем треки в плейлисте',
     matching: `Ищем совпадения в ${service}`,
     creating: `Создаём плейлист в ${service}`,
-    writing: `Добавляем треки в ${service}`,
+    writing: `Обрабатываем очередь для ${service}`,
     formatting: 'Формируем CSV',
   };
   const counts = total ? ` · ${done} из ${total}` : done ? ` · ${done}` : '';
@@ -127,14 +128,20 @@ const historyLabels = { preparing: 'Идёт поиск', ready: 'На пров�
 function recentTransfers() {
   const recent = state.recent || [];
   if (!recent.length) return '';
-  const { status, source } = state.historyFilters;
-  const filtered = recent.filter(item => (!status || item.status === status) && (!source || item.source === source));
+  const { status, source, order = 'activity', query = '' } = state.historyFilters;
+  const filtered = recent.filter(item => (!status || (status === 'unverified' ? item.unverified > 0 : item.status === status))
+    && (!source || item.source === source)
+    && item.name.toLowerCase().includes(query.trim().toLowerCase()));
+  if (order === 'activity') filtered.sort((a,b) => (b.lastActivity || b.createdAt) - (a.lastActivity || a.createdAt));
+  if (order === 'name') filtered.sort((a,b) => a.name.localeCompare(b.name));
   const row = item => `<a class="recent-row" href="/?demo=${Number(state.demo)}&draft=${esc(item.id)}#transfer">
-    <strong>${esc(item.name)}</strong><span>${sources[item.source] || 'CSV'} → ${names[item.dest]}${item.createdAt ? '<small class="meta">' + date(item.createdAt) + '</small>' : ''}</span>
+    <strong>${esc(item.name)}${item.unverified ? '<small class="meta">Не подтверждено · '+item.unverified+'</small>' : ''}</strong><span>${sources[item.source] || 'CSV'} → ${names[item.dest]}${item.createdAt ? '<small class="meta">' + date(item.createdAt) + '</small>' : ''}</span>
     <span class="recent-count">${item.status === 'done' ? 'Добавлено ' + item.added : (item.total || 0) + ' в списке'}</span>
     <span class="status-chip ${item.status === 'done' ? 'green' : 'amber'}">${historyLabels[item.status]}</span></a>`;
   return `<section class="recent"><h2>Последние переносы</h2><div class="report-links">
-    ${select('history-status', 'Статус', option('', 'Все статусы', status) + options(historyLabels, status))}
+    <label class="field">Плейлист<input type="search" name="history-query" value="${esc(query)}" placeholder="Поиск по названию"></label>
+    ${select('history-order', 'Порядок', options({activity:'По активности', created:'По дате создания', name:'По названию'}, order))}
+    ${select('history-status', 'Статус', option('', 'Все статусы', status) + options({...historyLabels, unverified:'Есть неподтверждённые'}, status))}
     ${select('history-source', 'Источник', option('', 'Все источники', source) + options({...sources, csv:'CSV'}, source))}</div>
     ${filtered.length ? filtered.slice(0,3).map(row).join('') : '<p class="meta">По этим фильтрам переносов нет.</p>'}
     ${filtered.length > 3 ? `<details><summary>Ещё ${filtered.length - 3}</summary>${filtered.slice(3).map(row).join('')}</details>` : ''}</section>`;
@@ -246,7 +253,7 @@ function syncPage() {
   return `${title('Синхронизация', `<button class="btn primary" data-action="new-pair"${!readyProvider('spotify') || !readyProvider('youtube') ? ' disabled' : ''}>Связать плейлисты</button>`)}
     ${connectionsHint('spotify', 'youtube')}<section class="panel" aria-label="Связанные плейлисты"><div id="pair-list">${pairList()}</div></section>`;
 }
-const outcomeLabels = {searchFailed:'Ошибка поиска',"addedAutomatic":"Добавлено автоматически","addedManual":"Добавлено вручную","writeError":"Ошибка при записи","added":"Добавлено","existing":"Уже есть","pending":"Не обработано","missing":"Не найдено","review":"Нужно проверить","unavailable":"Недоступно","duplicate":"Повтор","skipped":"Пропущено","searchFailed":"Ошибка поиска","unverified":"Не подтверждено"};
+const outcomeLabels = {matched:'Найден',searchFailed:'Ошибка поиска',"addedAutomatic":"Добавлено автоматически","addedManual":"Добавлено вручную","writeError":"Ошибка при записи","added":"Добавлено","existing":"Уже есть","pending":"Не обработано","missing":"Не найдено","review":"Нужно проверить","unavailable":"Недоступно","duplicate":"Повтор","skipped":"Пропущено","searchFailed":"Ошибка поиска","unverified":"Не подтверждено"};
 function outcomeReport(items, rows = []) {
   if (!items?.length) return '';
   const count = items.reduce((all,key) => { all[key] = (all[key] || 0) + 1; return all; }, {});
@@ -303,16 +310,16 @@ function guidesPage() {
   const guides = [
     ['install', 'Установка и первый запуск', `
       <h3 id="mac">Mac с Apple Silicon</h3>
-      <ol><li><a href="https://github.com/KirilsCode/potok-local/releases/download/v1.9.8/Potok-Mac-arm64.zip">Скачайте архив для Mac</a> и распакуйте его.</li>
+      <ol><li><a href="https://github.com/KirilsCode/potok-local/releases/download/preview-1.9.15/Potok-Mac-arm64.zip">Скачайте архив для Mac</a> и распакуйте его.</li>
       <li>Закройте предыдущую версию, если она открыта. Перенесите «Поток.app» в «Программы» и откройте его.</li></ol>
       <h3 id="win">Windows x64</h3>
-      <ol><li><a href="https://github.com/KirilsCode/potok-local/releases/download/v1.9.8/Potok-Windows-x64.zip">Скачайте архив для Windows</a> и выберите «Извлечь всё».</li>
+      <ol><li><a href="https://github.com/KirilsCode/potok-local/releases/download/preview-1.9.15/Potok-Windows-x64.zip">Скачайте архив для Windows</a> и выберите «Извлечь всё».</li>
       <li>Запустите <code>Potok.exe</code> из распакованной папки. Оставьте остальные файлы рядом.</li></ol>
       <h3>Первый запуск</h3>
       <p>Выберите «Меню → Демо», чтобы попробовать <a href="#guides/transfer">перенос</a> без подключения аккаунтов. Для своих плейлистов откройте «Меню → Аккаунты».</p>
       <aside>Сборка Mac не нотариально заверена Apple. Целостность архива Windows проверена. Запуск на Windows ещё требует проверки.</aside>`],
     ['chrome', 'Расширение Chrome', `
-      <ol><li>В системном меню «Поток» выберите «Папка расширения Chrome». Для отдельной установки скачайте и распакуйте <a href="https://github.com/KirilsCode/potok-local/releases/download/v1.9.8/Potok-Chrome.zip">архив расширения</a>.</li>
+      <ol><li>В системном меню «Поток» выберите «Папка расширения Chrome». Для отдельной установки скачайте и распакуйте <a href="https://github.com/KirilsCode/potok-local/releases/download/preview-1.9.15/Potok-Chrome.zip">архив расширения</a>.</li>
       <li>Откройте <code>chrome://extensions</code> в Chrome и включите «Режим разработчика».</li>
       <li>Нажмите «Загрузить распакованное расширение». Выберите папку, в которой лежит <code>manifest.json</code>.</li>
       <li>Убедитесь, что расширение включено. Если установлена старая копия, отключите её и заново свяжите расширение с Потоком.</li></ol>
@@ -423,7 +430,15 @@ function filterResults() {
   if (!input) return;
   const query = input.value.toLowerCase().trim();
   reviewState(state.page).query = input.value;
-  for (const row of main.querySelectorAll('[data-result-row]')) row.hidden = !row.textContent.toLowerCase().includes(query);
+  const position = query.match(/^[#№]\s*(\d+)$/);
+  let visible = 0;
+  for (const row of main.querySelectorAll('[data-result-row]')) {
+    row.hidden = position ? Number(row.dataset.resultRow) !== Number(position[1]) :
+      !row.textContent.toLowerCase().includes(query);
+    if (!row.hidden) visible++;
+  }
+  const empty = main.querySelector('[data-empty-results]');
+  if (empty) empty.hidden = visible > 0;
 }
 main.addEventListener('input', event => { if (event.target.matches('.result-query')) filterResults(); });
 function updateDraft(page) {
@@ -439,6 +454,17 @@ function updateDraft(page) {
 }
 const reviewState = page => state.reviews[page] ??= { onlyReview: false, bulk: new Set() };
 const previewKey = page => `potok:${state.demo ? 'demo' : 'live'}:preview:${page}`;
+function saveDecision(page, position) {
+  const draft = state.drafts[page];
+  const review = reviewState(page);
+  if (Number.isInteger(position)) review.position = position;
+  queueReview(draft, review, state.choices[page], call, generation => {
+    const current = state.drafts[page];
+    if (current?.id === draft.id && current.reviewGeneration === generation)
+      toast('Не удалось сохранить выбор в истории. Оставь окно открытым.');
+  });
+  savePreview(page);
+}
 function savePreview(page) {
   try {
     const saved = state.savedPreview[page];
@@ -450,6 +476,7 @@ function savePreview(page) {
     const editing = !state.drafts[page];
     const review = editing ? saved.review : reviewState(page);
     const data = JSON.stringify({
+      generation: draft.reviewGeneration ?? 0, sequence: review.sequence, position: review.position,
       id: draft.id, editing, choices: editing ? saved.choices : state.choices[page],
       onlyReview: review.onlyReview, pendingFirst: review.pendingFirst,
       filter: review.filter, sorted: review.sorted, query: review.query,
@@ -478,18 +505,28 @@ async function restorePreview(page) {
   try {
     const id = page === 'transfer' && new URLSearchParams(location.search).get('draft');
     const local = JSON.parse(localStorage.getItem(previewKey(page)));
-    const saved = id && /^[a-f0-9-]{36}$/.test(id) && local?.id !== id ? JSON.parse(localStorage.getItem(previewKey(page) + ':' + id)) || { id } : local;
+    let saved = id && /^[a-f0-9-]{36}$/.test(id) && local?.id !== id ? JSON.parse(localStorage.getItem(previewKey(page) + ':' + id)) || { id } : local;
     if (!saved) return;
     const draft = await call(`drafts/${saved.id}`);
     if (state.drafts[page] || draft.status === 'done' && !id) return;
     state.drafts[page] = draft;
-    state.choices[page] = saved.choices || draft.choices || {};
-    state.reviews[page] = { onlyReview: saved.onlyReview === true, pendingFirst: saved.pendingFirst === true,
+    saved = restoreReview(saved, draft);
+    state.choices[page] = { ...(saved.choices || draft.choices) };
+    state.reviews[page] = { position: saved.position, sequence: saved.sequence, onlyReview: saved.onlyReview === true, pendingFirst: saved.pendingFirst === true,
       filter: saved.filter, sorted: saved.sorted, query: saved.query, bulk: new Set(saved.bulk || []),
       reviewed: new Set((saved.reviewed || []).filter(i => draft.outcomes?.[i] === 'unverified')) };
+    if (draft.status === 'partial' && draft.outcomes) {
+      for (const [i, outcome] of draft.outcomes.entries()) {
+        if (outcome === 'unverified') continue;
+        if (Object.hasOwn(draft.choices || {}, i)) state.choices[page][i] = draft.choices[i];
+        else delete state.choices[page][i];
+      }
+    }
     discardUnsafeBulk(page);
     if (!id && saved.editing && !['preparing', 'applying'].includes(draft.status)) return editPreview(page);
     await watchDraft(page);
+    if (Number.isInteger(saved.position) && state.page === page && state.drafts[page]?.id === draft.id)
+      main.querySelector(`[data-action="compare"][data-id="${saved.position}"]`)?.scrollIntoView({block:'nearest'});
   } catch { /* Keep saved choices if the status request failed. */ }
 }
 function trackCell(track) {
@@ -520,7 +557,7 @@ function discardUnsafeBulk(page) {
     bulk.delete(index);
     changed = true;
   }
-  if (changed) savePreview(page);
+  if (changed) saveDecision(page);
 }
 function previewStats(rows, choices, done = false) {
   const unique = new Set();
@@ -631,8 +668,11 @@ function draftView(page) {
   }
   if (applying) {
     const lastRead = draft.lastReadAt ? `<p class="meta">Последний ответ при чтении плейлиста · ${date(draft.lastReadAt)}</p>` : '';
+    const checkpoint = draft.writeProgress;
+    const savedAt = checkpoint ? `<p class="meta">Прогресс сохранён · ${date(checkpoint.at)} · Ответов по трекам · ${checkpoint.responded} / ${checkpoint.total}</p>` : '';
+    const stopWrite = status === 'applying' ? `<button class="btn secondary" data-action="stop-check" ${draft.stopRequested?'disabled':''}>${draft.stopRequested?'Останавливаем перенос…':'Остановить и сохранить'}</button>` : '';
     const recovery = draft.pollFailed ? `${notice('Не удалось обновить статус переноса.', 'error')}<button class="btn secondary" data-action="refresh-draft-status">Обновить статус</button>` : '';
-    return `${top}<section class="panel stack"><h2>${heading}</h2>${route}${csvLink}${draft.pollFailed ? '' : operationProgress(progress, 'Запускаем операцию')}${lastRead}${recovery}<button class="btn secondary" data-action="start-over">Отменить и начать сначала</button>${status === 'preparing' ? `<button class="btn secondary" data-action="stop-check" ${draft.stopRequested?'disabled':''}>Остановить проверку</button>` : ''}</section>`;
+    return `${top}<section class="panel stack"><h2>${heading}</h2>${route}${csvLink}${draft.pollFailed ? '' : operationProgress(progress, 'Запускаем операцию')}${lastRead}${savedAt}${recovery}${stopWrite}<button class="btn secondary" data-action="start-over">Отменить и начать сначала</button>${status === 'preparing' ? `<button class="btn secondary" data-action="stop-check" ${draft.stopRequested?'disabled':''}>Остановить проверку</button>` : ''}</section>`;
   }
   if (draft.outcomes && (status === 'done' || status === 'partial' && draft.outcomes.includes('unverified'))) {
     return top + '<button class="btn secondary" data-action="start-over">Отменить и начать сначала</button>' + transferResults(draft, reviewState(page), choices, {esc, external, trackCell, selectedId, outcomeLabels, csvLink, route, demo:state.demo, connectionLink});
@@ -662,6 +702,7 @@ function draftView(page) {
 }
 async function watchDraft(page) {
   let current = state.drafts[page];
+  let failures = 0;
   updateDraft(page);
   if (state.page === page) document.querySelector('#draft-slot')?.scrollIntoView({ block: 'nearest' });
   while (['preparing', 'applying'].includes(current.status)) {
@@ -674,10 +715,16 @@ async function watchDraft(page) {
       if (state.drafts[page] === current) {
         current.pollFailed = true;
         updateDraft(page);
+        // Retry only the status GET, never the action that started the job.
+        if (++failures <= 6) {
+          await new Promise(resolve => setTimeout(resolve, Math.min(15000, 1000 * 2 ** failures)));
+          continue;
+        }
       }
       return;
     }
     if (state.drafts[page] !== current) return;
+    failures = 0;
     current = updated;
     state.drafts[page] = current;
     discardUnsafeBulk(page);
@@ -710,9 +757,19 @@ function useFile(file) {
   if (name) name.value = state.csv.name;
 }
 
+main.addEventListener('input', event => {
+  const field = event.target;
+  if (field.name !== 'history-query' || event.isComposing) return;
+  const cursor = field.selectionStart;
+  state.historyFilters.query = field.value;
+  render();
+  const next = main.querySelector('[name="history-query"]');
+  next?.focus({preventScroll:true});
+  next?.setSelectionRange(cursor,cursor);
+});
 main.addEventListener('change', event => {
   const field = event.target;
-  if (field.name === 'history-status' || field.name === 'history-source') {
+  if (['history-status','history-source','history-order'].includes(field.name)) {
     state.historyFilters[field.name.slice('history-'.length)] = field.value;
     render();
     main.querySelector(`[name="${field.name}"]`)?.focus();
@@ -928,6 +985,7 @@ async function action(button) {
     const review = reviewState(state.page);
     if (action === 'result-filter') { review.filter = id; review.query = ''; }
     else review.sorted = !review.sorted;
+    savePreview(state.page);
     updateDraft(state.page);
     main.querySelector('.preview-scroll')?.scrollTo(0,0);
     return;
@@ -946,7 +1004,14 @@ async function action(button) {
     const current = state.drafts[page];
     if (!current) return;
     reviewState(page).reviewed = new Set((allMissing ? [] : retry).filter(i => current.outcomes?.[i] === 'unverified'));
-    if (!verify && current.status !== 'applying') state.choices[page] = current.choices || state.choices[page];
+    if (!verify && current.status !== 'applying') state.choices[page] = { ...current.choices };
+    if (verify && current.outcomes) {
+      for (const [i, outcome] of current.outcomes.entries()) {
+        if (outcome === 'unverified') continue;
+        if (Object.hasOwn(current.choices || {}, i)) state.choices[page][i] = current.choices[i];
+        else delete state.choices[page][i];
+      }
+    }
     savePreview(page);
     updateDraft(page);
     return;
@@ -1019,7 +1084,7 @@ async function action(button) {
     state.choices[page][i] = id || null;
     if (state.drafts[page].status === 'partial') (reviewState(page).reviewed ??= new Set()).add(i);
     reviewState(page).bulk.delete(i);
-    savePreview(page);
+    saveDecision(page, i);
     updateDraft(page);
     if (queue) nextReview(); else modal.close();
     if (!modal.open && state.drafts[page].status === 'partial') {
@@ -1150,7 +1215,7 @@ async function action(button) {
     const page = state.page;
     const draft = state.drafts[page];
     const updated = await call(`drafts/${draft.id}/${action === 'stop-check' ? 'stop' : 'resume'}`,
-      {retryErrors:action === 'retry-errors', skipFailed:action === 'skip-failed', choices:state.choices[page]});
+      {retryErrors:action === 'retry-errors', skipFailed:action === 'skip-failed', choices:state.choices[page]}, action === 'stop-check' ? AbortSignal.timeout(10000) : undefined);
     if (state.drafts[page]?.id !== draft.id) return;
     state.drafts[page] = updated;
     return watchDraft(page);
@@ -1211,7 +1276,8 @@ async function action(button) {
       review.bulk.clear();
       focus = 'pick-first';
     }
-    savePreview(page);
+    if (action === 'pick-first' || action === 'undo-pick-first') saveDecision(page);
+    else savePreview(page);
     updateDraft(page);
     if (action === 'filter-review' || action === 'order-review') document.querySelector('.preview-scroll')?.scrollTo(0, 0);
     document.querySelector(`[data-action="${focus}"]`)?.focus();

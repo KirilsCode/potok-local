@@ -357,17 +357,18 @@
     return exact.length ? exact : args.requireId ? [] : named;
   }
 
-  // On duplicate names, prefer the Add control inside the verified destination.
+  // Prefer the Add control inside the verified destination.
   async function addInsidePlaylist(args,expires) {
     if (!pagePath('playlist',args.id)) return false;
-    const active=await profile(expires);
-    if (active.userId!==args.account) throw new Error('В Chrome открыт другой аккаунт Spotify.');
     const root=query('main [data-testid="playlist-page"]');
     if (!root) return false;
     const input=all('input[type="search"],input[role="searchbox"],input[data-testid="search-input"]',root)
       .find(node=>shown(node) && !node.closest('[data-testid="playlist-tracklist"]'));
     if (!input) return false;
     if (!args.query) return false;
+    const active=await profile(expires);
+    if (active.userId!==args.account) throw new Error('В Chrome открыт другой аккаунт Spotify.');
+    if (!input.isConnected || !pagePath('playlist',args.id)) return false;
     fill(input,args.query);
     const stop=Math.min(expires-3000, Date.now()+3500);
     while (Date.now()<stop && root.isConnected && pagePath('playlist',args.id)) {
