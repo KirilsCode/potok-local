@@ -139,3 +139,26 @@ test('server and extension bridge continue after failed search, retry in place a
   assert.equal((await request(nextUrl)).status,'paused');
   assert.equal(JSON.parse(readFileSync(file)).drafts[next.id].rows.length,1);
 });
+
+test('unavailable guest recordings distinguish missing labels from competing editions', async () => {
+  const source = { title: 'Song', artist: 'Lead; Guest', duration: 180000, unavailable: true };
+  const near = { title: 'Song (feat. Guest)', artist: 'Lead', duration: 181000, id: 'near' };
+  const far = { ...near, duration: 182000, id: 'far' };
+  const resolve = (explicit, candidates) => resolveTrack({ ...source, explicit },
+    { search: async () => candidates }, 'youtube', indexDestination([]), null, new Map());
+  for (const label of [true, false]) {
+    const marked = { ...near, explicit: label };
+    assert.equal((await resolve(null, [marked])).match, marked);
+    assert.equal((await resolve(label, [marked])).match, marked);
+    assert.equal((await resolve(!label, [marked])).status, 'review');
+    assert.equal((await resolve(null, [marked, { ...far, explicit: label }])).match, marked);
+    for (const other of [null, !label]) {
+      const rival = { ...far, explicit: other };
+      const result = await resolve(null, [rival, marked]);
+      assert.equal(result.status, 'review');
+      assert.equal(result.match, null);
+      assert.deepEqual(result.options, [marked, rival]);
+    }
+  }
+  assert.equal((await resolve(null, [near, { ...far, explicit: null }])).match, near);
+});
