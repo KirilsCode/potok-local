@@ -3,7 +3,9 @@ name: Package Potok macOS preview
 on:
   push:
     branches:
-      - macos-preview
+      - native-macos-preview
+    paths:
+      - .github/workflows/macos-preview.yml
 
 permissions:
   contents: read
