@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import { spotifyBrowser } from '../lib/spotify-browser.mjs';
-import { spotifyQuery, manualSearch } from '../lib/spotify-search.mjs';
+import { spotifyQuery, manualSearch, queryKey, keyFor } from '../lib/spotify-search.mjs';
 import { parseSpotifyBrowserTrack } from '../lib/parser-spotify.mjs';
 import { rankCandidates } from '../lib/tracks.mjs';
 
@@ -104,4 +104,35 @@ test('manual Spotify search promotes a credited recording only for the original 
   const custom = await manualSearch(client, source, 'Orbit 42', 'spotify');
   assert.deepEqual(custom.map(t => t.id), ids);
   assert.deepEqual(calls, [query, 'Orbit 42']);
+});
+
+test('manual Spotify guest fallback uses one distinct query and respects rate limits', async () => {
+  const source = { provider:'youtube', title:'Orbit 42 (Feat. Zeta77)', artist:'Nova33', duration:182000 };
+  const query = spotifyQuery(source);
+  const plain = { ...source, title:'Orbit 42' };
+  assert.notEqual(queryKey(source), queryKey(plain));
+  assert.notEqual(keyFor(source), keyFor(plain));
+  const weak = [
+    { ...plain, id:'1'.repeat(22), artist:'Other55', duration:248000 },
+    { ...plain, id:'2'.repeat(22), title:'Else 17' }
+  ];
+  const exact = { ...plain, id:'4'.repeat(22), artist:'Nova33; Zeta77' };
+  const calls = [];
+  const limited = Object.assign(new Error('Retry-After: 60'), { status:429 });
+  let blocked;
+  const client = { async search(input) {
+    const q = spotifyQuery(input);
+    calls.push(q);
+    if (q === blocked) throw limited;
+    return q === query ? weak : [weak[1], { ...exact, id:'3'.repeat(22), title:'Orbit 42 (Live)' }, exact];
+  }};
+  assert.equal(rankCandidates(source, weak, 'spotify').match, null);
+  const results = await manualSearch(client, source, query, 'spotify');
+  assert.deepEqual(calls, [query, 'Orbit 42 Nova33']);
+  assert.deepEqual(results, [exact, ...weak]);
+  for (blocked of [query, 'Orbit 42 Nova33']) {
+    calls.length = 0;
+    await assert.rejects(manualSearch(client, source, query, 'spotify'), error => error === limited);
+    assert.deepEqual(calls, blocked === query ? [query] : [query, blocked]);
+  }
 });
