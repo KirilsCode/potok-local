@@ -74,10 +74,10 @@ button, summary { cursor: pointer; }
 button:disabled { cursor: default; opacity: .46; }
 .visually-hidden { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
 
-.topbar { background: var(--background); border-bottom: 1px solid var(--border); }
+.topbar { background: var(--surface); border-bottom: 1px solid var(--border); }
 .topbar-inner {
   width: min(100%, var(--workspace)); margin-inline: auto; padding-inline: var(--gutter);
-  min-height: 64px; display: grid; grid-template-columns: minmax(0, 1fr) auto; align-items: center; gap: 12px;
+  min-height: 52px; display: grid; grid-template-columns: minmax(0, 1fr) auto; align-items: center; gap: 12px;
 }
 #app-version { font-size: 13px; font-weight: 500; color: var(--quiet); margin-inline-start: 8px; }
 .brand { display: inline-flex; align-items: center; gap: 8px; font-size: 24px; letter-spacing: -.035em; font-weight: 600; }
@@ -297,11 +297,15 @@ dialog::backdrop { background: #000a; }
   .tracks-table tr { padding:10px 0; border-bottom:1px solid var(--border); }
 }
 
-.tools, .tools details { display: flex; align-items: center; gap: 8px; font-size: 14px; color: var(--muted); }
-.tools > a, .tools summary { position: relative; padding: 8px 12px; border-radius: var(--control-radius); white-space: nowrap; }
+.tools, .tools details { display: flex; align-items: center; gap: 4px; font-size: 14px; color: var(--muted); }
+.tools > a, .tools summary { position: relative; padding: 6px 10px; border-radius: var(--control-radius); white-space: nowrap; }
+.tools > .language-switch { margin-inline-start: 10px; }
 .tools > a[aria-current] { color: var(--text); background: var(--raised); }
 .tools > a[aria-current]::after {
   content: ''; position: absolute; inset: auto 12px -1px; height: 2px; background: var(--accent);
+}
+@media (max-width: 760px) {
+  .tools > a, .tools summary { padding-inline: 5px; }
 }
 .tools details { position: relative; }
 .tools summary { border: 1px solid var(--border); color: var(--text); font-weight: 500; }
@@ -372,7 +376,8 @@ dialog::backdrop { background: #000a; }
 @media (max-width: 700px) {
   .provider { min-height: 76px; padding: 12px 16px; gap: 12px; }
 }
-@media (max-width: 500px) {
+@media (max-width: 639px) {
+  .tools > .language-switch { margin-inline-start: 0; }
   .topbar-inner { grid-template-columns: minmax(0, 1fr); gap: 8px; padding-block: 12px 8px; }
   .tools { flex-wrap: wrap; justify-content: space-between; gap: 4px; }
   .tools > a, .tools summary { padding: 8px; font-size: 13px; }
