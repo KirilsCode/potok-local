@@ -50,7 +50,7 @@ for key,(platform,digest) in checks.items():
         messages = Path('spotify-browser', '_locales', locale, 'messages.json')
         (app/messages.parent).mkdir(parents=True, exist_ok=True)
         shutil.copy2(messages, app/messages)
-    for file in ['desktop/main.cjs','server.mjs']: shutil.copy2(file,app)
+    for file in ['desktop/main.cjs','desktop/reset.cjs','server.mjs']: shutil.copy2(file,app)
     (app/'package.json').write_text(json.dumps(dict(name='potok',productName='Potok',main='main.cjs',version=version,type='module')))
     if mac:
         run('codesign','--force','--deep','--sign','-',bundle)

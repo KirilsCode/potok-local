@@ -975,7 +975,10 @@ function startExport(provider, playlistId, demo) {
   return job;
 }
 
+let requests = 0;
+export const isBusy = () => active.size > 0 || requests > 0;
 const server = createServer(async (request, response) => {
+  requests++;
   try {
     reject(request.headers.host !== new URL(origin).host, 'Откройте приложение по адресу 127.0.0.1.', 403);
     const url = new URL(request.url, origin);
@@ -1281,7 +1284,7 @@ const server = createServer(async (request, response) => {
       const language = new URL(request.url, origin).searchParams.get('lang');
       send(response, error instanceof AppError ? error.status : 500, { error: localizedError(labelError(error), language) });
     }
-  }
+  } finally { requests--; }
 });
 server.on('close', () => webYoutube.close());
 export const ready = new Promise((resolve, reject) => {

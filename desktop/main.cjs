@@ -5,10 +5,37 @@ const {pathToFileURL} = require('node:url');
 const mac = process.platform === 'darwin';
 const origin = 'http://127.0.0.1:4317';
 let win;
+const { requestReset, finishReset } = require('./reset.cjs');
+function reset(en, busy) {
+  try {
+    const result = requestReset(app, busy, () => dialog.showMessageBoxSync(win, {
+      type: 'warning', defaultId: 0, cancelId: 0,
+      buttons: en ? ['Cancel', 'Reset'] : ['Отмена', 'Сбросить'],
+      message: en ? 'Reset Potok and restart?' : 'Сбросить Поток и перезапустить?',
+      detail: en
+        ? 'Local logins, tokens, settings, history, logs, checkpoints, backups, cookies and cache will be deleted. Sign in again after restart. External workspaces, exports and services are unchanged. Chrome may stay signed in.'
+        : 'Удалятся локальные входы, токены, настройки, история, журналы, контрольные точки, резервные копии, cookies и кэш. После перезапуска потребуется новый вход. Внешние рабочие папки, экспорт и сервисы сохранятся. Chrome может сохранить вход.'
+    }));
+    if (result === 'busy') dialog.showErrorBox('Potok', en
+      ? 'Finish active operations and close any separate Potok server first.'
+      : 'Завершите активные операции и закройте отдельный сервер Потока.');
+  } catch {
+    dialog.showErrorBox('Potok', en ? 'Cannot start reset.' : 'Не удалось начать сброс.');
+  }
+}
 app.setName('Potok');
 app.setPath('userData',join(app.getPath('appData'),'Potok'));
+if (mac) app.setPath('sessionData', app.getPath('userData'));
 if (!app.requestSingleInstanceLock()) app.quit();
 else {
+  if (mac) {
+    try { finishReset(app, process.argv); }
+    catch {
+      dialog.showErrorBox('Potok', 'Сброс не завершён. Часть данных могла сохраниться. / Reset incomplete. Some data may remain.');
+      app.exit(1);
+      return;
+    }
+  }
   app.on('second-instance', () => { win?.show(); win?.focus(); });
   app.whenReady().then(start).catch(error => {
     console.error(error.stack);
@@ -34,19 +61,22 @@ async function start() {
   process.env.POTOK_EXTENSION_STATE = installExtension(join(__dirname,'spotify-browser'),local,app.getVersion());
   // Only reuse a running developer instance with the same frontend.
   const response = await fetch(origin+'/app.js',{signal:AbortSignal.timeout(1800)}).catch(()=>null);
+  let busy = () => true;
   if (response) {
     if (!response.ok || await response.text() !== fs.readFileSync(join(__dirname,'public/app.js'),'utf8'))
       throw Object.assign(new Error(),{code:'EADDRINUSE'});
   } else {
-    const {ready, setPowerManager} = await import(pathToFileURL(join(__dirname,'server.mjs')).href);
+    const {ready, setPowerManager, isBusy} = await import(pathToFileURL(join(__dirname,'server.mjs')).href);
     setPowerManager(require('electron').powerSaveBlocker);
     await ready;
+    busy = isBusy;
   }
   const setMenu = en => Menu.setApplicationMenu(Menu.buildFromTemplate([
     ...(mac ? [{role:'appMenu'}] : []),
     {label:en?'Edit':'Правка',submenu:['undo','redo','separator','cut','copy','paste','selectAll'].map(role=>role==='separator'?{type:role}:{role})},
     {label:en?'Potok':'Поток',submenu:[
       {label:en?'Show Chrome extension folder':'Папка расширения Chrome',click:()=>shell.showItemInFolder(join(local,'spotify-browser'))},
+      ...(mac ? [{label:en?'Reset application…':'Сбросить приложение…',click:()=>reset(en, busy)}] : []),
       {label:en?'Reload':'Обновить',role:'reload'}, {label:en?'Close':'Закрыть',role:'close'}
     ]}
   ]));
