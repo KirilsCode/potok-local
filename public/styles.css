@@ -142,8 +142,9 @@ form.stack > .notice { margin-bottom: 0; }
 .file-box input { position: absolute; inset: 0; width: 100%; opacity: 0; cursor: pointer; }
 .file-box:focus-within { outline: 2px solid var(--focus); outline-offset: 3px; }
 #draft-slot:empty { display: none; }
-.preview-tools { display: grid; gap: 11px; }
-.preview-actions, .preview-counts { display: flex; align-items: center; flex-wrap: wrap; gap: 8px 12px; }
+#draft-slot { --review-gap: 10px; }
+.preview-tools { display: grid; gap: var(--review-gap); }
+.preview-actions, .preview-counts { display: flex; align-items: center; flex-wrap: wrap; gap: var(--review-gap); }
 .preview-actions:empty { display: none; }
 .preview-actions .btn { min-height: 36px; }
 .preview-actions .btn[aria-pressed='true'] { background: var(--raised); border-color: var(--accent); color: var(--accent); }
@@ -493,7 +494,7 @@ dialog:has(.compare) { width:min(820px,calc(100% - 24px)); }
     padding-top: 8px;
     gap: 6px;
   }
-  #draft-slot .panel:has(.preview-tools) { gap: 10px; padding-block: 18px; }
+  #draft-slot .panel:has(.preview-tools) { gap: var(--review-gap); padding-block: 18px; }
 }
 
 .review-exports { position: relative; width: fit-content; }
