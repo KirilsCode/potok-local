@@ -31,6 +31,11 @@ async function checkRead({ hiddenList }) {
       },
     },
     tabs: {
+      create: async options => {
+        opened = options;
+        tab = { id: 1, windowId: 1, status: 'complete', url };
+        return tab;
+      },
       get: async () => tab,
       onUpdated: { addListener() {}, removeListener() {} },
       remove: async () => {},
@@ -38,7 +43,7 @@ async function checkRead({ hiddenList }) {
         assert.equal(target, tab.id);
         assert.equal(message.step, 'tracks');
         if (++attempts === 1 && hiddenList) return { error: 'Scroll paused', code: 'spotify-hidden-scroll' };
-        assert.equal(focusedWindow, hiddenList ? tab.windowId : 9);
+        assert.equal(focusedWindow, 9);
         onMessage({ type: 'potok-spotify-progress', job: message.job, done: 506, total: 506 }, { tab, url }, () => {});
         return { ok: true, data: tracks };
       },
@@ -84,9 +89,8 @@ async function checkRead({ hiddenList }) {
     start();
     await result.promise;
     assert.equal(opened.url, url);
-    assert.equal(opened.focused, false);
-    assert.equal(opened.type, 'popup');
-    assert.deepEqual(focusedWindows, hiddenList ? [1, 9] : []);
+    assert.equal(opened.active, false);
+    assert.deepEqual(focusedWindows, []);
     assert.equal(attempts, hiddenList ? 2 : 1);
     assert.deepEqual(outgoing.map(item => item.body), [
       { id: job.id, done: 506, total: 506 },
@@ -98,7 +102,7 @@ async function checkRead({ hiddenList }) {
 }
 
 test('Spotify worker reads a queued playlist in an unfocused window and forwards progress', () => checkRead({ hiddenList: false }));
-test('Spotify worker temporarily focuses its window when Spotify pauses a hidden list', () => checkRead({ hiddenList: true }));
+test('Spotify worker keeps focus on the user tab when Spotify pauses a hidden list', () => checkRead({ hiddenList: true }));
 
 test('Spotify search gets the exact link of a result rendered without an anchor', async () => {
   const source = readFileSync(new URL('../spotify-browser/player.js', import.meta.url), 'utf8');

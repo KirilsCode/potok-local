@@ -3,12 +3,13 @@
   "default_locale": "en",
   "name": "__MSG_name__",
   "description": "__MSG_description__",
-  "version": "1.9.8",
+  "version": "1.9.14",
   "minimum_chrome_version": "120",
   "permissions": ["storage", "scripting", "alarms"],
   "optional_host_permissions": ["https://music.youtube.com/*"],
   "host_permissions": ["https://open.spotify.com/*", "http://127.0.0.1/*"],
   "content_scripts": [
+    { "matches": ["https://open.spotify.com/search/*"], "js": ["search-network.js"], "run_at": "document_start", "world": "MAIN" },
     { "matches": ["https://open.spotify.com/*"], "js": ["playlist-network.js"], "run_at": "document_start", "world": "MAIN" }
   ],
   "background": { "service_worker": "background.js", "type": "module" },

@@ -88,6 +88,7 @@ function operationProgress(progress, fallback) {
   const { phase, provider, done, total } = progress || {};
   const service = sources[provider];
   const messages = {
+    reconnecting: 'Ждём восстановления связи, затем сверим плейлист',
     retrying: `Повторяем чтение в ${service}`,
     validating: service ? `Открываем плейлист в ${service}` : provider === 'csv' ? 'Читаем CSV' : 'Проверяем плейлисты',
     reading: provider === 'apple' && done ? 'Загружено из Apple Music' : `Читаем треки в ${service}`,
@@ -245,7 +246,7 @@ function syncPage() {
   return `${title('Синхронизация', `<button class="btn primary" data-action="new-pair"${!readyProvider('spotify') || !readyProvider('youtube') ? ' disabled' : ''}>Связать плейлисты</button>`)}
     ${connectionsHint('spotify', 'youtube')}<section class="panel" aria-label="Связанные плейлисты"><div id="pair-list">${pairList()}</div></section>`;
 }
-const outcomeLabels = {"addedAutomatic":"Добавлено автоматически","addedManual":"Добавлено вручную","writeError":"Ошибка при записи","added":"Добавлено","existing":"Уже есть","pending":"Не обработано","missing":"Не найдено","review":"Нужно проверить","unavailable":"Недоступно","duplicate":"Повтор","skipped":"Пропущено","searchFailed":"Ошибка поиска","unverified":"Не подтверждено"};
+const outcomeLabels = {searchFailed:'Ошибка поиска',"addedAutomatic":"Добавлено автоматически","addedManual":"Добавлено вручную","writeError":"Ошибка при записи","added":"Добавлено","existing":"Уже есть","pending":"Не обработано","missing":"Не найдено","review":"Нужно проверить","unavailable":"Недоступно","duplicate":"Повтор","skipped":"Пропущено","searchFailed":"Ошибка поиска","unverified":"Не подтверждено"};
 function outcomeReport(items, rows = []) {
   if (!items?.length) return '';
   const count = items.reduce((all,key) => { all[key] = (all[key] || 0) + 1; return all; }, {});
@@ -495,9 +496,9 @@ function trackCell(track) {
   const title = track.title || (track.row ? `Строка ${track.row}` : 'Трек без названия');
   return `<span class="track-name">${track.url ? external(track.url, title) : esc(title)}</span>${track.artist ? `<span class="meta">${esc(track.artist)}</span>` : ''}`;
 }
-const rowLabels = { matched: 'Найден', existing: 'Уже в плейлисте', review: 'Требует выбора', missing: 'Не найден', unavailable: 'Недоступен' };
+const rowLabels = { searchFailed:'Ошибка поиска', skipped:'Пропущен', matched: 'Найден', existing: 'Уже в плейлисте', review: 'Требует выбора', missing: 'Не найден', unavailable: 'Недоступен' };
 const selectedId = (row, index, choices) => Object.hasOwn(choices, index) ? choices[index] : row.match?.id ?? null;
-const uncertain = row => ['review','missing','unavailable'].includes(row.status);
+const uncertain = row => ['review','missing','unavailable','searchFailed'].includes(row.status);
 const awaitingChoice = (row, index, choices) => uncertain(row) && !Object.hasOwn(choices, index);
 const firstMatchingOption = row => {
   if (row.status !== 'review') return;
@@ -613,9 +614,14 @@ function draftView(page) {
   if (!draft) return '';
   const { status, error, added, progress, rows = [] } = draft;
   const top = page === 'transfer' ? title(esc(draft.target?.name || draft.name || 'Перенос плейлиста'), steps(draft)) : '';
-  const route = `<p class="meta">${sources[draft.source] || 'CSV'} → ${names[draft.dest]}${draft.target?.id ? " · ID " + esc(draft.target.id) : ""}</p>`;
+  const gap = draft.sourceExpected - draft.sourceReceived;
+  const sourceInfo = gap > 0 ? `<p class="meta">Получено ${draft.sourceReceived} / ${draft.sourceExpected} · Расхождение ${gap}</p>` : '';
+  const unavailableInfo = draft.sourceUnavailable ? `<p class="meta">Недоступно в источнике · ${draft.sourceUnavailable}</p>` : '';
+  const searchInfo = draft.searchStats ? `<p class="meta">Из кеша · ${draft.searchStats.reused} · Пакетный поиск · ${draft.searchStats.network} · Отдельные запросы · ${draft.searchStats.individual}</p>` : '';
+  const route = `${sourceInfo}${unavailableInfo}${searchInfo}<p class="meta">${sources[draft.source] || 'CSV'} → ${names[draft.dest]}${draft.target?.id ? " · ID " + esc(draft.target.id) : ""}</p>`;
   const heading = status === 'partial' ? 'Проверка переноса' : status === 'done' ? 'Перенос завершён' : status === 'applying' ? 'Переносим треки' : 'Проверка совпадений';
   const applying = status === 'applying' || status === 'preparing';
+  if (draft.canUsePartial) return `${top}<section class="panel stack"><h2>Неполный плейлист</h2>${route}${notice(error, 'error')}<p>В отчёте сохранится расхождение. Названия недостающих треков сервис не передал.</p><div class="form-actions"><button class="btn secondary" data-action="start-over">Начать с начала</button><button class="btn secondary" data-action="resume-draft">Повторить чтение</button><button class="btn primary" data-action="accept-partial">Продолжить с доступными</button></div></section>`;
   const connectionLink = !applying && Object.hasOwn(names, draft.connectionRecovery)
     ? `<div class="notice error recovery-notice"><span>${esc(error)}</span><button type="button" class="btn secondary" data-action="draft-connections" data-id="${draft.connectionRecovery}">Открыть подключения</button></div>` : '';
   const choices = state.choices[page] || {};
@@ -626,10 +632,10 @@ function draftView(page) {
   if (applying) {
     const lastRead = draft.lastReadAt ? `<p class="meta">Последний ответ при чтении плейлиста · ${date(draft.lastReadAt)}</p>` : '';
     const recovery = draft.pollFailed ? `${notice('Не удалось обновить статус переноса.', 'error')}<button class="btn secondary" data-action="refresh-draft-status">Обновить статус</button>` : '';
-    return `${top}<section class="panel stack"><h2>${heading}</h2>${route}${csvLink}${draft.pollFailed ? '' : operationProgress(progress, 'Запускаем операцию')}${lastRead}${recovery}</section>`;
+    return `${top}<section class="panel stack"><h2>${heading}</h2>${route}${csvLink}${draft.pollFailed ? '' : operationProgress(progress, 'Запускаем операцию')}${lastRead}${recovery}<button class="btn secondary" data-action="start-over">Отменить и начать сначала</button>${status === 'preparing' ? `<button class="btn secondary" data-action="stop-check" ${draft.stopRequested?'disabled':''}>Остановить проверку</button>` : ''}</section>`;
   }
   if (draft.outcomes && (status === 'done' || status === 'partial' && draft.outcomes.includes('unverified'))) {
-    return top + transferResults(draft, reviewState(page), choices, {esc, external, trackCell, selectedId, outcomeLabels, csvLink, route, demo:state.demo, connectionLink});
+    return top + '<button class="btn secondary" data-action="start-over">Отменить и начать сначала</button>' + transferResults(draft, reviewState(page), choices, {esc, external, trackCell, selectedId, outcomeLabels, csvLink, route, demo:state.demo, connectionLink});
   }
   const stats = previewStats(rows, choices, status === 'done');
   const summary = `<div class="preview-tools"><div class="preview-counts" data-preview-counts role="status">${previewCounts(stats)}</div>
@@ -649,8 +655,10 @@ function draftView(page) {
   const done = status === 'done' ? `<p class="notice success">Добавлено треков: ${added}.${targetName ? ` Плейлист «${esc(targetName)}».` : ''}${draft.target?.url ? ` ${external(draft.target.url, `Открыть в ${names[draft.dest]}`)}.` : ''}</p>` : '';
   return `${top}<section class="panel stack"><div class="panel-heading"><div><h2>${heading}</h2>${route}</div><button class="btn text" data-action="close-draft">${status === 'done' ? 'Новый перенос' : 'К настройке'}</button></div>
     ${csvLink}<div class="report-links report-actions">${['json','csv','md'].map(format => `<button type="button" class="btn secondary" data-action="download-report" data-id="${format}">Отчёт ${format.toUpperCase()}</button>`).join('')}
-    ${draft.events?.some(e=>e.reported != null && e.reported !== e.observed) ? '<span class="meta">Счётчик сервиса расходится со списком. Треки сверены по ID.</span>' : ''}</div>${error && draft.hasCsv ? '<p class="meta">Список сохранён. Продолжите здесь или скачайте CSV для импорта позже.</p>' : ''}${connectionLink || (error ? notice(error, status === 'partial' || status === 'paused' ? 'error' : '') : '')}${done}${outcomeReport(draft.outcomes,rows)}${summary}${table}
-    ${status === 'done' ? '' : `<div class="form-actions">${draft.canResume ? '<button class="btn secondary" data-action="resume-draft">Продолжить проверку</button>' : ''}${rows.some(row => row.options.length) ? `<button class="btn primary" data-action="apply-draft"${stats.selected ? '' : ' disabled'}>${status === 'partial' ? 'Продолжить перенос' : 'Перенести выбранные'}</button>` : ''}</div>`}</section>`;
+    ${draft.events?.some(e=>e.reported != null && e.reported !== e.observed) ? '<span class="meta">Счётчик сервиса расходится со списком. Треки сверены по ID.</span>' : ''}</div>${error && draft.hasCsv ? '<p class="meta">Список сохранён. Продолжите здесь или скачайте CSV для импорта позже.</p>' : ''}${connectionLink || (error ? notice(error, status === 'partial' || status === 'paused' ? 'error' : '') : '')}${done}${outcomeReport(draft.outcomes,rows)}${summary}
+    ${['paused','ready'].includes(status) && rows.some((r,i)=>r.status==='searchFailed' && !Object.hasOwn(choices,i)) ? '<button class="btn secondary" data-action="retry-errors">Повторить ошибки поиска</button>' : ''}
+    ${draft.failedPosition ? `<button class="btn secondary" data-action="skip-failed">Пропустить и продолжить · №${draft.failedPosition}</button>` : ''}${table}
+    ${status === 'done' ? '' : `<div class="form-actions"><button class="btn secondary" data-action="start-over">Начать с начала</button>${draft.canResume ? '<button class="btn secondary" data-action="resume-draft">Продолжить проверку</button>' : ''}${rows.some(row => row.options.length) ? `<button class="btn primary" data-action="apply-draft"${stats.selected ? '' : ' disabled'}>${status === 'partial' ? 'Продолжить перенос' : 'Перенести выбранные'}</button>` : ''}</div>`}</section>`;
 }
 async function watchDraft(page) {
   let current = state.drafts[page];
@@ -925,17 +933,19 @@ async function action(button) {
     return;
   }
   if (action === 'review-result') return nextReview();
-  if (action === 'verify-result' || action === 'retry-result') {
+  if (['verify-result','retry-result','retry-missing'].includes(action)) {
     const page = state.page;
     const draft = state.drafts[page];
-    const retry = [...reviewState(page).reviewed];
+    const allMissing=action==='retry-missing';
+    const retry=allMissing ? draft.outcomes.flatMap((status,i)=>status==='unverified' ? [i] : []) : [...reviewState(page).reviewed];
+    if (allMissing && !confirm('Сверить этот плейлист и добавить только отсутствующие треки из сохранённого выбора? '+draft.target.name+' · '+draft.target.id+' · '+retry.length)) return;
     const verify = action === 'verify-result';
-    if (!verify && !confirm('Применить только проверенные позиции? Уже найденные записи будут пропущены.')) return;
-    state.drafts[page] = await call('drafts/'+draft.id+(verify?'/verify':'/apply'),verify?{}:{retry,choices:state.choices[page]});
+    if (!verify && !allMissing && !confirm('Применить только проверенные позиции? Уже найденные записи будут пропущены.')) return;
+    state.drafts[page] = await call('drafts/'+draft.id+(verify?'/verify':'/apply'),verify?{}:{retry,choices:allMissing ? {} : state.choices[page]});
     await watchDraft(page);
     const current = state.drafts[page];
     if (!current) return;
-    reviewState(page).reviewed = new Set(retry.filter(i => current.outcomes?.[i] === 'unverified'));
+    reviewState(page).reviewed = new Set((allMissing ? [] : retry).filter(i => current.outcomes?.[i] === 'unverified'));
     if (!verify && current.status !== 'applying') state.choices[page] = current.choices || state.choices[page];
     savePreview(page);
     updateDraft(page);
@@ -943,7 +953,7 @@ async function action(button) {
   }
   if (action === 'download-report') {
     const draft = state.drafts[state.page];
-    const { type, ext, body } = formatReport(draft, id, outcomeLabels, 'ru');
+    const { type, ext, body } = formatReport(draft.outcomes ? draft : { ...draft, choices: state.choices[state.page] || draft.choices }, id, outcomeLabels, 'ru');
     const url = URL.createObjectURL(new Blob([body], { type }));
     Object.assign(document.createElement('a'), { href: url, download: `potok-${draft.id}.${ext}` }).click();
     setTimeout(() => URL.revokeObjectURL(url), 1000);
@@ -1136,6 +1146,32 @@ async function action(button) {
     await call(`pairs/${id}/run`, {});
     await refreshPairs();
   }
+  if (['stop-check','retry-errors','skip-failed'].includes(action)) {
+    const page = state.page;
+    const draft = state.drafts[page];
+    const updated = await call(`drafts/${draft.id}/${action === 'stop-check' ? 'stop' : 'resume'}`,
+      {retryErrors:action === 'retry-errors', skipFailed:action === 'skip-failed', choices:state.choices[page]});
+    if (state.drafts[page]?.id !== draft.id) return;
+    state.drafts[page] = updated;
+    return watchDraft(page);
+  }
+  if (action === 'start-over') {
+    const page = state.page;
+    if (['preparing', 'applying'].includes(state.drafts[page]?.status)) {
+      await call('drafts/'+state.drafts[page].id+'/stop',{},AbortSignal.timeout(5000));
+    }
+    delete state.drafts[page];
+    delete state.savedPreview[page];
+    delete state.choices[page];
+    delete state.reviews[page];
+    savePreview(page);
+    if (page === 'transfer') {
+      state.stage = 'source';
+      Object.assign(state.transfer, { sourceId: '', targetId: '', name: '' });
+      history.replaceState(null, '', modeUrl(state.demo));
+    }
+    return render();
+  }
   if (action === 'close-draft') {
     const page = state.page;
     const draft = state.drafts[page];
@@ -1187,11 +1223,11 @@ async function action(button) {
     return;
   }
   if (action === 'confirm-apply') modal.close();
-  if (['confirm-apply','apply-draft','resume-draft'].includes(action)) {
+  if (['confirm-apply','apply-draft','resume-draft','accept-partial'].includes(action)) {
     const page = state.page;
     const draft = state.drafts[page];
-    state.drafts[page] = await call(`drafts/${draft.id}/${action === 'resume-draft' ? 'resume' : 'apply'}`, { choices: state.choices[page] });
-    if (action !== 'resume-draft') {
+    state.drafts[page] = await call(`drafts/${draft.id}/${['resume-draft','accept-partial'].includes(action) ? 'resume' : 'apply'}`, { choices: state.choices[page], acceptPartial: action === 'accept-partial' });
+    if (!['resume-draft','accept-partial'].includes(action)) {
       reviewState(page).bulk.clear();
       savePreview(page);
     }

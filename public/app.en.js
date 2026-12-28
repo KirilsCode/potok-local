@@ -88,6 +88,7 @@ function operationProgress(progress, fallback) {
   const { phase, provider, done, total } = progress || {};
   const service = sources[provider];
   const messages = {
+    reconnecting: 'Waiting to reconnect and check the playlist',
     retrying: `Retrying playlist read in ${service}`,
     validating: service ? `Open the playlist in ${service}` : provider === 'csv' ? 'Reading CSV' : 'Checking playlists',
     reading: provider === 'apple' && done ? 'Uploaded from Apple Music' : `Reading the tracks in ${service}`,
@@ -245,7 +246,7 @@ function syncPage() {
   return `${title('Sync', `<button class="btn primary" data-action="new-pair"${!readyProvider('spotify') || !readyProvider('youtube') ? ' disabled' : ''}>Link playlists</button>`)}
     ${connectionsHint('spotify', 'youtube')}<section class="panel" aria-label="Related playlists"><div id="pair-list">${pairList()}</div></section>`;
 }
-const outcomeLabels = {"addedAutomatic":"Added automatically","addedManual":"Added manually","writeError":"Write error","added":"Added","existing":"Already present","pending":"Not processed","missing":"Not found","review":"Needs review","unavailable":"Unavailable","duplicate":"Duplicate","skipped":"Skipped","searchFailed":"Search failed","unverified":"Not confirmed"};
+const outcomeLabels = {searchFailed:'Search error',"addedAutomatic":"Added automatically","addedManual":"Added manually","writeError":"Write error","added":"Added","existing":"Already present","pending":"Not processed","missing":"Not found","review":"Needs review","unavailable":"Unavailable","duplicate":"Duplicate","skipped":"Skipped","searchFailed":"Search failed","unverified":"Not confirmed"};
 function outcomeReport(items, rows = []) {
   if (!items?.length) return '';
   const count = items.reduce((all,key) => { all[key] = (all[key] || 0) + 1; return all; }, {});
@@ -495,9 +496,9 @@ function trackCell(track) {
   const title = track.title || (track.row ? `String ${track.row}` : 'Track without title');
   return `<span class="track-name">${track.url ? external(track.url, title) : esc(title)}</span>${track.artist ? `<span class="meta">${esc(track.artist)}</span>` : ''}`;
 }
-const rowLabels = { matched: 'Found', existing: 'Already in the playlist', review: 'Requires choice', missing: 'Not found', unavailable: 'Not available' };
+const rowLabels = { searchFailed:'Search error', skipped:'Skipped', matched: 'Found', existing: 'Already in the playlist', review: 'Requires choice', missing: 'Not found', unavailable: 'Not available' };
 const selectedId = (row, index, choices) => Object.hasOwn(choices, index) ? choices[index] : row.match?.id ?? null;
-const uncertain = row => ['review','missing','unavailable'].includes(row.status);
+const uncertain = row => ['review','missing','unavailable','searchFailed'].includes(row.status);
 const awaitingChoice = (row, index, choices) => uncertain(row) && !Object.hasOwn(choices, index);
 const firstMatchingOption = row => {
   if (row.status !== 'review') return;
@@ -613,9 +614,14 @@ function draftView(page) {
   if (!draft) return '';
   const { status, error, added, progress, rows = [] } = draft;
   const top = page === 'transfer' ? title(esc(draft.target?.name || draft.name || 'Transferring a playlist'), steps(draft)) : '';
-  const route = `<p class="meta">${sources[draft.source] || 'CSV'} → ${names[draft.dest]}${draft.target?.id ? " · ID " + esc(draft.target.id) : ""}</p>`;
+  const gap = draft.sourceExpected - draft.sourceReceived;
+  const sourceInfo = gap > 0 ? `<p class="meta">Received ${draft.sourceReceived} / ${draft.sourceExpected} · Difference ${gap}</p>` : '';
+  const unavailableInfo = draft.sourceUnavailable ? `<p class="meta">Unavailable at source · ${draft.sourceUnavailable}</p>` : '';
+  const searchInfo = draft.searchStats ? `<p class="meta">Cached · ${draft.searchStats.reused} · Batch · ${draft.searchStats.network} · Single requests · ${draft.searchStats.individual}</p>` : '';
+  const route = `${sourceInfo}${unavailableInfo}${searchInfo}<p class="meta">${sources[draft.source] || 'CSV'} → ${names[draft.dest]}${draft.target?.id ? " · ID " + esc(draft.target.id) : ""}</p>`;
   const heading = status === 'partial' ? 'Transfer verification' : status === 'done' ? 'Transfer complete' : status === 'applying' ? 'Transferring tracks' : 'Checking matches';
   const applying = status === 'applying' || status === 'preparing';
+  if (draft.canUsePartial) return `${top}<section class="panel stack"><h2>Incomplete playlist</h2>${route}${notice(error, 'error')}<p>The report keeps the difference. The service did not supply the missing titles.</p><div class="form-actions"><button class="btn secondary" data-action="start-over">Start over</button><button class="btn secondary" data-action="resume-draft">Retry reading</button><button class="btn primary" data-action="accept-partial">Continue with available tracks</button></div></section>`;
   const connectionLink = !applying && Object.hasOwn(names, draft.connectionRecovery)
     ? `<div class="notice error recovery-notice"><span>${esc(error)}</span><button type="button" class="btn secondary" data-action="draft-connections" data-id="${draft.connectionRecovery}">Open connections</button></div>` : '';
   const choices = state.choices[page] || {};
@@ -626,10 +632,10 @@ function draftView(page) {
   if (applying) {
     const lastRead = draft.lastReadAt ? `<p class="meta">Last playlist read response · ${date(draft.lastReadAt)}</p>` : '';
     const recovery = draft.pollFailed ? `${notice('Could not refresh the transfer status.', 'error')}<button class="btn secondary" data-action="refresh-draft-status">Refresh status</button>` : '';
-    return `${top}<section class="panel stack"><h2>${heading}</h2>${route}${csvLink}${draft.pollFailed ? '' : operationProgress(progress, 'Let’s start the operation')}${lastRead}${recovery}</section>`;
+    return `${top}<section class="panel stack"><h2>${heading}</h2>${route}${csvLink}${draft.pollFailed ? '' : operationProgress(progress, 'Let’s start the operation')}${lastRead}${recovery}<button class="btn secondary" data-action="start-over">Cancel and start over</button>${status === 'preparing' ? `<button class="btn secondary" data-action="stop-check" ${draft.stopRequested?'disabled':''}>Stop checking</button>` : ''}</section>`;
   }
   if (draft.outcomes && (status === 'done' || status === 'partial' && draft.outcomes.includes('unverified'))) {
-    return top + transferResults(draft, reviewState(page), choices, {esc, external, trackCell, selectedId, outcomeLabels, csvLink, route, demo:state.demo, connectionLink});
+    return top + '<button class="btn secondary" data-action="start-over">Cancel and start over</button>' + transferResults(draft, reviewState(page), choices, {esc, external, trackCell, selectedId, outcomeLabels, csvLink, route, demo:state.demo, connectionLink});
   }
   const stats = previewStats(rows, choices, status === 'done');
   const summary = `<div class="preview-tools"><div class="preview-counts" data-preview-counts role="status">${previewCounts(stats)}</div>
@@ -649,8 +655,10 @@ function draftView(page) {
   const done = status === 'done' ? `<p class="notice success">Added tracks: ${added}.${targetName ? ` Playlist «${esc(targetName)}».` : ''}${draft.target?.url ? ` ${external(draft.target.url, `Open in ${names[draft.dest]}`)}.` : ''}</p>` : '';
   return `${top}<section class="panel stack"><div class="panel-heading"><div><h2>${heading}</h2>${route}</div><button class="btn text" data-action="close-draft">${status === 'done' ? 'New transfer' : 'Back to setup'}</button></div>
     ${csvLink}<div class="report-links report-actions">${['json','csv','md'].map(format => `<button type="button" class="btn secondary" data-action="download-report" data-id="${format}">Report ${format.toUpperCase()}</button>`).join('')}
-    ${draft.events?.some(e=>e.reported != null && e.reported !== e.observed) ? '<span class="meta">The service count differs from the list. Tracks were checked by ID.</span>' : ''}</div>${error && draft.hasCsv ? '<p class="meta">The list has been saved. Continue here or download the CSV to import later.</p>' : ''}${connectionLink || (error ? notice(error, status === 'partial' || status === 'paused' ? 'error' : '') : '')}${done}${outcomeReport(draft.outcomes,rows)}${summary}${table}
-    ${status === 'done' ? '' : `<div class="form-actions">${draft.canResume ? '<button class="btn secondary" data-action="resume-draft">Continue checking</button>' : ''}${rows.some(row => row.options.length) ? `<button class="btn primary" data-action="apply-draft"${stats.selected ? '' : ' disabled'}>${status === 'partial' ? 'Continue transfer' : 'Transfer selected'}</button>` : ''}</div>`}</section>`;
+    ${draft.events?.some(e=>e.reported != null && e.reported !== e.observed) ? '<span class="meta">The service count differs from the list. Tracks were checked by ID.</span>' : ''}</div>${error && draft.hasCsv ? '<p class="meta">The list has been saved. Continue here or download the CSV to import later.</p>' : ''}${connectionLink || (error ? notice(error, status === 'partial' || status === 'paused' ? 'error' : '') : '')}${done}${outcomeReport(draft.outcomes,rows)}${summary}
+    ${['paused','ready'].includes(status) && rows.some((r,i)=>r.status==='searchFailed' && !Object.hasOwn(choices,i)) ? '<button class="btn secondary" data-action="retry-errors">Retry failed searches</button>' : ''}
+    ${draft.failedPosition ? `<button class="btn secondary" data-action="skip-failed">Skip and continue · №${draft.failedPosition}</button>` : ''}${table}
+    ${status === 'done' ? '' : `<div class="form-actions"><button class="btn secondary" data-action="start-over">Start over</button>${draft.canResume ? '<button class="btn secondary" data-action="resume-draft">Continue checking</button>' : ''}${rows.some(row => row.options.length) ? `<button class="btn primary" data-action="apply-draft"${stats.selected ? '' : ' disabled'}>${status === 'partial' ? 'Continue transfer' : 'Transfer selected'}</button>` : ''}</div>`}</section>`;
 }
 async function watchDraft(page) {
   let current = state.drafts[page];
@@ -925,17 +933,19 @@ async function action(button) {
     return;
   }
   if (action === 'review-result') return nextReview();
-  if (action === 'verify-result' || action === 'retry-result') {
+  if (['verify-result','retry-result','retry-missing'].includes(action)) {
     const page = state.page;
     const draft = state.drafts[page];
-    const retry = [...reviewState(page).reviewed];
+    const allMissing=action==='retry-missing';
+    const retry=allMissing ? draft.outcomes.flatMap((status,i)=>status==='unverified' ? [i] : []) : [...reviewState(page).reviewed];
+    if (allMissing && !confirm('Recheck the destination and add only missing tracks from the saved selection? '+draft.target.name+' · '+draft.target.id+' · '+retry.length)) return;
     const verify = action === 'verify-result';
-    if (!verify && !confirm('Apply only reviewed rows? Existing tracks will be skipped.')) return;
-    state.drafts[page] = await call('drafts/'+draft.id+(verify?'/verify':'/apply'),verify?{}:{retry,choices:state.choices[page]});
+    if (!verify && !allMissing && !confirm('Apply only reviewed rows? Existing tracks will be skipped.')) return;
+    state.drafts[page] = await call('drafts/'+draft.id+(verify?'/verify':'/apply'),verify?{}:{retry,choices:allMissing ? {} : state.choices[page]});
     await watchDraft(page);
     const current = state.drafts[page];
     if (!current) return;
-    reviewState(page).reviewed = new Set(retry.filter(i => current.outcomes?.[i] === 'unverified'));
+    reviewState(page).reviewed = new Set((allMissing ? [] : retry).filter(i => current.outcomes?.[i] === 'unverified'));
     if (!verify && current.status !== 'applying') state.choices[page] = current.choices || state.choices[page];
     savePreview(page);
     updateDraft(page);
@@ -943,7 +953,7 @@ async function action(button) {
   }
   if (action === 'download-report') {
     const draft = state.drafts[state.page];
-    const { type, ext, body } = formatReport(draft, id, outcomeLabels, 'en');
+    const { type, ext, body } = formatReport(draft.outcomes ? draft : { ...draft, choices: state.choices[state.page] || draft.choices }, id, outcomeLabels, 'en');
     const url = URL.createObjectURL(new Blob([body], { type }));
     Object.assign(document.createElement('a'), { href: url, download: `potok-${draft.id}.${ext}` }).click();
     setTimeout(() => URL.revokeObjectURL(url), 1000);
@@ -1136,6 +1146,32 @@ async function action(button) {
     await call(`pairs/${id}/run`, {});
     await refreshPairs();
   }
+  if (['stop-check','retry-errors','skip-failed'].includes(action)) {
+    const page = state.page;
+    const draft = state.drafts[page];
+    const updated = await call(`drafts/${draft.id}/${action === 'stop-check' ? 'stop' : 'resume'}`,
+      {retryErrors:action === 'retry-errors', skipFailed:action === 'skip-failed', choices:state.choices[page]});
+    if (state.drafts[page]?.id !== draft.id) return;
+    state.drafts[page] = updated;
+    return watchDraft(page);
+  }
+  if (action === 'start-over') {
+    const page = state.page;
+    if (['preparing', 'applying'].includes(state.drafts[page]?.status)) {
+      await call('drafts/'+state.drafts[page].id+'/stop',{},AbortSignal.timeout(5000));
+    }
+    delete state.drafts[page];
+    delete state.savedPreview[page];
+    delete state.choices[page];
+    delete state.reviews[page];
+    savePreview(page);
+    if (page === 'transfer') {
+      state.stage = 'source';
+      Object.assign(state.transfer, { sourceId: '', targetId: '', name: '' });
+      history.replaceState(null, '', modeUrl(state.demo));
+    }
+    return render();
+  }
   if (action === 'close-draft') {
     const page = state.page;
     const draft = state.drafts[page];
@@ -1187,11 +1223,11 @@ async function action(button) {
     return;
   }
   if (action === 'confirm-apply') modal.close();
-  if (['confirm-apply','apply-draft','resume-draft'].includes(action)) {
+  if (['confirm-apply','apply-draft','resume-draft','accept-partial'].includes(action)) {
     const page = state.page;
     const draft = state.drafts[page];
-    state.drafts[page] = await call(`drafts/${draft.id}/${action === 'resume-draft' ? 'resume' : 'apply'}`, { choices: state.choices[page] });
-    if (action !== 'resume-draft') {
+    state.drafts[page] = await call(`drafts/${draft.id}/${['resume-draft','accept-partial'].includes(action) ? 'resume' : 'apply'}`, { choices: state.choices[page], acceptPartial: action === 'accept-partial' });
+    if (!['resume-draft','accept-partial'].includes(action)) {
       reviewState(page).bulk.clear();
       savePreview(page);
     }

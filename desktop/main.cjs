@@ -38,7 +38,8 @@ async function start() {
     if (!response.ok || await response.text() !== fs.readFileSync(join(__dirname,'public/app.js'),'utf8'))
       throw Object.assign(new Error(),{code:'EADDRINUSE'});
   } else {
-    const {ready} = await import(pathToFileURL(join(__dirname,'server.mjs')).href);
+    const {ready, setPowerManager} = await import(pathToFileURL(join(__dirname,'server.mjs')).href);
+    setPowerManager(require('electron').powerSaveBlocker);
     await ready;
   }
   const setMenu = en => Menu.setApplicationMenu(Menu.buildFromTemplate([

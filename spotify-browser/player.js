@@ -243,14 +243,25 @@
     const data = await readPlaylistData(args.id, expires, job);
     return data ?? readPlaylist(args, expires, undefined, job);
   }
-  async function search(expires) {
-    const main = await until(() => query('main[aria-label]'), expires, 'Spotify не открыл поиск.');
+  async function search(expires, args) {
+    const root = () => {
+      if (args?.path && decodeURI(location.pathname) !== decodeURI(args.path)) return null;
+      const main = query('main, [role="main"], [data-testid="search-page"]');
+      if (!main && isLoggedOut()) throw new Error(missingLogin);
+      return main;
+    };
+    await until(root, expires, 'Spotify не открыл поиск.', 15000);
     const emptyAfter = Date.now() + 1500;
     const rows = await until(() => {
-      const result = all('[data-testid="tracklist-row"]', main);
+      const main = root();
+      if (!main || main.getAttribute?.('aria-busy') === 'true') return;
+      const rows = playlistRows(main);
+      const result = rows.length ? rows : all('[role="row"]', main)
+        .filter(row => query('a[href*="/track/"]', row));
+      if (!result.length && isLoggedOut()) throw new Error(missingLogin);
       if (result.length) return result;
       if (Date.now() >= emptyAfter && /no results|nothing found|ничего не найдено|ничего не нашли|нет результатов|keine ergebnisse/i.test(text(main))) return [];
-    }, expires, 'Spotify не показал результаты поиска.');
+    }, expires, 'Spotify не показал результаты поиска.', 15000);
     const tracks = rows.slice(0, 10).map(fromRow).filter(track => track.id);
     if (rows.length && !tracks.length) throw new Error('В результатах поиска Spotify не удалось прочитать ссылки на треки.');
     return tracks;
@@ -324,13 +335,53 @@
   const menuTitle = node => node.getAttribute('aria-label') || text(query('[data-encore-id="listRowTitle"], [data-encore-id="text"]', node)) || label(node);
   const addToPlaylist = /^(add to playlist|добавить в плейлист|zur playlist hinzufügen)$/i;
 
-  function menuTarget(node, args) {
-    const hrefId = idFrom(node, 'playlist');
-    const attributes = [node.getAttribute('data-uri'), node.getAttribute('data-entity-uri'), node.getAttribute('data-playlist-id')];
-    if (hrefId || attributes.some(value => value && /^(?:spotify:playlist:)?[a-zA-Z0-9]{22}$/.test(value))) {
-      return hrefId === args.id || attributes.includes(args.id) || attributes.includes(`spotify:playlist:${args.id}`);
+  function playlistIds(node) {
+    const ids=new Set();
+    for (const element of [node,...all('a[href*="/playlist/"],[data-uri],[data-entity-uri],[data-playlist-id]',node)]) {
+      const href=idFrom(element,'playlist');
+      if (href) ids.add(href);
+      for (const attr of ['data-uri','data-entity-uri','data-playlist-id','data-id']) {
+        const id=element.getAttribute(attr)?.match(/^(?:spotify:playlist:)?([a-zA-Z0-9]{22})$/)?.[1];
+        if (id) ids.add(id);
+      }
     }
-    return menuTitle(node) === args.name;
+    return ids;
+  }
+  function menuTargets(nodes,args) {
+    const exact=[], named=[];
+    for (const node of nodes) {
+      const ids=playlistIds(node);
+      if (ids.size===1 && ids.has(args.id)) exact.push(node);
+      else if (!ids.size && menuTitle(node)===args.name) named.push(node);
+    }
+    return exact.length ? exact : args.requireId ? [] : named;
+  }
+
+  // On duplicate names, prefer the Add control inside the verified destination.
+  async function addInsidePlaylist(args,expires) {
+    if (!pagePath('playlist',args.id)) return false;
+    const active=await profile(expires);
+    if (active.userId!==args.account) throw new Error('В Chrome открыт другой аккаунт Spotify.');
+    const root=query('main [data-testid="playlist-page"]');
+    if (!root) return false;
+    const input=all('input[type="search"],input[role="searchbox"],input[data-testid="search-input"]',root)
+      .find(node=>shown(node) && !node.closest('[data-testid="playlist-tracklist"]'));
+    if (!input) return false;
+    if (!args.query) return false;
+    fill(input,args.query);
+    const stop=Math.min(expires-3000, Date.now()+3500);
+    while (Date.now()<stop && root.isConnected && pagePath('playlist',args.id)) {
+      for (const row of playlistRows(root)) {
+        if (!shown(row) || row.closest('[data-testid="playlist-tracklist"]') || fromRow(row).id!==args.trackId) continue;
+        const button=query('[data-testid="add-to-playlist-button"]',row);
+        if (!button) continue;
+        click(button,expires);
+        await wait(700);
+        return true;
+      }
+      await wait(120);
+    }
+    return false;
   }
   const albumPath = /\/(?:intl-[a-z-]+\/)?album\/[a-zA-Z0-9]{22}\/?$/;
   const trackMenu = '[data-testid="more-button"]';
@@ -401,18 +452,19 @@
     addItem.dispatchEvent(new MouseEvent('mouseover', { bubbles: true }));
     // Spotify can mount the submenu in a separate portal. Clicking an already
     // expanded trigger closes it while its playlist rows are still loading.
-    const options = () => [...new Set(visibleMenus().flatMap(root => all(menuItems, root)))]
-      .filter(node => shown(node) && menuTarget(node, args));
+    const options = () => menuTargets([...new Set(visibleMenus().flatMap(root => all(menuItems, root)))].filter(shown),args);
     const findSearch = () => visibleMenus().map(playlistSearch).find(Boolean);
     const opened = () => addItem.getAttribute('aria-expanded') === 'true' || findSearch() || options().length;
     for (let attempt = 0; attempt < 6 && !opened(); attempt++) await wait(100);
     if (!opened()) click(addItem, expires);
-    await until(() => findSearch() || options().length, expires, 'Spotify не показал нужный плейлист в меню добавления.');
+    const ambiguous='Spotify не показал однозначный плейлист. Дайте плейлисту назначения уникальное название.';
+    await until(() => findSearch() || options().length, expires, args.requireId ? ambiguous : 'Spotify не показал нужный плейлист в меню добавления.');
     const searchBox = findSearch();
     if (searchBox && !options().length) {
       fill(searchBox, args.name);
-      await until(() => options().length, expires, 'Spotify не нашёл нужный плейлист в меню добавления.');
+      await until(() => options().length, expires, args.requireId ? ambiguous : 'Spotify не нашёл нужный плейлист в меню добавления.');
     }
+    await wait(300);
     const targets = options();
     if (targets.length !== 1) throw new Error('Spotify не показал однозначный плейлист. Дайте плейлисту назначения уникальное название.');
     if (location.pathname !== trackPath) throw new Error('Страница выбранного трека изменилась перед добавлением.');
@@ -427,8 +479,14 @@
     return all('input[type="search"], input[role="searchbox"], input[type="text"]', panel).find(shown);
   }
   const steps = {
-    profile: (_args, expires) => profile(expires), playlist, search: (_args, expires) => search(expires), lookup,
-    tracks,
+    profile: (_args, expires) => profile(expires), playlist, search: async (args, expires) => {
+      try { return await search(expires, args); }
+      catch (error) {
+        if (/^(Spotify не (открыл поиск|показал результаты поиска)|В результатах поиска Spotify)/.test(error.message)) error.code = 'search-page';
+        throw error;
+      }
+    }, lookup,
+    tracks, addInsidePlaylist,
     contains: (args, expires) => readPlaylist(args, expires, args.trackId), create, add,
   };
   chrome.runtime.onMessage.addListener((message, sender, respond) => {

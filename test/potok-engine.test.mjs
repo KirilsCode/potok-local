@@ -57,3 +57,9 @@ test('diagnostics only include allowed status values',()=>{
   assert.equal(JSON.stringify(report).includes('secret'),false);
   assert.equal(report.csv,true);
 });
+test('a changing source count between partial reads invalidates both snapshots',async()=>{
+  let count=632;
+  await assert.rejects(readPlaylist({tracks:async(id,{onProgress})=>{
+    onProgress(619,count++);return rows.slice(0,619);
+  }},{count:null},undefined,instant),error=>error.status===409 && !error.partial);
+});

@@ -4,6 +4,7 @@ const spotify = 'https://open.spotify.com';
 const validId = id => typeof id === 'string' && /^[a-zA-Z0-9]{22}$/.test(id);
 let loop;
 let workTab;
+let searchBlockedUntil=0;
 let activeJob;
 let importing = 0;
 const installedVersion = chrome.runtime.getManifest?.().version;
@@ -71,15 +72,12 @@ async function openPage(path, expires) {
   if (workTab) {
     const previous = await chrome.tabs.get(workTab).catch(() => null);
     if (previous?.url?.startsWith(`${spotify}/`)) {
-      const window = await chrome.windows.get(previous.windowId);
-      if (window.state === 'minimized') await chrome.windows.update(window.id, { state: 'normal', focused: false });
+      if (previous.active) throw new Error('Вкладка Потока открыта. Переключитесь на другую вкладку.');
       tab = await chrome.tabs.update(workTab, { url });
     } else await closeWorkTab();
   }
   if (!tab) {
-    // Let Spotify render in its own window before requesting focus.
-    const window = await chrome.windows.create({ url, type: 'popup', focused: false, width: 900, height: 740 });
-    [tab] = window.tabs || await chrome.tabs.query({ windowId: window.id });
+    tab = await chrome.tabs.create({ url, active: false });
   }
   if (!tab?.id) throw new Error('Chrome не открыл окно Spotify.');
   workTab = tab.id;
@@ -91,7 +89,8 @@ async function closeWorkTab() {
   const tab = workTab ?? (await chrome.storage.session.get('spotifyWorkTab')).spotifyWorkTab;
   workTab = undefined;
   if (!tab) return;
-  await chrome.tabs.remove(tab).catch(() => {});
+  const current = await chrome.tabs.get(tab).catch(() => null);
+  if (!current?.active && current?.url?.startsWith(spotify+'/')) await chrome.tabs.remove(tab).catch(() => {});
   await chrome.storage.session.remove('spotifyWorkTab');
 }
 
@@ -105,21 +104,12 @@ async function page(step, expires, args = {}) {
   return response.data;
 }
 
-async function retryWithVisibleWindow(step, expires, args) {
+async function retryBackgroundRead(step, expires, args) {
   try { return await page(step, expires, args); }
   catch (error) {
     if (error.code !== 'spotify-hidden-scroll' || Date.now() >= expires - 2000) throw error;
   }
-  const tab = await chrome.tabs.get(workTab);
-  const previous = await chrome.windows.getLastFocused();
-  await chrome.windows.update(tab.windowId, { focused: true });
-  try { return await page(step, expires, args); }
-  finally {
-    const worker = await chrome.windows.get(tab.windowId).catch(() => null);
-    if (worker?.focused && previous.id != null && previous.id !== worker.id) {
-      await chrome.windows.update(previous.id, { focused: true }).catch(() => {});
-    }
-  }
+  return page(step, expires, args);
 }
 
 export async function execute(job) {
@@ -130,8 +120,35 @@ export async function execute(job) {
   };
   if (method === 'profile') return read('/', 'profile');
   if (!account) throw new Error('Сначала подтвердите аккаунт Spotify в Потоке.');
-  if (!['playlist', 'tracks', 'search', 'lookup', 'create', 'add'].includes(method)) throw new Error('Неизвестная операция Spotify.');
-  if (method === 'search') return read(`/search/${encodeURIComponent(data.query)}/tracks`, 'search');
+  if (!['playlist', 'tracks', 'search', 'searchBatch', 'lookup', 'create', 'add'].includes(method)) throw new Error('Неизвестная операция Spotify.');
+  if (method === 'searchBatch') {
+    if (Date.now()<searchBlockedUntil) return {limited:true};
+    const queries=data.queries;
+    if (!Array.isArray(queries) || !queries.length || queries.length>8) return null;
+    try {
+      const tab=workTab && await chrome.tabs.get(workTab).catch(()=>null);
+      if (!tab?.url?.startsWith(spotify+'/search/') || new URL(tab.url).searchParams.get('potok-read')!=='search-data')
+        await openPage('/search/'+encodeURIComponent(queries[0])+'/tracks?potok-read=search-data',expires);
+      const [reply]=await chrome.scripting.executeScript({
+        target:{tabId:workTab}, world:'MAIN', args:[queries,expires-1500],
+        func:(terms,deadline)=>window.potokSearchBatch?.(terms,deadline) ?? null
+      });
+      if (reply?.result?.limited) searchBlockedUntil=Number(reply.result.blockedUntil) || Date.now()+60000;
+      return reply?.result ?? null;
+    } catch { return null; }
+  }
+  if (method === 'search') {
+    const path = `/search/${encodeURIComponent(data.query)}/tracks`;
+    try { return await read(path, 'search', { path }); }
+    catch (error) {
+      if (error.code === 'search-page' || error.message === 'Веб-плеер Spotify не открыл страницу.') {
+        error.code = 'search-page';
+        const tab = await chrome.tabs.get(workTab).catch(() => null);
+        if (tab?.url === spotify + path) await closeWorkTab();
+      }
+      throw error;
+    }
+  }
   if (method === 'lookup' && validId(data.id)) return read(`/track/${data.id}`, 'lookup', { id: data.id });
   if (method === 'create') {
     const user = await read('/', 'profile');
@@ -144,14 +161,21 @@ export async function execute(job) {
   if (method === 'playlist') return read(path, method, args);
   if (method === 'tracks') {
     await openPage(`${path}?potok-read=playlist-data`, expires);
-    return retryWithVisibleWindow(method, expires, args);
+    return retryBackgroundRead(method, expires, args);
   }
   if (!validId(data.trackId)) throw new Error('Некорректная ссылка на трек Spotify.');
-  const destination = await read(path, 'playlist', { id: data.id, account, writable: true });
-  await openPage(`/track/${data.trackId}`, expires);
-  await retryWithVisibleWindow('add', expires, { ...data, name: destination.name, account });
+  const current = workTab && await chrome.tabs.get(workTab).catch(() => null);
+  const target = { id: data.id, account, writable: true };
+  const destination = current && !current.active && current.url === spotify + path
+    ? await page('playlist', expires, target)
+    : await read(path, 'playlist', target);
+  const direct=data.requireId && await page('addInsidePlaylist',expires,{...data,account});
+  if (!direct) {
+    await openPage(`/track/${data.trackId}`, expires);
+    await retryBackgroundRead('add', expires, { ...data, name: destination.name, account });
+  }
   await openPage(path, expires);
-  const found = await retryWithVisibleWindow('contains', expires, { ...args, trackId: data.trackId });
+  const found = await retryBackgroundRead('contains', expires, { ...args, trackId: data.trackId });
   if (!found) throw new Error('Spotify не подтвердил запись. Поток перечитает плейлист при повторном переносе.');
   return { id: data.trackId, playlistId: data.id, added: true };
 }
@@ -175,7 +199,7 @@ function listen() {
       const keepAlive = setInterval(() => { void chrome.runtime.getPlatformInfo().catch(() => {}); }, 20_000);
       activeJob = { id: job.id, config: potok, reportedAt: 0 };
       try { result = { data: await execute(job) }; }
-      catch (error) { result = { error: error.message || 'Ошибка в веб-плеере Spotify.' }; }
+      catch (error) { result = { code: error.code, error: error.message || 'Ошибка в веб-плеере Spotify.' }; }
       finally {
         clearInterval(keepAlive);
         activeJob = undefined;

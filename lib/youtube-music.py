@@ -101,16 +101,46 @@ def playlist_item(item):
     }
 
 
+def duration_ms(item):
+    seconds = item.get("duration_seconds")
+    if isinstance(seconds, (int, float)) and 0 < seconds < 864000:
+        return round(seconds * 1000)
+    if re.fullmatch(r"[0-9]{1,6}", str(seconds)):
+        return int(seconds) * 1000
+    clock = str(item.get("duration") or "").strip()
+    if not re.fullmatch(r"[0-9]{1,3}:[0-5][0-9](?::[0-5][0-9])?", clock):
+        return 0
+    total = 0
+    for part in clock.split(":"):
+        total = total * 60 + int(part)
+    return total * 1000
+
+
 def track_item(item):
+    if not isinstance(item, dict):
+        item = {}
     album = item.get("album")
+    artists = item.get("artists") or []
+    names = []
+    for artist in artists if isinstance(artists, list) else [artists]:
+        name = artist.get("name") if isinstance(artist, dict) else artist
+        if isinstance(name, str) and name.strip():
+            names.append(name.strip())
+    if not names and isinstance(item.get("artist"), str):
+        names.append(item["artist"].strip())
+    title = item.get("title")
+    title = title.strip() if isinstance(title, str) else ""
     return {
         "id": item.get("videoId"),
-        "title": item.get("title") or "Недоступный трек",
-        "artist": "; ".join(artist["name"] for artist in item.get("artists") or [] if artist.get("name")),
-        "album": album.get("name", "") if isinstance(album, dict) else "",
-        "duration": (item.get("duration_seconds") or 0) * 1000,
+        "title": title or "Недоступный трек",
+        "artist": "; ".join(names),
+        "artists": names,
+        "album": album.get("name", "") if isinstance(album, dict) else album if isinstance(album, str) else "",
+        "duration": duration_ms(item),
+        "explicit": item.get("isExplicit"),
+        "isrc": item.get("isrc") or "",
         "officialAudio": item.get("resultType") == "song",
-        "unavailable": not item.get("videoId") or item.get("isAvailable") is False,
+        "unavailable": not title or not item.get("videoId") or item.get("isAvailable") is False,
     }
 
 
@@ -147,11 +177,16 @@ def execute(music, operation, args):
             raise MusicError(403, "Выберите плейлист, который вы создали в YouTube Music.")
         return playlist_item(item)
     if operation == "tracks":
-        return [track_item(item) for item in read_playlist(music, args["id"], None)["tracks"]]
+        playlist = read_playlist(music, args["id"], None)
+        count = playlist.get("trackCount")
+        return {
+            "count": int(count) if str(count).isdecimal() else None,
+            "items": [track_item(item) for item in playlist["tracks"]],
+        }
     if operation == "search":
         return [
             track_item(item) for item in music.search(args["query"], filter=args["filter"], limit=8)
-            if item.get("videoId") and item.get("isAvailable", True)
+            if isinstance(item, dict) and item.get("videoId") and item.get("title") and item.get("isAvailable", True)
         ][:8]
     if operation == "lookup":
         item = music.get_song(args["id"])
