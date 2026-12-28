@@ -22,7 +22,8 @@ const journal = checkpoints(directory);
 const now = () => performance.now();
 const ms = n => +n.toFixed(2);
 const original = fs.appendFileSync;
-let flushes, flushMs;
+let flushes, flushMs, groupSize, journalPath;
+const pending = [];
 
 async function run(id, history) {
   const draft = { id, dest: 'spotify', accounts: { spotify: 'fixture' }, tracks,
@@ -59,7 +60,8 @@ async function run(id, history) {
   assert.deepEqual(ids, expected);
   assert.deepEqual(written, expected);
   assert.equal(new Set(written).size, tracks.length);
-  assert.equal(flushes, tracks.length);
+  assert.equal(pending.length, 0);
+  assert.equal(flushes, tracks.length / groupSize);
   assert.equal(stats.reused, history.length ? tracks.length : 0);
   if (history.length) assert.equal(calls.batch + calls.single, 0);
   const restored = { ...draft, rows: [] };
@@ -72,22 +74,64 @@ async function run(id, history) {
   const ranked = tracks.map((track, i) => rankCandidates(track, inputs[i], draft.dest).match?.id);
   const rankReplayMs = now() - replay;
   assert.deepEqual(ranked, expected);
-  console.log({ id, calls, reused: stats.reused, flushes, totalMs: ms(totalMs),
+  const measuredCalls = { ...calls };
+  const recovery = await checkRecovery(draft, cache, client);
+  console.log({ id, recovery, calls: measuredCalls, reused: stats.reused, flushes, totalMs: ms(totalMs),
     resolveMs: ms(resolveMs), rankReplayMs: ms(rankReplayMs), journalMs: ms(journalMs), flushMs: ms(flushMs) });
   return draft;
+}
+
+// Replay disk prefixes of the last eight positions, outside the timed run.
+// Discard the in-memory searches of the interrupted draft on every restart.
+async function checkRecovery(draft, cache, client) {
+  const lines = fs.readFileSync(journalPath, 'utf8').trimEnd().split('\n');
+  const base = tracks.length - 8;
+  let between = 0, torn = 0;
+  async function restart(done, saved, fragment = '') {
+    fs.writeFileSync(journalPath, lines.slice(0, saved).join('\n') + '\n' + fragment);
+    const restored = { ...draft, rows: [], searches: new Map() };
+    journal.restore(restored);
+    assert.equal(restored.rows.length, saved);
+    const destination = indexDestination([]);
+    const stats = { network: 0, individual: 0, reused: 0 };
+    await fillBatch(tracks.slice(saved), client, restored.searches, cache, destination, stats);
+    for (const track of tracks.slice(saved)) {
+      restored.rows.push(await resolveTrack(track, client, draft.dest, destination,
+        undefined, restored.searches, cache, stats));
+    }
+    const ids = restored.rows.map(row => row.match.id);
+    assert.deepEqual(ids, expected);
+    assert.equal(new Set(ids).size, tracks.length);
+    return done - saved;
+  }
+  for (let i = base; i < tracks.length; i++) {
+    const start = i - i % groupSize;
+    between = Math.max(between, await restart(i + 1, i + 1 - (i + 1) % groupSize));
+    // All rows in this flush were computed, but only part of line i reached disk.
+    torn = Math.max(torn, await restart(start + groupSize, i, lines[i].slice(0, lines[i].length / 2)));
+  }
+  assert.equal(between, groupSize - 1);
+  assert.equal(torn, groupSize);
+  return { between, torn };
 }
 
 try {
   fs.appendFileSync = function (path, data, options) {
     if (!options?.flush) return original(path, data, options);
+    journalPath = path;
+    pending.push(data);
+    if (pending.length < groupSize) return;
+    const chunk = pending.splice(0).join('');
     const start = now();
-    original(path, data, options);
+    original(path, chunk, options);
     flushMs += now() - start;
     flushes++;
   };
   syncBuiltinESMExports();
-  const cold = await run('cold', []);
-  await run('warm', [cold]);
+  for (groupSize of [1, 8]) {
+    const cold = await run('cold-' + groupSize, []);
+    await run('warm-' + groupSize, [cold]);
+  }
 } finally {
   fs.appendFileSync = original;
   syncBuiltinESMExports();
