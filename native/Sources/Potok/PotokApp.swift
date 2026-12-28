@@ -28,7 +28,7 @@ struct DemoPlaylist {
     ]
 }
 
-struct DemoSelection {
+struct DemoSelection: Equatable {
     private(set) var spotifyFirst = true
     var sourceID = "sp-slow"
     var destinationID = "yt-night"
@@ -51,6 +51,8 @@ private struct PlaylistSelection: View {
         var revision = 0
     }
     @State private var load = Load()
+    @StateObject private var review = DemoReviewModel()
+    @State private var showingReview = false
 
     private var russian: Bool { locale.language.languageCode?.identifier == "ru" }
 
@@ -84,6 +86,9 @@ private struct PlaylistSelection: View {
                                             : "Keeps the selected playlist for each service."))
         }
         .formStyle(.grouped)
+        .sheet(isPresented: $showingReview) {
+            DemoReviewView(model: review, selection: library.selection, russian: russian)
+        }
         .onChange(of: russian) { _ in load.revision += 1 }
         .task(id: load) {
             await library.refresh(port: load.useServer ? 4317 : nil, language: russian ? .ru : .en)
@@ -96,6 +101,11 @@ private struct PlaylistSelection: View {
         Toggle(russian ? "Читать демо с 127.0.0.1:4317" : "Read demo from 127.0.0.1:4317",
                isOn: $load.useServer)
         if load.useServer {
+            if case .loaded(let sp) = library.spotify, !sp.isEmpty,
+               case .loaded(let yt) = library.youtube, !yt.isEmpty {
+                Button(russian ? "Проверить совпадения…" : "Review matches…") { showingReview = true }
+                    .keyboardShortcut(.defaultAction)
+            }
             Button(russian ? "Обновить списки" : "Refresh playlists") { load.revision += 1 }
         }
     }

@@ -32,7 +32,7 @@ struct DemoDraft: Codable {
     let error: String?
     let rows: [Row]?
     let reviewGeneration: Int
-    let review: Review?
+    var review: Review?
 
     // Keep original array offsets when filtering or sorting repeated recordings.
     func deciding(at index: Int, optionID: String?) throws -> Review {
