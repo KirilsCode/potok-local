@@ -200,8 +200,8 @@ struct AccountScreen: View {
             }
             #if POTOK_PREVIEW
             if panel.status == nil {
-                Text(ru ? "Отдельный профиль Preview. Для Spotify Personal требуется Premium."
-                        : "Separate Preview profile. Spotify Personal requires Premium.")
+                Text(ru ? "Отдельный профиль Preview. Владельцу приложения Spotify Personal нужен Premium."
+                        : "Separate Preview profile. The Spotify Personal app owner needs Premium.")
             }
             #endif
             switch panel.notice {
@@ -300,8 +300,8 @@ private struct SpotifyConfig: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: 6) {
-            Text(ru ? "Для Spotify Personal требуется Premium. Сам Client ID доступа не даёт."
-                    : "Spotify Personal requires Premium. A Client ID alone does not grant access.")
+            Text(ru ? "Владельцу приложения Spotify Personal нужен Premium. Сам Client ID доступа не даёт."
+                    : "The Spotify Personal app owner needs Premium. A Client ID alone does not grant access.")
             if panel.account(.spotify) != nil {
                 Text(ru ? "Для замены Client ID сначала отключите Spotify."
                         : "Disconnect Spotify before replacing the Client ID.")
@@ -572,7 +572,7 @@ private struct ImportTarget: View {
             Button("→ YouTube") { selected = .init(kind: source, id: id, dest: .youtube, partial: partial) }
                 .disabled(status?.accounts.youtube == nil)
             if source == "csv" {
-                Button("→ Spotify (Premium)") { selected = .init(kind: source, id: id, dest: .spotify, partial: partial) }
+                Button("→ Spotify (Personal)") { selected = .init(kind: source, id: id, dest: .spotify, partial: partial) }
                     .disabled(status?.accounts.spotify == nil)
             }
         }

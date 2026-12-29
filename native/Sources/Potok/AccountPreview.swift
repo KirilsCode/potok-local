@@ -81,8 +81,8 @@ struct AccountPreview: View {
                         .disabled(loading || running)
                 } else if let draft, draft.status == "ready" {
                     if reverse {
-                        Text(ru ? "Spotify Personal требует подтверждённого Premium и прав на запись."
-                                : "Spotify Personal requires verified Premium and write permissions.")
+                        Text(ru ? "Владельцу приложения Personal нужен Premium, аккаунту — права на запись."
+                                : "The Personal app owner needs Premium. Your account needs write access.")
                             .font(.caption)
                     }
                     if imported?.partial != true && draft.selectedIDs != nil {

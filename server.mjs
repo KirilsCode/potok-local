@@ -929,7 +929,8 @@ function nativeGrant(provider) {
   };
   const official = makeProvider(provider, current);
   async function playlists() {
-    const identity = await official.profile({ requirePremium: true });
+    const identity = await official.profile(db.nativeSpotifyClientId
+      ? { personalClientId: db.nativeSpotifyClientId } : { requirePremium: true });
     reject(identity.userId !== account.userId, 'Account mismatch', 403);
     const lists = await official.playlists();
     current();

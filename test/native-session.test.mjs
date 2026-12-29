@@ -72,7 +72,14 @@ test('native account owner pipe, private profile, loopback and OAuth boundaries'
       }
       if (options.method !== 'GET') throw Error('Unexpected write');
       if (path.origin === 'https://api.spotify.com' && ['Bearer fixture', 'Bearer free'].includes(options.headers.Authorization)) {
-        if (path.pathname === '/v1/me') return Response.json({ id: existsSync('changed') ? 'other' : 'synthetic', product: options.headers.Authorization === 'Bearer fixture' ? 'premium' : undefined });
+        if (path.pathname === '/v1/me') {
+          if (existsSync('profile-denial')) return Response.json({}, {
+            status: Number(readFileSync('profile-denial')), headers: { 'Retry-After': '60' },
+          });
+          // Personal /me does not expose product, even with user-read-private.
+          return Response.json({ id: existsSync('changed') ? 'other' : 'synthetic',
+            ...(options.headers.Authorization === 'Bearer free' && { product: 'free' }) });
+        }
         if (path.pathname === '/v1/playlists/' + 'A'.repeat(22) + '/items') {
           const item = { id: 'track', type: 'track', name: 'Fixture', artists: [{ name: 'Artist' }], duration_ms: 180000 };
           const middle = process.env.TEST_PREVIEW ? { ...item, id: 'different', name: 'Second' } : null;
@@ -712,6 +719,13 @@ test('native account owner pipe, private profile, loopback and OAuth boundaries'
   await once(reopened.child.stdout, 'data');
   assert.equal((await call(previewPath + '/' + id, reopened.auth)).status, 404);
   assert.deepEqual(await (await call(playlists, reopened.auth)).json(), [{ id: 'A'.repeat(22), name: 'Fixture', count: 3 }]);
+  for (const status of [401, 403, 429]) {
+    await writeFile(join(root, 'profile-denial'), String(status));
+    const denied = await call(playlists, reopened.auth);
+    assert.equal(denied.status, status);
+    if (status === 429) assert.equal((await denied.json()).retryAfter, 60);
+  }
+  await unlink(join(root, 'profile-denial'));
   assert.equal((await call('/api/playlists?provider=youtube', reopened.auth)).status, 403);
   const tracks = '/api/tracks?provider=spotify&id=' + 'A'.repeat(22);
   for (const headers of [{}, next.auth]) assert.equal((await call(tracks, headers)).status, 403);
