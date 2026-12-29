@@ -178,7 +178,7 @@ struct DemoReviewView: View {
         .onAppear { searchFocused = true }
     }
 
-    private func status(_ code: String) -> String {
+    static func status(_ code: String, russian: Bool) -> String {
         switch code {
         case "matched": return russian ? "Совпадение" : "Matched"
         case "existing": return russian ? "Уже есть" : "Already present"
@@ -201,7 +201,7 @@ struct DemoReviewView: View {
         return HStack {
             VStack(alignment: .leading, spacing: 3) {
                 Text(title).fontWeight(.medium)
-                Text(status(row.status)).foregroundStyle(.secondary)
+                Text(Self.status(row.status, russian: russian)).foregroundStyle(.secondary)
                 if let choice = choices[String(index)] {
                     if let id = choice {
                         Text((russian ? "Выбрано · " : "Selected · ") +

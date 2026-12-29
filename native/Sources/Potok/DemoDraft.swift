@@ -9,6 +9,7 @@ struct DemoDraft: Codable {
     }
 
     struct Row: Codable {
+        var position: Int?
         let source: Track
         let status: String
         let match: Track?

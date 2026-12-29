@@ -17,7 +17,7 @@ struct PlaylistButton: View {
     }
 }
 
-private struct AccountPlaylists: View {
+struct AccountPlaylists: View {
     let panel: AccountPanel
     let service: AccountConnection.Service
     let name: String
@@ -45,7 +45,7 @@ private struct AccountPlaylists: View {
             if loading {
                 ProgressView(ru ? "Загрузка…" : "Loading…")
             } else if let failure {
-                Text(message(failure))
+                Text(Self.message(failure, ru: ru))
             } else if selected != nil {
                 if tracks.isEmpty {
                     Text(ru ? "Нет треков" : "No tracks")
@@ -93,13 +93,15 @@ private struct AccountPlaylists: View {
         catch { failure = error as? AccountConnection.Failure ?? .offline }
     }
 
-    private func message(_ error: AccountConnection.Failure) -> String {
+    static func message(_ error: AccountConnection.Failure, ru: Bool) -> String {
         switch error {
         case .http(401): return ru ? "401 · Войдите в аккаунт заново." : "401 · Sign in again."
         case .premiumUnverified: return ru ? "403 · Spotify не подтвердил Premium. Без подтверждения список недоступен."
                                            : "403 · Spotify Premium could not be verified. Playlist access requires confirmation."
         case .forbidden: return ru ? "403 · Доступ запрещён. Проверьте аккаунт и разрешения."
                                    : "403 · Access denied. Check the account and permissions."
+        case .retryAfter(let seconds): return ru ? "429 · Повторите через \(seconds) с." : "429 · Retry after \(seconds) s."
+        case .http(404): return ru ? "Черновик недоступен в этом сеансе." : "Draft unavailable in this session."
         case .http(429): return ru ? "429 · Лимит запросов. Повторите позже." : "429 · Rate limit reached. Try later."
         case .busy: return ru ? "409 · Обновите статус аккаунта." : "409 · Refresh account status."
         default: return ru ? "Не удалось получить список." : "Could not load playlists."

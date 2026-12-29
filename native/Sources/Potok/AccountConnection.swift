@@ -7,7 +7,7 @@ import Foundation
 struct AccountConnection {
     enum Service: String { case spotify, youtube }
     enum Failure: Error, Equatable {
-        case premiumUnverified, invalidPort, offline, forbidden, busy, http(Int), malformed, unsafeDestination, browserUnavailable
+        case retryAfter(Int), premiumUnverified, invalidPort, offline, forbidden, busy, http(Int), malformed, unsafeDestination, browserUnavailable
     }
     struct Status: Decodable {
         struct Configuration: Decodable { let spotify: Bool, youtube: Bool }
@@ -65,6 +65,38 @@ struct AccountConnection {
         return tracks
     }
 
+    struct Preview: Decodable {
+        let id: UUID
+        let source, dest, sourceId, targetId, status: String
+        let processed: Int
+        let total, sourceExpected, sourceReceived, targetExpected, targetReceived: Int?
+        let rows: [DemoDraft.Row]?
+    }
+
+    func preview(source: Service, spotify: String, youtube: String, id: UUID? = nil) async throws -> Preview {
+        guard Self.validTrackPath("/api/tracks?provider=spotify&id=" + spotify),
+              Self.validTrackPath("/api/tracks?provider=youtube&id=" + youtube) else { throw Failure.malformed }
+        let dest: Service = source == .spotify ? .youtube : .spotify
+        let selection = ["source": source.rawValue, "dest": dest.rawValue,
+                         "sourceId": source == .spotify ? spotify : youtube,
+                         "targetId": source == .spotify ? youtube : spotify]
+        let draft: Preview
+        if let id {
+            draft = try await request("preview/" + id.uuidString.lowercased())
+            guard draft.id == id else { throw Failure.malformed }
+        } else {
+            draft = try await request("preview", post: true, body: JSONEncoder().encode(selection))
+        }
+        guard draft.source == source.rawValue, draft.dest == dest.rawValue,
+              draft.sourceId == selection["sourceId"], draft.targetId == selection["targetId"],
+              ["preparing", "partial", "ready"].contains(draft.status) else { throw Failure.malformed }
+        if draft.status == "ready" {
+            guard let rows = draft.rows, rows.count == draft.total, rows.count == draft.processed,
+                  rows.enumerated().allSatisfy({ $0.element.position == $0.offset + 1 }) else { throw Failure.malformed }
+        }
+        return draft
+    }
+
     func status() async throws -> Status { try await request("status") }
 
     // Caller must confirm removal of local access, pairs and drafts first.
@@ -116,7 +148,7 @@ struct AccountConnection {
         guard receipt.ok else { throw Failure.malformed }
     }
 
-    private struct Reason: Decodable { let error: String }
+    private struct Reason: Decodable { let error: String; let retryAfter: Int? }
 
     private func request<T: Decodable>(_ path: String, post: Bool = false, body: Data? = nil) async throws -> T {
         guard let url = URL(string: "\(origin)/api/\(path)") else { throw Failure.malformed }
@@ -132,9 +164,14 @@ struct AccountConnection {
         do { result = try await transport(req) }
         catch { throw Failure.offline }
         switch result.1 {
-        case 200: break
+        case 202 where path == "preview", 200 where path != "preview": break
+        case 429:
+            if let seconds = (try? JSONDecoder().decode(Reason.self, from: result.0))?.retryAfter {
+                throw Failure.retryAfter(seconds)
+            }
+            throw Failure.http(429)
         case 403:
-            if path == "playlists?provider=spotify" || path.hasPrefix("tracks?provider=spotify&"),
+            if path.hasPrefix("preview") || path == "playlists?provider=spotify" || path.hasPrefix("tracks?provider=spotify&"),
                let reason = try? JSONDecoder().decode(Reason.self, from: result.0),
                reason.error == "Spotify Premium не подтверждён." { throw Failure.premiumUnverified }
             throw Failure.forbidden

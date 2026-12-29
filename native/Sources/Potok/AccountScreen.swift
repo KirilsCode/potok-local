@@ -10,7 +10,7 @@ final class AccountPanel: ObservableObject {
     @Published private(set) var notice: Notice?
     @Published private(set) var busy = false
     private var owner: AccountProcess?
-    private var api: AccountConnection?
+    private(set) var api: AccountConnection?
 
     init(api: AccountConnection? = nil) { self.api = api }
 
@@ -91,6 +91,7 @@ final class AccountPanel: ObservableObject {
 struct AccountScreen: View {
     @StateObject private var panel = AccountPanel()
     @Environment(\.locale) private var locale
+    @State private var preview = false
     @State private var pending: AccountConnection.Service?
     private var ru: Bool { locale.language.languageCode?.identifier == "ru" }
 
@@ -107,6 +108,10 @@ struct AccountScreen: View {
                 row(.spotify, "Spotify")
                 SpotifyConfig(panel: panel, ru: ru)
                 row(.youtube, "YouTube")
+                if let api = panel.api, panel.account(.spotify) != nil, panel.account(.youtube) != nil {
+                    Button(ru ? "Предпросмотр…" : "Preview…") { preview = true }
+                        .sheet(isPresented: $preview) { AccountPreview(api: api, ru: ru) }
+                }
             }
             switch panel.notice {
             case .browser: Text(ru ? "Завершите вход в браузере и обновите статус." : "Finish in your browser, then refresh.")
