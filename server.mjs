@@ -33,7 +33,7 @@ if (process.argv.includes('--native-accounts')) {
 }
 const dataDir = native?.profile ?? resolve(process.env.POTOK_DATA_DIR || resolve(root, '.data'));
 const journal = checkpoints(dataDir);
-const writes = writeCheckpoints(dataDir);
+const writes = writeCheckpoints(dataDir, Boolean(native));
 const interruptedWrites = [];
 const dataFile = resolve(dataDir, 'state.json');
 const day = 86_400_000;

@@ -291,6 +291,19 @@ test('native account owner pipe, private profile, loopback and OAuth boundaries'
   await unlink(file);
   const sentinel = join(root, 'foreign');
   await writeFile(sentinel, 'keep');
+  const log = join(profile, 'write-' + id + '.json');
+  for (const name of [log, log + '.tmp']) await writeFile(name, '{}', { mode: 0o600 });
+  const interrupted = launch();
+  await once(interrupted.child.stdout, 'data');
+  interrupted.child.stdin.end();
+  await interrupted.closed;
+  for (const name of [log, log + '.tmp']) {
+    assert.equal(await readFile(name, 'utf8'), '{}');
+    await unlink(name);
+    await symlink(sentinel, name);
+    assert.notEqual((await launch().closed)[0], 0);
+    await unlink(name);
+  }
   await symlink(sentinel, join(profile, 'state.json'));
   assert.notEqual((await launch().closed)[0], 0);
   assert.notEqual((await launch({ POTOK_DATA_DIR: root }).closed)[0], 0);
