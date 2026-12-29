@@ -39,8 +39,8 @@ struct AccountPreview: View {
                     .disabled(loading || (submitted && running))
             }
             if imported?.partial == true || draft?.importPartial == true {
-                Text(ru ? "Неполный импорт. Проверяются только полученные строки."
-                        : "Partial import. Reviewing received rows only.")
+                Text(ru ? "Неполный импорт. Запись заблокирована."
+                        : "Partial import. Writing is blocked.")
             }
             if missing {
                 if !loading {
@@ -53,7 +53,9 @@ struct AccountPreview: View {
                 VStack {
                     if let imported {
                         picker(imported.kind.uppercased() + " → " + imported.dest.rawValue, targets, $target)
-                        Text(ru ? "Поиск в выбранном сервисе без записи." : "Search the selected service without writing.")
+                        Text(imported.dest == .youtube && !imported.partial
+                             ? (ru ? "Запись только после подтверждения." : "Writing requires confirmation.")
+                             : (ru ? "Только сопоставление." : "Review only."))
                             .font(.caption)
                     } else {
                         Picker(ru ? "Направление" : "Direction", selection: $reverse) {
@@ -83,10 +85,10 @@ struct AccountPreview: View {
                                 : "Spotify Personal requires verified Premium and write permissions.")
                             .font(.caption)
                     }
-                    if imported == nil && draft.selectedIDs != nil {
+                    if imported?.partial != true && draft.selectedIDs != nil {
                         Button(ru ? "Проверить перенос…" : "Check transfer…") { prepare(draft) }
                             .disabled(loading || running || failure != nil)
-                    } else if imported == nil {
+                    } else if draft.supportedDirection {
                         Text(ru ? "Выберите или пропустите каждый трек. Нужен хотя бы один выбор."
                                 : "Choose or skip every track. Select at least one.")
                     }
@@ -125,7 +127,7 @@ struct AccountPreview: View {
         .interactiveDismissDisabled(loading || (submitted && running))
         .alert(item: $confirmation) { plan in
             let service = plan.destination == "spotify" ? "Spotify" : "YouTube"
-            let name = (plan.destination == "spotify" ? spotify : youtube).first { $0.id == plan.target }?.name ?? ""
+            let name = (imported != nil ? targets : (plan.destination == "spotify" ? spotify : youtube)).first { $0.id == plan.target }?.name ?? ""
             let counts = ru ? "Выбрано \(plan.selected), уникальных \(plan.unique), пропущено \(plan.skipped)."
                             : "Selected \(plan.selected), unique \(plan.unique), skipped \(plan.skipped)."
             return Alert(title: Text(ru ? "Добавить треки в \(service)?" : "Add tracks to \(service)?"),
@@ -268,7 +270,7 @@ struct AccountPreview: View {
     private func submit(_ plan: AccountConnection.Confirmation) {
         guard !submitted, !loading, !running, draft?.id == plan.id,
               draft?.revision == plan.revision, draft?.dest == plan.destination,
-              (reverse ? sp : yt) == plan.target else { return }
+              (imported != nil ? target : (reverse ? sp : yt)) == plan.target else { return }
         submitted = true
         loading = true
         Task {

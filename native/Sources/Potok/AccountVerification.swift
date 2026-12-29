@@ -37,7 +37,7 @@ struct AccountVerification: View {
                 : "Duplicates \(saved.duplicate) · Not sent \(saved.notSent) · Unverified \(saved.unverified)")
         List(saved.rows, id: \.position) { row in
             HStack {
-                Text(String(row.position))
+                Text(String(row.originalPosition ?? row.position))
                 Text(row.candidateId ?? "—").textSelection(.enabled)
                 Spacer()
                 Text(label(row.outcome))

@@ -154,9 +154,11 @@ struct AccountScreen: View {
                 SpotifyConfig(panel: panel, ru: ru)
                 row(.youtube, "YouTube")
                 if panel.account(.youtube) == nil { googleSetup }
-                if let api = panel.api, panel.account(.spotify) != nil, panel.account(.youtube) != nil {
-                    Button(ru ? "Предпросмотр…" : "Preview…") { preview = true }
-                        .sheet(isPresented: $preview) { AccountPreview(api: api, ru: ru) }
+                if let api = panel.api, panel.account(.youtube) != nil {
+                    if panel.account(.spotify) != nil {
+                        Button(ru ? "Предпросмотр…" : "Preview…") { preview = true }
+                            .sheet(isPresented: $preview) { AccountPreview(api: api, ru: ru) }
+                    }
                     Button(ru ? "Сверить по ID…" : "Verify by ID…") { verify = true }
                         .sheet(isPresented: $verify) { AccountVerification(api: api, ru: ru) }
                 }
@@ -337,8 +339,8 @@ private struct ChromePairing: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 12) {
             Text(ru ? "Расширение Chrome · Preview" : "Chrome extension · Preview").font(.headline)
-            Text(ru ? "Связь с расширением не подтверждает аккаунт Spotify. Только чтение."
-                    : "Extension pairing does not verify a Spotify account. Read only.")
+            Text(ru ? "Связь с расширением не подтверждает аккаунт Spotify. Источник только для чтения."
+                    : "Extension pairing does not verify a Spotify account. Read-only source.")
             if failed {
                 Text(ru ? "Не удалось проверить связь." : "Unable to check link.")
             } else if let id = link?.linked {
@@ -402,7 +404,7 @@ private struct ImportTarget: View {
             Text(ru ? "Цель YouTube недоступна. Google OAuth не настроен."
                     : "YouTube target unavailable. Google OAuth is not configured.").font(.caption)
         }
-        Menu(ru ? "Сопоставить без записи…" : "Match without writing…") {
+        Menu(ru ? "Сопоставить…" : "Match tracks…") {
             Button("→ YouTube") { selected = .init(kind: source, id: id, dest: .youtube, partial: partial) }
                 .disabled(status?.accounts.youtube == nil)
             if source == "csv" {

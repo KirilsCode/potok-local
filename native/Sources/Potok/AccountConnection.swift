@@ -94,7 +94,9 @@ struct AccountConnection {
         let writeProgress: Progress?
 
         var supportedDirection: Bool {
-            (source == "spotify" && dest == "youtube") || (source == "youtube" && dest == "spotify")
+            (source == "spotify" && dest == "youtube") || (source == "youtube" && dest == "spotify") ||
+                (["chrome", "csv"].contains(source) && dest == "youtube" && importPartial == false &&
+                 sourceExpected == total && total != nil)
         }
 
         var selectedIDs: [String]? {
@@ -322,6 +324,7 @@ extension AccountConnection {
             struct Row: Codable {
                 enum Outcome: String, Codable { case added, already, skipped, duplicate, notSent, unverified }
                 let position: Int
+                let originalPosition: Int?
                 let candidateId: String?
                 let outcome: Outcome
             }

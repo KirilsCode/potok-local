@@ -86,7 +86,7 @@ test('native account owner pipe, private profile, loopback and OAuth boundaries'
       if (process.env.TEST_PREVIEW && path.origin === 'https://www.googleapis.com') {
         const page = items => Response.json({ items });
         switch (path.pathname) {
-          case '/youtube/v3/channels': return page([{ id: 'synthetic', snippet: { title: 'Owner' } }]);
+          case '/youtube/v3/channels': return page([{ id: existsSync('other-channel') ? 'foreign' : 'synthetic', snippet: { title: 'Owner' } }]);
           case '/youtube/v3/playlists': return existsSync('revoked') ? page([]) : page(['PL_ok', 'PL_limit', 'PL_short'].map(id =>
             ({ id, snippet: { title: id }, contentDetails: { itemCount: id === 'PL_short' ? 2 : accepted().length } })));
           case '/youtube/v3/playlistItems':
@@ -273,12 +273,14 @@ test('native account owner pipe, private profile, loopback and OAuth boundaries'
   assert.equal((await hello(extension, challenge)).status, 403);
   assert.deepEqual(await pipeCommand('chrome/status', 200), { linked: extension });
   const snapshot = await pipeCommand('chrome/import', 200);
-  const iv = randomBytes(12);
-  const cipher = createCipheriv('aes-192-gcm', Buffer.from(snapshot.code.split('#')[1], 'hex'), iv);
+  function seal(snapshot, data) {
+    const iv = randomBytes(12);
+    const cipher = createCipheriv('aes-192-gcm', Buffer.from(snapshot.code.split('#')[1], 'hex'), iv);
+    return Buffer.concat([iv, cipher.update(JSON.stringify(data)), cipher.final(), cipher.getAuthTag()]).toString('base64');
+  }
   const entry = { id: 'A'.repeat(22), title: 'One', artist: 'Synthetic', duration: 1000 };
-  const message = JSON.stringify({ id: 'P'.repeat(22), name: 'Stub', total: 4,
+  const packet = seal(snapshot, { id: 'P'.repeat(22), name: 'Stub', total: 4,
     rows: [1, 2].map(position => ({ ...entry, position })) });
-  const packet = Buffer.concat([iv, cipher.update(message), cipher.final(), cipher.getAuthTag()]).toString('base64');
   const upload = (id, value) => call('/bridge/preview/snapshot', { Origin: 'chrome-extension://' + id }, { packet: value });
   assert.equal((await upload('b'.repeat(32), packet)).status, 403);
   assert.equal((await upload(extension, 'broken')).status, 400);
@@ -309,7 +311,7 @@ test('native account owner pipe, private profile, loopback and OAuth boundaries'
     const current = await pipeCommand(path, 200);
     assert.deepEqual(current.review.choices, { 0: 'secondvideo', [positions.length - 1]: null });
     for (const action of ['preflight', 'apply'])
-      await command(action, { confirmed: true, targetId: 'PL_ok', revision: 2 }, 403);
+      await command(action, { confirmed: true, targetId: 'PL_ok', revision: 2 }, source === 'chrome' ? 403 : 409);
     return path;
   }
   const chromeDraft = await checkImport('chrome', imported.importId, [1, 2]);
@@ -406,16 +408,42 @@ test('native account owner pipe, private profile, loopback and OAuth boundaries'
     }
     assert.fail('Timed out waiting for native transfer');
   }
-  for (const mode of ['changed', 'revoked', 'stop', 'cancel', 'limited', 'success']) {
+  for (const mode of ['changed', 'revoked', 'stop', 'cancel', 'limited', 'success', 'csv', 'chrome', 'csv-stop']) {
+    const local = mode.startsWith('csv') || mode === 'chrome';
+    if (local) await writeFile(file, JSON.stringify({ ...db, accounts: { youtube: db.accounts.youtube } }));
     await openPipe(mode);
     await writeFile(join(root, 'accepted'), '[]');
     await writeFile(join(root, 'sent'), '');
-    const current = (await postPipe(previewPath, selection, 202)).id;
+    let input = selection;
+    if (mode.startsWith('csv')) {
+      const [first] = await pipeCommand(csv('position,title,artist\n7,Fixture,Artist\n3,Second,Artist\n7,Fixture,Artist'), 200);
+      input = { ...selection, source: 'csv', sourceId: first.importId };
+    } else if (mode === 'chrome') {
+      const code = await pipeCommand('chrome/start\t' + extension, 200);
+      assert.equal((await hello(extension, code.code.split('#')[1])).status, 200);
+      const key = await pipeCommand('chrome/import', 200);
+      const rows = ['Fixture', 'Second', 'Fixture'].map((title, i) => ({ ...entry, title, artist: 'Artist',
+        id: (i === 1 ? 'B' : 'A').repeat(22), position: i + 1, duration: 180000 }));
+      assert.equal((await upload(extension, seal(key, { id: 'P'.repeat(22), name: 'Stub', total: 3, rows }))).status, 200);
+      input = { ...selection, source: 'chrome', sourceId: (await pipeCommand('chrome/status', 200)).playlist.importId };
+    }
+    const current = (await postPipe(previewPath, input, 202)).id;
     await poll(current);
     const path = previewPath + '/' + current;
     await writeFile(join(root, 'draft'), current);
-    for (const [revision, candidateId] of ['abcdefghijk', 'secondvideo', null].entries()) {
+    const choices = ['abcdefghijk', 'secondvideo', mode === 'chrome' ? 'abcdefghijk' : null];
+    for (const [revision, candidateId] of choices.entries()) {
       await postPipe(path + '/review', { revision, position: revision + 1, candidateId }, 200);
+    }
+    if (local) {
+      const counts = await postPipe(path + '/preflight', confirm, 200);
+      assert.equal(counts.unique, 2);
+      assert.equal(counts.selected, mode === 'chrome' ? 3 : 2);
+      for (const flag of ['revoked', 'other-channel']) {
+        await writeFile(join(root, flag), '');
+        await postPipe(path + '/preflight', confirm, 403);
+        await unlink(join(root, flag));
+      }
     }
     const apply = path + '/apply';
     assert.equal((await call(apply, next.auth, confirm)).status, 403);
@@ -442,10 +470,15 @@ test('native account owner pipe, private profile, loopback and OAuth boundaries'
     await pipeCommand('/api/disconnect/spotify', 409);
     await postPipe(path + '/review', choice, 409);
     assert.equal((await pipeCommand(path, 200)).transfer.status, 'applying');
-    const stopped = mode === 'stop' || mode === 'cancel';
+    if (local) {
+      await pipeCommand(csv('title\nOther'), 409);
+      await pipeCommand('chrome/disconnect', 409);
+      await pipeCommand('/api/disconnect/youtube', 409);
+    }
+    const stopped = mode === 'stop' || mode === 'cancel' || mode === 'csv-stop';
     const stop = path + '/stop';
     const context = { targetId: selection.targetId, revision: 3 };
-    if (mode === 'cancel') {
+    if (mode === 'cancel' || mode === 'csv-stop') {
       assert.equal((await call(stop, next.auth, context)).status, 403);
       await postPipe(reviewPath.replace('/review', '/stop'), context, 409);
       await postPipe(stop, { ...context, targetId: 'PL_other' }, 409);
@@ -479,16 +512,23 @@ test('native account owner pipe, private profile, loopback and OAuth boundaries'
     await previewOwner.closed;
     await openPipe(mode);
     const verify = path + '/verify';
+    if (local) {
+      await writeFile(join(root, 'other-channel'), '');
+      await postPipe(verify, { targetId:'PL_ok' }, 403);
+      await unlink(join(root, 'other-channel'));
+    }
     await postPipe(verify, { targetId:'PL_other' }, 409);
     const result = await postPipe(verify, { targetId:'PL_ok' }, mode === 'limited' ? 429 : 200);
     if (mode !== 'limited') {
       assert.equal(result.saved.status, stopped ? 'unverified' : 'done');
       assert.equal(result.selected, 2);
       assert.deepEqual(result.saved.rows.map(row => row.position), [1, 2, 3]);
-      assert.deepEqual(result.saved.rows.map(row => row.candidateId), ['abcdefghijk', 'secondvideo', null]);
+      assert.deepEqual(result.saved.rows.map(row => row.candidateId), choices);
+      if (local) assert.deepEqual(result.saved.rows.map(row => row.originalPosition),
+        mode === 'chrome' ? [1, 2, 3] : [7, 3, 7]);
       assert.deepEqual(result.saved.rows.map(row => row.outcome),
-        stopped ? ['unverified', 'notSent', 'skipped'] : ['added', 'added', 'skipped']);
-      assert.equal(result.saved.skipped, 1);
+        stopped ? ['unverified', 'notSent', 'skipped'] : ['added', 'added', mode === 'chrome' ? 'duplicate' : 'skipped']);
+      assert.equal(result.saved.skipped, mode === 'chrome' ? 0 : 1);
       assert.equal(result.saved.failed, stopped ? undefined : 0);
       assert.equal(result.saved.added, stopped ? undefined : 2);
       assert.ok(!JSON.stringify(result).includes('synthetic'));

@@ -1014,7 +1014,7 @@ function submitNativePreview(id, body) {
   const job = preview;
   reject(!job || job.draft.id !== id, 'Unknown preview', 404);
   const { draft } = job;
-  reject(!['spotify', 'youtube'].includes(draft.dest) || draft.source !== other(draft.dest), 'Unsupported native target', 403);
+  reject(job.imported ? draft.dest !== 'youtube' : draft.source !== other(draft.dest), 'Unsupported native target', 403);
   checkPreviewLimit();
   native.bindNativeWrite(job, body, () => {
     job.check();
@@ -1048,7 +1048,6 @@ async function reviewNativePreview(id, body, preflight) {
   checkRevision();
   let binding, review;
   if (preflight) {
-    reject(job.imported, 'Read-only import', 403);
     binding = native.bindNativeWrite(job, body, checkRevision);
   } else {
     reject(Object.keys(body).length !== 3 || !Number.isSafeInteger(position) ||

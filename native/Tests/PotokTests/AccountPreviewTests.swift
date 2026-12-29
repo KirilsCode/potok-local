@@ -153,7 +153,12 @@ extension AccountPreviewTests {
     }
 
     @MainActor
-    private func checkTransfer(reverse: Bool) async throws {
+    func testConfirmedImportWithoutSpotify() async throws {
+        for kind in ["csv", "chrome"] { try await checkTransfer(reverse: false, kind: kind) }
+    }
+
+    @MainActor
+    private func checkTransfer(reverse: Bool, kind: String? = nil) async throws {
         let id = UUID()
         let sp = String(repeating: "A", count: 22)
         let source: AccountConnection.Service = reverse ? .youtube : .spotify
@@ -192,7 +197,21 @@ extension AccountPreviewTests {
             let counts = ["revision": 3, "selected": 2, "unique": 1, "skipped": 1]
             return (try JSONEncoder().encode(counts), code)
         }, open: { _ in XCTFail(); return false })
-        let draft = try await api.preview(source: source, spotify: sp, youtube: "PL_fixture", id: id)
+        let localID = UUID().uuidString
+        if let kind {
+            snapshot["source"] = kind
+            snapshot["sourceId"] = localID
+            snapshot["importPartial"] = false
+            snapshot["sourceExpected"] = 3
+        }
+        @MainActor func read(_ key: UUID) async throws -> AccountConnection.Preview {
+            if let kind {
+                let input = AccountConnection.LocalSource(kind: kind, id: localID, dest: .youtube, partial: false)
+                return try await api.preview(imported: input, target: target, id: key)
+            }
+            return try await api.preview(source: source, spotify: sp, youtube: "PL_fixture", id: key)
+        }
+        let draft = try await read(id)
         do { _ = try await api.preflight(draft); XCTFail() }
         catch { XCTAssertEqual(error as? AccountConnection.Failure, .premiumUnverified) }
         XCTAssertEqual(calls, ["preflight"])
@@ -216,7 +235,7 @@ extension AccountPreviewTests {
         // A separate draft receives a valid 202 receipt.
         let second = UUID()
         snapshot["id"] = second.uuidString
-        let fresh = try await api.preview(source: source, spotify: sp, youtube: "PL_fixture", id: second)
+        let fresh = try await read(second)
         let confirmed = try await api.preflight(fresh)
         code = 202
         try await confirmed.submit()
@@ -224,18 +243,18 @@ extension AccountPreviewTests {
         snapshot["status"] = "applying"
         snapshot["transfer"] = ["status": "applying"]
         snapshot["writeProgress"] = ["attempted": 1, "responded": 0]
-        let active = try await api.preview(source: source, spotify: sp, youtube: "PL_fixture", id: id)
+        let active = try await read(id)
         XCTAssertEqual(active.transfer?.active, true)
         XCTAssertNil(active.selectedIDs)
         try await api.stopTransfer(active)
         snapshot["stopRequested"] = true
-        let draining = try await api.preview(source: source, spotify: sp, youtube: "PL_fixture", id: id)
+        let draining = try await read(id)
         do { try await api.stopTransfer(draining); XCTFail() }
         catch { XCTAssertEqual(error as? AccountConnection.Failure, .busy) }
         snapshot["stopRequested"] = false
         snapshot["status"] = "done"
         snapshot["transfer"] = ["status": "done", "added": 1] as [String: Any]
-        let done = try await api.preview(source: source, spotify: sp, youtube: "PL_fixture", id: id)
+        let done = try await read(id)
         XCTAssertEqual(done.transfer?.added, 1)
         XCTAssertEqual(calls.suffix(3), ["preflight", "apply", "stop"])
     }
