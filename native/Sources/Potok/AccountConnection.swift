@@ -1,0 +1,88 @@
+import AppKit
+import Foundation
+
+// Only a future authenticated production session may supply this transport.
+// No default URLSession, demo fallback or discovery of an existing listener.
+@MainActor
+struct AccountConnection {
+    enum Service: String { case spotify, youtube }
+    enum Failure: Error, Equatable {
+        case invalidPort, offline, forbidden, busy, http(Int), malformed, unsafeDestination, browserUnavailable
+    }
+    struct Status: Decodable {
+        struct Configuration: Decodable { let spotify: Bool, youtube: Bool }
+        struct Account: Decodable { let name: String, kind: String? }
+        struct Accounts: Decodable { let spotify: Account?, youtube: Account? }
+        let configured: Configuration
+        let accounts: Accounts
+        let youtubeApiConnected: Bool
+        let spotifyBrowserOnline: Bool
+    }
+
+    typealias Transport = (URLRequest) async throws -> (Data, Int)
+    private let origin: String
+    private let transport: Transport
+    private let open: (URL) -> Bool
+
+    init(port: UInt16, transport: @escaping Transport,
+         open: @escaping (URL) -> Bool = { NSWorkspace.shared.open($0) }) throws {
+        guard port > 0 else { throw Failure.invalidPort }
+        origin = "http://127.0.0.1:\(port)"
+        self.transport = transport
+        self.open = open
+    }
+
+    func status() async throws -> Status { try await request("status") }
+
+    // Call only from an explicit user action. Browser launch does not indicate account access.
+    func beginAuthorization(_ service: Service) async throws {
+        struct Link: Decodable { let url: String }
+        let link: Link = try await request("connect/\(service.rawValue)", post: true)
+        let endpoint = service == .spotify ? "https://accounts.spotify.com/authorize"
+            : "https://accounts.google.com/o/oauth2/v2/auth"
+        guard link.url.hasPrefix(endpoint + "?"), let parts = URLComponents(string: link.url),
+              parts.fragment == nil, let items = parts.queryItems, let url = parts.url else {
+            throw Failure.unsafeDestination
+        }
+        let allowed = ["client_id", "response_type", "scope", "redirect_uri", "state",
+                       "code_challenge_method", "code_challenge"] +
+            (service == .spotify ? ["show_dialog"] : ["access_type", "prompt"])
+        var fields = [String: String]()
+        for item in items {
+            guard allowed.contains(item.name), fields[item.name] == nil, let value = item.value, !value.isEmpty else {
+                throw Failure.unsafeDestination
+            }
+            fields[item.name] = value
+        }
+        guard fields["redirect_uri"] == "\(origin)/auth/\(service.rawValue)/callback",
+              fields["response_type"] == "code", fields["code_challenge_method"] == "S256",
+              fields["client_id"] != nil, fields["state"] != nil, fields["code_challenge"] != nil else {
+            throw Failure.unsafeDestination
+        }
+        try Task.checkCancellation()
+        guard open(url) else { throw Failure.browserUnavailable }
+    }
+
+    private func request<T: Decodable>(_ path: String, post: Bool = false) async throws -> T {
+        guard let url = URL(string: "\(origin)/api/\(path)") else { throw Failure.malformed }
+        var req = URLRequest(url: url, cachePolicy: .reloadIgnoringLocalCacheData, timeoutInterval: 10)
+        req.httpShouldHandleCookies = false
+        if post {
+            req.httpMethod = "POST"
+            req.setValue(origin, forHTTPHeaderField: "Origin")
+            req.setValue("application/json", forHTTPHeaderField: "Content-Type")
+            req.httpBody = Data("{}".utf8)
+        }
+        let result: (Data, Int)
+        do { result = try await transport(req) }
+        catch { throw Failure.offline }
+        switch result.1 {
+        case 200: break
+        case 403: throw Failure.forbidden
+        case 409: throw Failure.busy
+        default: throw Failure.http(result.1)
+        }
+        guard let value = try? JSONDecoder().decode(T.self, from: result.0) else { throw Failure.malformed }
+        return value
+    }
+}
