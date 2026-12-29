@@ -340,15 +340,26 @@ struct ChromeIDEntry: View {
     @Binding var value: String
     let start: (String) -> Void
 
+    func paste(from board: NSPasteboard) {
+        value = AccountProcess.chromeID(board.string(forType: .string) ?? "") ?? ""
+    }
+
     var body: some View {
         let id = AccountProcess.chromeID(value)
-        TextField(ru ? "ID расширения" : "Extension ID", text: $value)
-            .textFieldStyle(.roundedBorder)
-            .onSubmit { if let id { start(id) } }
+        HStack {
+            TextField(ru ? "ID расширения" : "Extension ID", text: $value)
+                .textFieldStyle(.roundedBorder)
+                .onSubmit { if let id { start(id) } }
+            Button(ru ? "Вставить ID" : "Paste ID") { paste(from: .general) }
+        }
         if id == nil {
             Text(ru ? "Нужны 32 строчные латинские буквы от a до p без пробелов внутри."
                     : "Enter 32 lowercase letters a–p with no spaces inside.")
                 .font(.caption)
+        }
+        if id != nil {
+            Text(ru ? "2. Сверьте ID с расширением и подтвердите получение кода."
+                    : "2. Check the ID against the extension and confirm to get a code.")
         }
         Button(ru ? "Получить код на 2 минуты" : "Get a two-minute code") {
             if let id { start(id) }
@@ -496,12 +507,20 @@ private struct ChromePairing: View {
                     Text(ru ? "Откройте плейлист Spotify. Вставьте код и нажмите «Передать отображённые строки Spotify в Preview». Доступны только строки, загруженные на странице."
                             : "Open a Spotify playlist, paste the code and click “Send displayed Spotify rows to Preview”. Only rendered rows are included.")
                 } else {
-                    Text(ru ? "Вставьте код в расширение Потока с поддержкой Preview." : "Paste this code in the Preview-compatible Potok extension.")
+                    Text(ru ? "3. Скопируйте код, вставьте в расширение Потока и нажмите «Связать Preview»."
+                            : "3. Copy the code, paste it in the Potok extension and click Link Preview.")
+                    Button(ru ? "Скопировать код" : "Copy code") {
+                        guard Date().timeIntervalSince1970 * 1000 < until else { return }
+                        let board = NSPasteboard.general
+                        board.clearContents()
+                        board.setString(code, forType: .string)
+                    }
                 }
                 Text(code).font(.body.monospaced()).textSelection(.enabled).fixedSize(horizontal: false, vertical: true)
                 Text(Date(timeIntervalSince1970: until / 1000), style: .timer)
             } else if link != nil {
-                Text(ru ? "Нет связи. Скопируйте ID Потока из chrome://extensions." : "Not linked. Copy Potok’s ID from chrome://extensions.")
+                Text(ru ? "1. Откройте расширение Потока в Chrome и нажмите «Preview · Скопировать ID»."
+                        : "1. Open the Potok extension in Chrome and click Preview · Copy ID.")
                 ChromeIDEntry(ru: ru, value: $extensionID) { id in
                     Task { await update(.start(id)) }
                 }

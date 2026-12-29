@@ -13,10 +13,13 @@
     #status:empty { display: none; }
   </style>
   <script type="module" src="popup.js"></script>
+  <script type="module" src="preview-id.js"></script>
 </head>
 <body>
   <nav><a href="popup.html?lang=ru">Русский</a> · <a href="popup.en.html?lang=en">English</a></nav><script src="language.js"></script>
   <h1>Подключение к Потоку</h1>
+  <button type="button" id="copy-id">Preview · Скопировать ID</button>
+  <p id="id-hint" role="status" style="overflow-wrap:anywhere"></p>
   <form id="pair">
     <label for="code">Код из «Подключений»</label>
     <input id="code" required autocomplete="off" spellcheck="false">

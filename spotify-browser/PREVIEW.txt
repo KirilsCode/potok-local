@@ -1,0 +1,15 @@
+Potok Preview · Chrome
+
+Используйте Potok-Preview-arm64-test и spotify-browser из одного запуска GitHub Actions.
+1. Распакуйте расширение. В chrome://extensions загрузите папку с manifest.json или обновите её и нажмите «Перезагрузить».
+2. В расширении нажмите «Preview · Скопировать ID».
+3. В Preview выберите «Запустить» → «Расширение Chrome» → «Вставить ID». Сверьте ID и нажмите «Получить код на 2 минуты».
+4. Нажмите «Скопировать код». Вставьте его в расширение и нажмите «Связать Preview». Не передавайте код другим людям.
+Связь с расширением не даёт доступа к аккаунту Spotify.
+
+Use Potok-Preview-arm64-test and spotify-browser from the same GitHub Actions run.
+1. Extract the extension. In chrome://extensions load the folder with manifest.json or update it and click Reload.
+2. In the extension click Preview · Copy ID.
+3. In Preview choose Start engine → Chrome extension → Paste ID. Check the ID and click Get a two-minute code.
+4. Click Copy code. Paste it in the extension and click Link Preview. Keep the code private.
+Pairing does not authorize access to a Spotify account.

@@ -95,7 +95,8 @@ extension AccountConnectionTests {
     func testChromeIDFieldPaste() async throws {
         _ = NSApplication.shared
         var value = ""
-        let entry = ChromeIDEntry(ru: true, value: Binding(get: { value }, set: { value = $0 })) { _ in }
+        var starts = 0
+        let entry = ChromeIDEntry(ru: true, value: Binding(get: { value }, set: { value = $0 })) { _ in starts += 1 }
         let host = NSHostingView(rootView: VStack { entry }.frame(width: 470, height: 180))
         let window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 470, height: 180),
                               styleMask: [.titled], backing: .buffered, defer: false)
@@ -114,6 +115,15 @@ extension AccountConnectionTests {
         let board = NSPasteboard.withUniqueName()
         defer { board.releaseGlobally() }
         let id = "abcdefghijklmnopabcdefghijklmnop"
+        board.setString(id + "\r\n", forType: .string)
+        entry.paste(from: board)
+        XCTAssertEqual(value, id)
+        board.clearContents()
+        board.setString("invalid", forType: .string)
+        entry.paste(from: board)
+        XCTAssertEqual(value, "")
+        XCTAssertEqual(starts, 0)
+        board.clearContents()
         board.setString(id + "\r\n", forType: .string)
         XCTAssertTrue(editor.readSelection(from: board, type: .string))
         await Task.yield()

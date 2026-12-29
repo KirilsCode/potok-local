@@ -394,3 +394,37 @@ test('Preview reads only rendered playlist rows, without navigation, drag or req
   document.visibilityState = 'hidden';
   assert.equal((await read()).data.error, true);
 });
+
+test('Preview popup copies its own ID only on click and labels explicit confirmation in RU/EN', async () => {
+  const script = readFileSync(new URL('../spotify-browser/preview-id.js', import.meta.url), 'utf8');
+  for (const lang of ['ru', 'en']) {
+    const html = readFileSync(new URL('../spotify-browser/popup' + (lang === 'ru' ? '' : '.en') + '.html', import.meta.url), 'utf8');
+    assert.match(html, /type="button" id="copy-id"/);
+    assert.match(html, /src="preview-id.js"/);
+    const id = 'abcdefghijklmnop'.repeat(2);
+    const writes = [];
+    const nodes = new Map();
+    function querySelector(name) {
+      if (!nodes.has(name)) nodes.set(name, { textContent: 'Spotify', addEventListener(event, fn) { this[event] = fn; } });
+      return nodes.get(name);
+    }
+    runInNewContext(script, { document: { documentElement: { lang }, querySelector },
+      chrome: { runtime: { id } }, navigator: { clipboard: { writeText(value) {
+        writes.push(value);
+        if (writes.length > 1) throw Error('denied');
+      } } } });
+    assert.deepEqual(writes, []);
+    await querySelector('#copy-id').click();
+    assert.deepEqual(writes, [id]);
+    assert.ok(querySelector('#id-hint').textContent.includes(id));
+    await querySelector('#copy-id').click();
+    assert.ok(querySelector('#id-hint').textContent.includes(id));
+    const field = querySelector('#code');
+    field.value = 'preview:fixture';
+    field.input();
+    assert.equal(querySelector('#pair button').textContent, lang === 'ru' ? 'Связать Preview' : 'Link Preview');
+    field.value = 'electron';
+    field.input();
+    assert.equal(querySelector('#pair button').textContent, 'Spotify');
+  }
+});
