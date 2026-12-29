@@ -1008,6 +1008,7 @@ async function reviewNativePreview(id, body, preflight) {
   const { draft } = job;
   const { revision, position, candidateId } = body;
   const checkRevision = () => {
+    native.assertMutable();
     job.check();
     reject(preview !== job || draft.status !== 'ready' || draft.expiresAt <= Date.now() ||
       revision !== (draft.review?.sequence ?? 0), 'Refresh preview', 409);
@@ -1182,6 +1183,7 @@ const server = createServer(async (request, response) => {
         reject(active.has(false), 'Дождитесь текущей операции и подключите аккаунт повторно.', 409);
         const generation = spotifyGeneration;
         const account = await exchange(provider, origin, url.searchParams, Boolean(native));
+        native?.assertMutable();
         reject(native && provider === 'spotify' && generation !== spotifyGeneration, 'Authorization expired', 409);
         reject(active.has(false), 'Дождитесь текущей операции и подключите аккаунт повторно.', 409);
         if (accountFor(provider) && accountFor(provider).userId !== account.userId) {
@@ -1292,6 +1294,7 @@ const server = createServer(async (request, response) => {
     if (method === 'POST' && path.startsWith('/api/')) {
       reject(request.headers.origin && request.headers.origin !== origin || request.headers['sec-fetch-site'] === 'cross-site', 'Запрос с другого сайта заблокирован.', 403);
       const body = await readJson(request);
+      native?.assertMutable();
       if (native && path === '/api/preview') return json(startNativePreview(body), 202);
       if (native && path.startsWith('/api/preview/')) return json(await reviewNativePreview(path.split('/')[3], body, path.endsWith('/preflight')));
       const [, , section, id, action] = path.split('/');

@@ -153,7 +153,19 @@ test('closing owner pipe drains one batch, restart verifies without resending', 
   const child = spawn(process.execPath, ['--input-type=module', '-e', `
     import { nativeSession } from './lib/native-session.mjs';
     import { writeCheckpoints } from './lib/write-checkpoint.mjs';
+    import { createServer } from 'node:http';
+    import assert from 'node:assert/strict';
+    process.argv.push('--native-pipe');
     const session = await nativeSession();
+    const server = createServer((req, res) => {
+      try {
+        res.statusCode = session.allows(req, new URL(req.url, origin)) ? 200 : 403;
+      } catch (error) { res.statusCode = error.status; }
+      res.end('{}');
+    });
+    await new Promise(resolve => server.listen(0, '127.0.0.1', resolve));
+    const origin = 'http://127.0.0.1:' + server.address().port;
+    session.start(server, origin);
     const draft = { id: '${id}', status: 'ready', expiresAt: Date.now()+60000,
       source: 'spotify', dest: 'youtube', sourceId: 'list', targetId: 'target',
       rows: ['A','B'].map(id => ({track:{}, options:[{id}]})),
@@ -162,6 +174,8 @@ test('closing owner pipe drains one batch, restart verifies without resending', 
       tracks: async () => [],
       async add(target, ids, added, _, ctx) {
         ctx.beforeWrite('A');
+        await assert.rejects(submit(), { status:409, message:'Concurrent native submission' });
+        assert.equal(draft.status, 'applying');
         console.log('sending');
         await new Promise(resolve => process.stdin.once('end', resolve));
         added('A');
@@ -173,13 +187,21 @@ test('closing owner pipe drains one batch, restart verifies without resending', 
       from: { current: () => ({userId:'source'}), playlists: async () => [{id:'list'}] },
       to: { official, current: () => ({userId:'owner', grantedScope:'https://www.googleapis.com/auth/youtube.force-ssl'}),
         playlists: async () => [{id:'target',count:0}] } };
-    await session.apply(job, { revision:2, confirmed:true, targetId:'target' },
-      writeCheckpoints(session.profile,true), () => true).catch(() => {});
+    const submit = () => session.apply(job, { revision:2, confirmed:true, targetId:'target' },
+      writeCheckpoints(session.profile,true), () => true);
+    await submit().catch(() => {});
   `], { env: { POTOK_NATIVE_ROOT: root, PORT: '4317' }, stdio: ['pipe', 'pipe', 'inherit'], timeout: 10000 });
   t.after(() => { if (child.exitCode === null) child.kill(); rmSync(root, { recursive:true, force:true }); });
   const exited = once(child, 'exit');
   child.stdin.write(Buffer.alloc(32, 1));
   assert.equal(String((await Promise.race([once(child.stdout, 'data'), exited]))[0]).trim(), 'sending');
+  for (const path of ['/api/status', '/api/config/spotify', '/api/connect/youtube',
+    '/api/disconnect/spotify', '/api/preview', '/api/preview/' + id + '/review']) {
+    const read = path === '/api/status';
+    child.stdin.write(path + (path.includes('preview') || path.includes('config') ? '\t{}' : '') + '\n');
+    const [line] = await once(child.stdout, 'data');
+    assert.equal(JSON.parse(line).status, read ? 200 : 409, path);
+  }
   child.stdin.end();
   assert.equal((await exited)[0], 0);
   const journal = writeCheckpoints(profile, true);
