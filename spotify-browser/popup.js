@@ -33,3 +33,10 @@ form.addEventListener('submit', async event => {
   } catch (error) { status.textContent = error.message; }
   finally { button.disabled = false; }
 });
+
+document.querySelector('#snapshot').addEventListener('click', async () => {
+  const code = field.value.trim();
+  if (code.startsWith('snapshot:')) field.value = '';
+  const reply = await chrome.runtime.sendMessage({ type: 'preview-rows', code }).catch(() => null);
+  status.textContent = reply?.ok ? 'Строки отправлены. Проверьте полноту списка в Preview.' : 'Откройте доступный плейлист Spotify и проверьте код импорта или используйте CSV.';
+});

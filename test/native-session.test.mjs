@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { randomBytes } from 'node:crypto';
+import { createCipheriv, randomBytes } from 'node:crypto';
 import { once } from 'node:events';
 import { spawn } from 'node:child_process';
 import { createServer } from 'node:net';
@@ -231,6 +231,21 @@ test('native account owner pipe, private profile, loopback and OAuth boundaries'
   assert.equal((await hello(extension, challenge)).status, 200);
   assert.equal((await hello(extension, challenge)).status, 403);
   assert.deepEqual(await pipeCommand('chrome/status', 200), { linked: extension });
+  const snapshot = await pipeCommand('chrome/import', 200);
+  const iv = randomBytes(12);
+  const cipher = createCipheriv('aes-192-gcm', Buffer.from(snapshot.code.split('#')[1], 'hex'), iv);
+  const entry = { id: 'A'.repeat(22), title: 'One', artist: 'Synthetic', duration: 1000 };
+  const message = JSON.stringify({ id: 'P'.repeat(22), name: 'Stub', total: 2,
+    rows: [1, 2].map(position => ({ ...entry, position })) });
+  const packet = Buffer.concat([iv, cipher.update(message), cipher.final(), cipher.getAuthTag()]).toString('base64');
+  const upload = (id, value) => call('/bridge/preview/snapshot', { Origin: 'chrome-extension://' + id }, { packet: value });
+  assert.equal((await upload('b'.repeat(32), packet)).status, 403);
+  assert.equal((await upload(extension, 'broken')).status, 400);
+  assert.equal((await upload(extension, packet)).status, 200);
+  const imported = (await pipeCommand('chrome/status', 200)).playlist;
+  assert.equal(imported.partial, false);
+  assert.deepEqual(imported.tracks.map(t => t.id), [entry.id, entry.id]);
+  assert.equal((await upload(extension, packet)).status, 403);
   assert.deepEqual(await pipeCommand('chrome/disconnect', 200), {});
   assert.equal((await hello(extension, challenge)).status, 403);
   await pipeCommand('chrome/start\t' + extension, 200);

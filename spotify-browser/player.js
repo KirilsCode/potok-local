@@ -113,9 +113,9 @@
     }
   }
   const trackLink = row => query('a[href*="/track/"]', row);
-  function fromRow(row) {
+  function fromRow(row, allowDrag = true) {
     const track = trackLink(row);
-    const id = idFrom(track, 'track') || draggedTrackId(row);
+    const id = idFrom(track, 'track') || (allowDrag ? draggedTrackId(row) : null);
     const title = text(track) || text(query('[aria-colindex="2"] [data-encore-id="text"]', row));
     const artist = [...new Set(all('a[href*="/artist/"]', row).map(text).filter(Boolean))].join('; ');
     const album = text(query('a[href*="/album/"]', row));
@@ -262,7 +262,7 @@
       if (result.length) return result;
       if (Date.now() >= emptyAfter && /no results|nothing found|ничего не найдено|ничего не нашли|нет результатов|keine ergebnisse/i.test(text(main))) return [];
     }, expires, 'Spotify не показал результаты поиска.', 15000);
-    const tracks = rows.slice(0, 10).map(fromRow).filter(track => track.id);
+    const tracks = rows.slice(0, 10).map(row => fromRow(row)).filter(track => track.id);
     if (rows.length && !tracks.length) throw new Error('В результатах поиска Spotify не удалось прочитать ссылки на треки.');
     return tracks;
   }
@@ -480,6 +480,17 @@
     return all('input[type="search"], input[role="searchbox"], input[type="text"]', panel).find(shown);
   }
   const steps = {
+    previewRows() {
+      const id = location.pathname.match(/^\/(?:intl-[a-z-]+\/)?playlist\/([a-zA-Z0-9]{22})\/?$/)?.[1];
+      const grid = query('main [data-testid="playlist-tracklist"]');
+      if (!id || !grid || !shown(grid) || document.visibilityState !== 'visible') return { error: true };
+      const rows = playlistRows(grid).filter(shown).map(row => ({
+        ...fromRow(row, false), position: rowIndex(row) - 1, unavailable: row.getAttribute('aria-disabled') === 'true',
+      }));
+      if (!rows.length || rows.length > 500) return { error: true };
+      const total = Math.max(0, Number(grid.getAttribute('aria-rowcount')) - 1) || 0;
+      return { id, name: text(query('main h1')), total, rows };
+    },
     profile: (_args, expires) => profile(expires), playlist, search: async (args, expires) => {
       try { return await search(expires, args); }
       catch (error) {

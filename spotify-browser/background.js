@@ -234,6 +234,36 @@ function listen() {
   })().catch(() => closeWorkTab().catch(() => {})).finally(() => { loop = undefined; });
 }
 
+// Popup only. No navigation, scrolling, page-world hooks or Spotify requests.
+async function sendPreviewRows(code) {
+  if (!code?.startsWith('snapshot:')) throw Error();
+  const config = parsePair(code.slice(9));
+  const { previewOrigin } = await chrome.storage.session.get('previewOrigin');
+  if (config.origin !== previewOrigin) throw Error();
+  const [tab] = await chrome.tabs.query({ active: true, currentWindow: true });
+  const id = tab?.url?.match(/^https:\/\/open\.spotify\.com\/(?:intl-[a-z-]+\/)?playlist\/([a-zA-Z0-9]{22})\/?(?:[?#]|$)/)?.[1];
+  let data = { error: true };
+  if (id) {
+    try {
+      await chrome.scripting.executeScript({ target: { tabId: tab.id }, files: ['player.js'] });
+      const reply = await chrome.tabs.sendMessage(tab.id, { type: 'potok-spotify', step: 'previewRows',
+        expires: Date.now() + 5000 }, { frameId: 0 });
+      if (reply?.ok && reply.data?.id === id) data = reply.data;
+    } catch { /* Report an unreadable source without sending browser errors. */ }
+  }
+  // A replacement listener on the old port must not receive plaintext.
+  const key = await crypto.subtle.importKey('raw', Uint8Array.from(config.token.match(/../g), x => parseInt(x, 16)),
+    'AES-GCM', false, ['encrypt']);
+  const iv = crypto.getRandomValues(new Uint8Array(12));
+  const sealed = await crypto.subtle.encrypt({ name: 'AES-GCM', iv }, key, new TextEncoder().encode(JSON.stringify(data)));
+  const packet = btoa(Array.from([...iv, ...new Uint8Array(sealed)], byte => String.fromCharCode(byte)).join(''));
+  const response = await fetch(config.origin + '/bridge/preview/snapshot', {
+    method: 'POST', credentials: 'omit', redirect: 'error', signal: AbortSignal.timeout(5000),
+    headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ packet }),
+  });
+  return !data.error && response.ok && (await response.json()).ok === true;
+}
+
 chrome.runtime.onMessage.addListener((message, sender, respond) => {
   const popup = !sender.tab && ['popup.html','popup.en.html'].some(file =>
     sender.url?.split(/[?#]/)[0] === chrome.runtime.getURL(file));
@@ -262,6 +292,10 @@ chrome.runtime.onMessage.addListener((message, sender, respond) => {
     void call(activeJob.config, 'progress', { id: activeJob.id, done: message.done, total: message.total }).catch(() => {});
     return;
   }
+  if (popup && message?.type === 'preview-rows') {
+    sendPreviewRows(message.code).then(ok => respond({ ok }), () => respond({ ok: false }));
+    return true;
+  }
   if (!popup || message?.type !== 'pair') return;
   void (async () => {
     try {
@@ -271,7 +305,9 @@ chrome.runtime.onMessage.addListener((message, sender, respond) => {
           method: 'POST', credentials: 'omit', redirect: 'error', signal: AbortSignal.timeout(5000),
           headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ code: config.token }),
         });
-        respond({ preview: true, ok: response.ok && (await response.json()).ok === true });
+        const ok = response.ok && (await response.json()).ok === true;
+        if (ok) await chrome.storage.session.set({ previewOrigin: config.origin });
+        respond({ preview: true, ok });
         return;
       }
       const config = parsePair(message.code);

@@ -2,6 +2,20 @@ import XCTest
 @testable import Potok
 
 final class AccountConnectionTests: XCTestCase {
+    func testChromeSnapshotPositions() throws {
+        let data = Data("""
+        {"linked":"fixture","playlist":{"id":"P","name":"List","total":8,"partial":true,"tracks":[
+          {"position":4,"id":"A","title":"One","artist":"X","duration":123000,"unavailable":false},
+          {"position":5,"id":null,"title":"Two","artist":"","duration":0,"unavailable":true},
+          {"position":6,"id":"A","title":"One","artist":"X","duration":123000,"unavailable":false}]}}
+        """.utf8)
+        let list = try XCTUnwrap(JSONDecoder().decode(AccountProcess.ChromeLink.self, from: data).playlist)
+        XCTAssertTrue(list.partial)
+        XCTAssertEqual(list.tracks.map(\.position), [4, 5, 6])
+        XCTAssertEqual(list.tracks[0].id, list.tracks[2].id)
+        XCTAssertTrue(list.tracks[1].unavailable)
+    }
+
     @MainActor
     func testStatusAndExplicitBrowserAction() async throws {
         let status = #"{"configured":{"spotify":false,"youtube":true},"accounts":{"spotify":null,"youtube":{"name":"Fixture"}},"youtubeApiConnected":true,"spotifyBrowserOnline":false}"#

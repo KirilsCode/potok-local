@@ -262,6 +262,30 @@ private struct ChromePairing: View {
     @State private var link: AccountProcess.ChromeLink?
     @State private var failed = false
 
+    private func imported(_ list: AccountProcess.ChromePlaylist) -> some View {
+        let total = list.total > 0 ? String(list.total) : "?"
+        return VStack(alignment: .leading) {
+            Text(list.name.isEmpty ? list.id : list.name).font(.headline).lineLimit(1)
+            Text("\(list.tracks.count) / \(total)")
+            if list.partial {
+                Text(ru ? "Неполный список или метаданные. Для полного импорта используйте CSV."
+                        : "Partial list or metadata. Use CSV for a full import.")
+            }
+            List(list.tracks, id: \.position) { track in
+                VStack(alignment: .leading) {
+                    Text("\(track.position). \(track.title) — \(track.artist)")
+                    HStack {
+                        Text(track.id ?? "—").textSelection(.enabled)
+                        if track.duration > 0 {
+                            Text(String(format: "%d:%02d", track.duration / 60000, track.duration / 1000 % 60))
+                        }
+                        if track.unavailable { Text(ru ? "Недоступно" : "Unavailable") }
+                    }.font(.caption).foregroundStyle(.secondary)
+                }
+            }.frame(height: 180)
+        }
+    }
+
     private func update(_ action: AccountProcess.ChromeAction) async {
         do { link = try await panel.chrome(action); failed = false }
         catch { failed = true; link = nil }
@@ -270,14 +294,29 @@ private struct ChromePairing: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 12) {
             Text(ru ? "Расширение Chrome · Preview" : "Chrome extension · Preview").font(.headline)
-            Text(ru ? "Только локальная связь до остановки движка. Без входа в Spotify и переноса."
-                    : "Local link until the engine stops. No Spotify login or transfer.")
+            Text(ru ? "Связь с расширением не подтверждает аккаунт Spotify. Только чтение."
+                    : "Extension pairing does not verify a Spotify account. Read only.")
             if failed {
                 Text(ru ? "Не удалось проверить связь." : "Unable to check link.")
             } else if let id = link?.linked {
                 Text((ru ? "Связано: " : "Linked: ") + id)
+                Button(ru ? "Импорт из активной вкладки Spotify…" : "Import from active Spotify tab…") {
+                    Task { await update(.importRows) }
+                }
+                if link?.issue == "timeout" {
+                    Text(ru ? "Код истёк. Повторите импорт или выберите CSV." : "Code expired. Retry or choose CSV.")
+                } else if link?.issue != nil {
+                    Text(ru ? "Строки недоступны. Закройте окно и выберите импорт CSV."
+                            : "No readable rows. Close this window and choose CSV import.")
+                }
+                if let playlist = link?.playlist { imported(playlist) }
             } else if let code = link?.code, let until = link?.until {
-                Text(ru ? "Вставьте код в расширение Потока с поддержкой Preview." : "Paste this code in the Preview-compatible Potok extension.")
+                if code.hasPrefix("snapshot:") {
+                    Text(ru ? "Откройте плейлист Spotify. Вставьте код и нажмите «Передать отображённые строки Spotify в Preview». Доступны только строки, загруженные на странице."
+                            : "Open a Spotify playlist, paste the code and click “Send displayed Spotify rows to Preview”. Only rendered rows are included.")
+                } else {
+                    Text(ru ? "Вставьте код в расширение Потока с поддержкой Preview." : "Paste this code in the Preview-compatible Potok extension.")
+                }
                 Text(code).font(.body.monospaced()).textSelection(.enabled).fixedSize(horizontal: false, vertical: true)
                 Text(Date(timeIntervalSince1970: until / 1000), style: .timer)
             } else if link != nil {

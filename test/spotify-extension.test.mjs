@@ -264,21 +264,33 @@ test('Spotify does not close an expanded playlist submenu while its rows load', 
   assert.equal(writes, 1);
 });
 
-test('Preview popup confirms only the local challenge, independent of Electron storage', async () => {
+test('Preview popup confirms the local challenge and imports metadata, independent of Electron storage', async () => {
   const { chromePairing } = await import('../lib/native-session.mjs');
   let now = 0, handler;
   const link = chromePairing(() => now);
   const origin = 'http://127.0.0.1:4317';
   const id = 'a'.repeat(32);
   const getURL = file => 'chrome-extension://' + id + '/' + file;
+  const session = {};
+  const playlist = 'P'.repeat(22);
+  let page;
   const event = { addListener() {} };
   const source = readFileSync(new URL('../spotify-browser/background.js', import.meta.url), 'utf8');
   runInNewContext(source.replace(/^import .*$/m, '').replace('export async function execute', 'async function execute'), {
-    URL, AbortSignal,
+    URL, AbortSignal, crypto, TextEncoder, btoa,
     chrome: { runtime: { getURL, onMessage: { addListener(fn) { handler = fn; } }, onInstalled: event, onStartup: event },
+      storage: { session: { get: async () => session, set: async update => Object.assign(session, update) } },
+      scripting: { executeScript: async () => {} },
+      tabs: { query: async () => [{ id: 4, url: 'https://open.spotify.com/playlist/' + playlist }],
+        sendMessage: async (tab, message) => {
+          assert.equal(tab, 4);
+          assert.equal(message.step, 'previewRows');
+          return { ok: true, data: page };
+        } },
       alarms: { onAlarm: event } },
     fetch: async (url, options) => {
-      assert.equal(url, origin + '/bridge/preview/hello');
+      assert.ok([origin + '/bridge/preview/hello', origin + '/bridge/preview/snapshot'].includes(url));
+      assert.ok(!options.body.includes('Synthetic'));
       assert.equal(options.credentials, 'omit');
       assert.equal(options.redirect, 'error');
       const req = { url: new URL(url).pathname, method: options.method,
@@ -296,4 +308,57 @@ test('Preview popup confirms only the local challenge, independent of Electron s
   const fresh = link.command('start', id, origin);
   assert.equal((await pair(fresh.code)).preview, true);
   assert.equal(link.command('status').linked, id);
+  const send = code => new Promise(resolve => handler({ type: 'preview-rows', code }, { url: getURL('popup.html') }, resolve));
+  const request = () => link.command('import', undefined, origin);
+  const timeout = request();
+  now = timeout.until;
+  assert.equal((await send(timeout.code)).ok, false);
+  assert.equal(link.command('status').issue, 'timeout');
+  assert.equal((await send(request().code)).ok, false);
+  assert.equal(link.command('status').issue, 'unavailable');
+  const track = { id: 'A'.repeat(22), artist: 'Synthetic', title: 'One', duration: 123000 };
+  page = { id: playlist, name: 'Synthetic', total: 7, rows: [
+    { ...track, position: 5 }, { ...track, position: 3 }, { ...track, position: 4, id: null },
+  ] };
+  const code = request().code;
+  assert.equal((await send(code)).ok, true);
+  const { tracks, partial } = link.command('status').playlist;
+  assert.equal(partial, true);
+  assert.deepEqual(tracks.map(row => row.position), [3, 4, 5]);
+  assert.equal(tracks[0].id, tracks[2].id);
+  assert.equal(tracks[1].unavailable, true);
+  assert.equal(tracks[2].duration, 123000);
+  assert.equal((await send(code)).ok, false);
+  const cancelled = request();
+  link.command('disconnect');
+  assert.equal((await send(cancelled.code)).ok, false);
+  assert.equal(request().issue, 'unlinked');
+});
+
+test('Preview reads only rendered playlist rows, without navigation, drag or requests', async () => {
+  let handler;
+  const visible = { isConnected: true, getClientRects: () => [{}], closest: () => null };
+  const row = {
+    ...visible,
+    closest: selector => selector === '[aria-rowindex]' ? { getAttribute: () => '9' } : null,
+    getAttribute: () => 'true',
+    querySelector: selector => selector.includes('aria-colindex') ? { innerText: 'Fixture' } : null,
+    querySelectorAll: selector => [{ innerText: selector.includes('artist') ? 'Artist' : '3:40' }],
+  };
+  const grid = { ...visible, getAttribute: () => '20', querySelectorAll: () => [row] };
+  const document = { visibilityState: 'visible', querySelector: selector =>
+    selector === 'main h1' ? { innerText: 'List' } : grid };
+  const location = new URL('https://open.spotify.com/playlist/' + 'P'.repeat(22));
+  runInNewContext(readFileSync(new URL('../spotify-browser/player.js', import.meta.url), 'utf8'), {
+    URL, document, location, chrome: { runtime: { id: 'fixture', onMessage: { addListener(fn) { handler = fn; } } } },
+  });
+  const read = () => new Promise(resolve => handler({ type: 'potok-spotify', step: 'previewRows',
+    expires: Date.now() + 5000 }, { id: 'fixture' }, resolve));
+  const { data } = await read();
+  assert.equal(data.total, 19);
+  assert.deepEqual(JSON.parse(JSON.stringify(data.rows)), [
+    { id: null, artist: 'Artist', title: 'Fixture', album: '', duration: 220000, unavailable: true, position: 8 },
+  ]);
+  document.visibilityState = 'hidden';
+  assert.equal((await read()).data.error, true);
 });
