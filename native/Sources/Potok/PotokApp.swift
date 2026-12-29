@@ -24,8 +24,8 @@ struct PotokApp: App {
 #if DEBUG
 @MainActor
 private final class DemoAppDelegate: NSObject, NSApplicationDelegate {
-    let checkout = ProcessInfo.processInfo.environment["POTOK_DEMO_CHECKOUT"] == "1"
-        && Bundle.main.bundleURL.pathExtension != "app" ? DemoController.checkout() : nil
+    let checkout = (Bundle.main.bundleURL.pathExtension == "app"
+        || ProcessInfo.processInfo.environment["POTOK_DEMO_CHECKOUT"] == "1") ? DemoController.checkout() : nil
 
     func applicationShouldTerminate(_ sender: NSApplication) -> NSApplication.TerminateReply {
         guard let checkout, !checkout.canStart else { return .terminateNow }

@@ -18,7 +18,7 @@ final class DemoController: ObservableObject {
         self.timeout = timeout
     }
 
-    // Isolated checkout only. Keep ownership across gaps between progress polls.
+    // Isolated demo only. Keep ownership across gaps between progress polls.
     static func checkout(port: UInt16 = .random(in: 49152...65535)) -> DemoController {
         let activity = Activity()
         let controller = DemoController(engine: DemoEngine { config in
@@ -157,7 +157,7 @@ struct DemoControls: View {
     var body: some View {
         let title = controller.port == nil
             ? (russian ? "Демо · имитация движка" : "Demo · simulated engine")
-            : (russian ? "Демо из исходников · Node 22+" : "Checkout demo · Node 22+")
+            : (russian ? "Локальное демо · временный профиль" : "Local demo · temporary profile")
         Section(title) {
             Text(status)
             HStack {

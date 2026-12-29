@@ -18,6 +18,7 @@ import { spotifyBrowser } from './lib/spotify-browser.mjs';
 import { youtubeMusic } from './lib/youtube-music.mjs';
 import { youtubePairing } from './lib/youtube-pairing.mjs';
 
+const nativeDemo = process.argv.includes('--native-demo');
 const root = dirname(fileURLToPath(import.meta.url));
 const version = JSON.parse(readFileSync(resolve(root, "package.json"), "utf8")).version;
 const port = Number(process.env.PORT || 4317);
@@ -997,6 +998,12 @@ const server = createServer(async (request, response) => {
     const path = url.pathname;
     const demo = url.searchParams.get('demo') === '1';
     const method = request.method;
+    if (nativeDemo) {
+      const allowed = method === 'GET'
+        ? /^\/api\/(status|playlists|drafts(\/[a-f0-9-]+)?)$/
+        : /^\/api\/drafts(\/[a-f0-9-]+\/(review|search|stop|resume|apply|verify))?$/;
+      reject(!demo || !allowed.test(path), 'Demo only', 403);
+    }
     if (method === 'GET' && staticFiles[path]) {
       const [file, type] = staticFiles[path];
       return send(response, 200, readFileSync(resolve(root, file)), type);
@@ -1185,6 +1192,7 @@ const server = createServer(async (request, response) => {
         return json({ ok: true });
       }
       if (section === 'drafts' && !id) {
+        reject(nativeDemo && !providers.includes(body.source), 'Demo only', 403);
         const source = ['apple', 'csv'].includes(body.source) ? body.source : providerKey(body.source);
         const dest = providerKey(body.dest);
         reject(source === dest, 'Выберите разные сервисы.');

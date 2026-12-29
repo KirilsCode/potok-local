@@ -47,7 +47,11 @@ jobs:
           bin="$(swift build --arch arm64 --show-bin-path)"
           test -x "$bin/Potok"
           test "$(lipo -archs "$bin/Potok")" = arm64
-          python3 package_demo.py "$bin/Potok" .
+          runtime="$(command -v node)"
+          test "$(lipo -archs "$runtime")" = arm64
+          node -e 'if (process.versions.node.split(".")[0] !== "24") process.exit(1)'
+          python3 package_demo.py "$bin/Potok" . "$runtime"
+          codesign --force --sign - --timestamp=none "Potok Demo.app/Contents/Helpers/node"
           cmp "$bin/Potok" "Potok Demo.app/Contents/MacOS/Potok"
           codesign --force --sign - --timestamp=none "Potok Demo.app"
           zip -qr Potok-Demo-arm64.zip "Potok Demo.app"
@@ -61,6 +65,13 @@ jobs:
           test -x "$contents/MacOS/Potok"
           test "$(lipo -archs "$contents/MacOS/Potok")" = arm64
           cmp "Potok Demo.app/Contents/MacOS/Potok" "$contents/MacOS/Potok"
+          test -s "$contents/Resources/engine/NODE-LICENSE.txt"
+          test "$(lipo -archs "$contents/Helpers/node")" = arm64
+          codesign --verify --strict "$contents/Helpers/node"
+          cmp "Potok Demo.app/Contents/Helpers/node" "$contents/Helpers/node"
+          stat -f "ZIP bytes: %z" Potok-Demo-arm64.zip
+          du -sk "$contents/.."
+          python3 smoke_demo.py "$contents"
       - uses: actions/upload-artifact@v4
         with:
           name: Potok-Demo-arm64-artifact

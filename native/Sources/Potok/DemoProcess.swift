@@ -16,6 +16,14 @@ final class DemoProcess: DemoChild {
 
     #if DEBUG
     convenience init(developerDemo config: DemoLaunch, idleConfirmed: @escaping () -> Bool) throws {
+        let bundle = Bundle.main.bundleURL
+        if bundle.pathExtension == "app" {
+            let node = bundle.appendingPathComponent("Contents/Helpers/node")
+            let script = bundle.appendingPathComponent("Contents/Resources/engine/server.mjs")
+            try self.init(config: config, executable: node, arguments: [script.path, "--native-demo"],
+                          input: FileHandle.nullDevice, idleConfirmed: idleConfirmed)
+            return
+        }
         let source = URL(fileURLWithPath: #filePath)
         let checkout = source.deletingLastPathComponent().appendingPathComponent("../../..").standardizedFileURL
         let script = checkout.appendingPathComponent("server.mjs")

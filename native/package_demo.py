@@ -10,6 +10,7 @@ import struct
 parser = argparse.ArgumentParser(description=__doc__)
 parser.add_argument("binary", type=Path)
 parser.add_argument("output_dir", type=Path)
+parser.add_argument("node", type=Path, help="setup-node arm64 bin/node")
 args = parser.parse_args()
 
 # SwiftPM --arch arm64 produces a thin, little-endian Mach-O executable.
@@ -42,3 +43,20 @@ with (contents / "Info.plist").open("wb") as output:
         "LSMinimumSystemVersion": "13.0",
     }, output)
 print(app)
+
+helpers = contents / "Helpers"
+helpers.mkdir()
+shutil.copyfile(args.node, helpers / "node")
+(helpers / "node").chmod(0o755)
+engine = contents / "Resources" / "engine"
+(engine / "lib").mkdir(parents=True)
+shutil.copyfile(args.node.parent.parent / "LICENSE", engine / "NODE-LICENSE.txt")
+(engine / "package.json").write_text(json.dumps({"version": version}))
+root = manifest.parent
+shutil.copyfile(root / "server.mjs", engine / "server.mjs")
+# Static imports of server.mjs, including shared provider definitions.
+for module in ("apple-music checkpoints demo draft-review operations parser-apple parser-spotify "
+               "parser-youtube potok-engine providers recovery spotify-browser spotify-search "
+               "track-model tracks write-checkpoint youtube-music youtube-pairing").split():
+    filename = module + ".mjs"
+    shutil.copyfile(root / "lib" / filename, engine / "lib" / filename)
