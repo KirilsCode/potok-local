@@ -6,7 +6,7 @@ import UniformTypeIdentifiers
 final class AccountPanel: ObservableObject {
     typealias Service = AccountConnection.Service
     enum Action { case refresh, connect(Service), disconnect(Service), configure(String, replacing: Bool) }
-    enum Notice { case browser, denied, unavailable, failed, saved, conflict }
+    enum Notice { case browser, denied, unavailable, failed, saved, conflict, invalidGoogle, googleReady }
     @Published private(set) var status: AccountConnection.Status?
     @Published private(set) var notice: Notice?
     @Published private(set) var busy = false
@@ -80,6 +80,19 @@ final class AccountPanel: ObservableObject {
         }
     }
 
+    func configureGoogle(_ url: URL) async {
+        guard !busy, let owner, let api, account(.youtube) == nil else { return }
+        busy = true
+        defer { busy = false }
+        do {
+            try await owner.configureGoogle(url)
+            status = try await api.status()
+            notice = .googleReady
+        } catch AccountProcess.Failure.busy { notice = .conflict }
+        catch AccountProcess.Failure.unavailable { notice = .unavailable }
+        catch { notice = .invalidGoogle }
+    }
+
     func chrome(_ action: AccountProcess.ChromeAction) async throws -> AccountProcess.ChromeLink {
         guard !busy, let owner else { throw AccountProcess.Failure.unavailable }
         busy = true
@@ -140,6 +153,7 @@ struct AccountScreen: View {
                 row(.spotify, "Spotify · OAuth")
                 SpotifyConfig(panel: panel, ru: ru)
                 row(.youtube, "YouTube")
+                if panel.account(.youtube) == nil { googleSetup }
                 if let api = panel.api, panel.account(.spotify) != nil, panel.account(.youtube) != nil {
                     Button(ru ? "Предпросмотр…" : "Preview…") { preview = true }
                         .sheet(isPresented: $preview) { AccountPreview(api: api, ru: ru) }
@@ -154,6 +168,9 @@ struct AccountScreen: View {
             }
             #endif
             switch panel.notice {
+            case .invalidGoogle: Text(ru ? "Нужен JSON клиента Google типа Desktop app." : "Select a Google Desktop app client JSON file.")
+            case .googleReady: Text(ru ? "Клиент загружен до остановки движка. Нажмите «Войти в браузере»."
+                                       : "Client loaded until the engine stops. Choose Sign in via browser.")
             case .browser: Text(ru ? "Завершите вход в браузере и обновите статус." : "Finish in your browser, then refresh.")
             case .denied: Text(ru ? "Доступ запрещён." : "Access denied.")
             case .unavailable: Text(ru ? "Движок недоступен. Проверьте Node, профиль и порт 4317." : "Engine unavailable. Check Node, the profile and port 4317.")
@@ -181,6 +198,29 @@ struct AccountScreen: View {
             let name = service == .spotify ? "Spotify" : "YouTube"
             Text(ru ? "Удалятся локальный доступ к \(name), все рабочие связки и черновики этого профиля. Плейлисты сохранятся."
                     : "Remove local \(name) access and all non-demo pairs and drafts in this profile. Playlists will remain.")
+        }
+    }
+
+    private var googleSetup: some View {
+        VStack(alignment: .leading) {
+            Button(ru ? "Выбрать JSON Google Desktop…" : "Choose Google Desktop JSON…") {
+                let picker = NSOpenPanel()
+                picker.allowedContentTypes = [.json]
+                guard picker.runModal() == .OK, let file = picker.url else { return }
+                Task { await panel.configureGoogle(file) }
+            }
+            Group {
+                switch panel.status?.googleIssue {
+                case "permission": Text(ru ? "Проверьте разрешения и доступ к YouTube Data API v3."
+                                           : "Check permissions and YouTube Data API v3 access.")
+                case "quota": Text(ru ? "Достигнут лимит запросов YouTube." : "YouTube request limit reached.")
+                case "declined": Text(ru ? "Google не предоставил доступ." : "Google did not grant access.")
+                case "incomplete": Text(ru ? "Вход не завершён. Проверьте клиент и канал YouTube."
+                                           : "Sign-in incomplete. Check your client and YouTube channel.")
+                default: Text(ru ? "Включите YouTube Data API v3 и настройте согласие в Google Cloud. Действуют квоты."
+                                 : "Enable YouTube Data API v3 and set up consent in Google Cloud. Quotas apply.")
+                }
+            }.font(.caption)
         }
     }
 

@@ -31,6 +31,15 @@ test('native account owner pipe, private profile, loopback and OAuth boundaries'
     const accepted = () => existsSync('accepted') ? JSON.parse(readFileSync('accepted')) : [];
     globalThis.fetch = async (url, options) => {
       const path = new URL(url);
+      if (process.env.TEST_PREVIEW && path.href === 'https://oauth2.googleapis.com/token') {
+        const form = options.body;
+        if (form.get('client_id') !== '123-demo.apps.googleusercontent.com' ||
+            form.get('client_secret') !== 'synthetic-only' || !form.get('code_verifier') ||
+            form.get('redirect_uri') !== 'http://127.0.0.1:' + process.env.PORT + '/auth/youtube/callback')
+          throw Error('Unexpected OAuth exchange');
+        return Response.json({ access_token: 'fixture', expires_in: 3600,
+          scope: form.get('code') === 'ok' ? 'https://www.googleapis.com/auth/youtube.force-ssl' : '' });
+      }
       if (process.env.TEST_APPLY === 'reverse' && path.origin === 'https://api.spotify.com') {
         const target = 'A'.repeat(22);
         const track = { id: 'C'.repeat(22), type: 'track', name: 'Fixture', artists: [{ name: 'Artist' }], duration_ms: 180000 };
@@ -177,7 +186,7 @@ test('native account owner pipe, private profile, loopback and OAuth boundaries'
   assert.equal(db.nativeSpotifyClientId, first);
   const grant = { accessToken: 'fixture', expiresAt: Date.now() + 600000, userId: 'synthetic' };
   db.accounts.spotify = { ...grant, name: 'Fixture', clientId: first, grantedScope: 'playlist-read-private' };
-  db.accounts.youtube = { ...grant, grantedScope: 'https://www.googleapis.com/auth/youtube.force-ssl' };
+
   await writeFile(file, JSON.stringify(db));
   const selection = { source: 'spotify', sourceId: 'A'.repeat(22), dest: 'youtube', targetId: 'PL_ok' };
   let previewOwner = launch({ TEST_PREVIEW: '1' }, '--native-pipe');
@@ -198,6 +207,38 @@ test('native account owner pipe, private profile, loopback and OAuth boundaries'
     assert.equal(response.status, 202);
     return (await response.json()).id;
   }
+  const google = 'google-desktop\t' + JSON.stringify({
+    client_id: '123-demo.apps.googleusercontent.com', client_secret: 'synthetic-only',
+  });
+  assert.equal((await pipeCommand('/api/status', 200)).configured.youtube, false);
+  await pipeCommand('/api/playlists?provider=youtube', 401);
+  assert.equal((await call('/api/config/youtube', previewOwner.auth, {})).status, 403);
+  await pipeCommand('google-desktop\t{}', 400);
+  await pipeCommand(google, 200);
+  const beginGoogle = async () => {
+    const link = new URL((await pipeCommand('/api/connect/youtube', 200)).url);
+    assert.equal(link.origin, 'https://accounts.google.com');
+    assert.equal(link.searchParams.get('code_challenge_method'), 'S256');
+    assert.equal(link.searchParams.get('redirect_uri'), origin + '/auth/youtube/callback');
+    assert.ok(!link.href.includes('synthetic-only'));
+    return '/auth/youtube/callback?state=' + link.searchParams.get('state');
+  };
+  const stale = await beginGoogle();
+  await pipeCommand(google, 200);
+  await call(stale + '&code=ok');
+  assert.equal((await pipeCommand('/api/status', 200)).accounts.youtube, null);
+  await call(await beginGoogle() + '&code=missing');
+  assert.equal((await pipeCommand('/api/status', 200)).googleIssue, 'permission');
+  await call(await beginGoogle() + '&code=ok');
+  const connected = await pipeCommand('/api/status', 200);
+  assert.equal(connected.accounts.youtube?.name, 'Owner');
+  assert.ok(!JSON.stringify(connected).includes('synthetic-only'));
+  await pipeCommand(google, 409);
+  const saved = await readFile(file, 'utf8');
+  assert.ok(!saved.includes('synthetic-only'));
+  db.accounts.youtube = JSON.parse(saved).accounts.youtube;
+  const lists = await pipeCommand('/api/playlists?provider=youtube', 200);
+  assert.ok(lists.some(target => target.id === selection.targetId));
   assert.equal((await submit(selection, next.auth)).status, 403);
   assert.equal((await submit({ ...selection, profile: 'foreign' })).status, 400);
   assert.equal((await submit({ ...selection, targetId: '' })).status, 400);

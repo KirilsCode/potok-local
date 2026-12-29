@@ -11,7 +11,7 @@ import { mkdirSync, readFileSync, renameSync, writeFileSync } from 'node:fs';
 import { resolve, dirname } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { AppError, youtubePlaylistId, spotifyId, youtubeId, encodeCsv, matchReason, other, parseCsv, providers, rankCandidates, serviceNames, trackUrl } from './lib/tracks.mjs';
-import { spotifyErrorEnglish, authorize, cancelAuthorization, configured, exchange, makeProvider } from './lib/providers.mjs';
+import { configureGoogleDesktop, spotifyErrorEnglish, authorize, cancelAuthorization, configured, exchange, makeProvider } from './lib/providers.mjs';
 import { defaultDemo, demoProvider } from './lib/demo.mjs';
 import { readWithRetry, appendTracks, indexDestination, primeSearches, resolveTrack, summarize, validateName } from './lib/operations.mjs';
 import { spotifyBrowser } from './lib/spotify-browser.mjs';
@@ -1223,6 +1223,20 @@ function startExport(provider, playlistId, demo) {
 
 let requests = 0;
 export const isBusy = () => active.size > 0 || requests > 0;
+let googleGeneration = 0;
+let googleIssue;
+function invalidateGoogleLogin() {
+  googleGeneration++;
+  googleIssue = undefined;
+  cancelAuthorization('youtube');
+}
+function configureNativeGoogle(client) {
+  native.assertMutable();
+  reject(accountFor('youtube'), 'Disconnect YouTube first', 409);
+  configureGoogleDesktop(client);
+  invalidateGoogleLogin();
+}
+
 let spotifyGeneration = 0;
 function invalidateSpotifyLogin() {
   spotifyGeneration++;
@@ -1251,11 +1265,14 @@ const server = createServer(async (request, response) => {
     if (method === 'GET' && /^\/auth\/(spotify|youtube)\/callback$/.test(path)) {
       const provider = path.split('/')[2];
       let message;
+      const google = native && provider === 'youtube';
+      const attempt = googleGeneration;
       try {
         reject(active.has(false), 'Дождитесь текущей операции и подключите аккаунт повторно.', 409);
         const generation = spotifyGeneration;
         const account = await exchange(provider, origin, url.searchParams, Boolean(native));
         native?.assertMutable();
+        reject(google && attempt !== googleGeneration, 'Authorization expired', 409);
         reject(native && provider === 'spotify' && generation !== spotifyGeneration, 'Authorization expired', 409);
         reject(active.has(false), 'Дождитесь текущей операции и подключите аккаунт повторно.', 409);
         if (accountFor(provider) && accountFor(provider).userId !== account.userId) {
@@ -1268,7 +1285,14 @@ const server = createServer(async (request, response) => {
         db.accounts[provider] = account;
         save();
         message = `${serviceNames[provider]} подключён.`;
-      } catch (error) { message = labelError(error); }
+        if (google) googleIssue = undefined;
+      } catch (error) {
+        message = labelError(error);
+        if (google && attempt === googleGeneration && !accountFor('youtube')) {
+          googleIssue = error.status === 429 ? 'quota' : error.status === 403 ? 'permission'
+            : url.searchParams.has('error') ? 'declined' : 'incomplete';
+        }
+      }
       if (native) return send(response, 200, 'Return to Potok to check account status.', 'text/plain');
       const notice = new URLSearchParams({ demo:'0', notice:message });
       const english = spotifyErrorEnglish(message);
@@ -1306,6 +1330,7 @@ const server = createServer(async (request, response) => {
         return [provider, demo ? { name: 'Демо-библиотека' }
           : account ? { name: account.name, kind: account.kind } : null];
       })),
+      googleIssue: native ? googleIssue : undefined,
       youtubeApiConnected: !demo && Boolean(db.accounts.youtube),
       extensionVersion: !demo && webSpotify.online() ? extensionVersion : null,
       extensionState: process.env.POTOK_EXTENSION_STATE,
@@ -1472,11 +1497,16 @@ const server = createServer(async (request, response) => {
         return json({ ok: true });
       }
       if (native) reject(body.clientId !== undefined, 'Forbidden', 403);
+      if (native && section === 'connect' && id === 'youtube') {
+        reject(accountFor('youtube'), 'Disconnect YouTube first', 409);
+        invalidateGoogleLogin();
+      }
       if (section === 'connect' && !demo) return json({ url: authorize(providerKey(id), origin,
         native && id === 'spotify' ? db.nativeSpotifyClientId : body.clientId) });
       if (section === 'disconnect' && !demo) {
         reject(active.has(false), 'Дождитесь завершения текущей операции.', 409);
         if (native && id === 'spotify') invalidateSpotifyLogin();
+        if (native && id === 'youtube') invalidateGoogleLogin();
         if (native) preview = undefined;
         delete db.accounts[providerKey(id)];
         if (id === 'spotify') { webSpotify.cancel(); delete db.spotifyBrowser; }
@@ -1613,7 +1643,7 @@ export const ready = new Promise((resolve, reject) => {
     server.off('error', reject);
     resolve();
     console.log(`Поток · ${origin}`);
-    if (native) return native.start(server, origin);
+    if (native) return native.start(server, origin, configureNativeGoogle);
     resumeInterruptedWrite();
     if (upgradedDrafts) save();
     runScheduled();

@@ -15,6 +15,7 @@ struct AccountConnection {
         struct Accounts: Decodable { let spotify: Account?, youtube: Account? }
         let configured: Configuration
         let accounts: Accounts
+        let googleIssue: String?
         let youtubeApiConnected: Bool
         let spotifyBrowserOnline: Bool
     }

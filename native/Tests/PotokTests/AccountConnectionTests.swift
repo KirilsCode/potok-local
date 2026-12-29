@@ -98,6 +98,15 @@ extension AccountConnectionTests {
         let status = try await api.status()
         XCTAssertNil(status.accounts.spotify)
         XCTAssertNil(status.accounts.youtube)
+        let client = root.appendingPathComponent("client.json")
+        try Data(#"{"web":{}}"#.utf8).write(to: client)
+        do { try await owner.configureGoogle(client); XCTFail() } catch is DecodingError {}
+        let fixture = #"{"installed":{"client_id":"123-demo.apps.googleusercontent.com","client_secret":"synthetic-only","auth_uri":"https://invalid.example"}}"#
+        try Data(fixture.utf8).write(to: client)
+        try await owner.configureGoogle(client)
+        let configured = try await api.status()
+        XCTAssertTrue(configured.configured.youtube)
+        XCTAssertNil(configured.accounts.youtube)
         try await api.disconnect(.spotify)
         let panel = AccountPanel(api: api)
         await panel.perform(.refresh)
@@ -123,6 +132,7 @@ extension AccountConnectionTests {
         let fresh = try await reopened.status()
         XCTAssertNil(fresh.accounts.spotify)
         XCTAssertTrue(fresh.configured.spotify)
+        XCTAssertFalse(fresh.configured.youtube)
         try await replacement.stop()
     }
 }

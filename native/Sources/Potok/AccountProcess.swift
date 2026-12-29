@@ -111,6 +111,31 @@ final class AccountProcess {
         return try await exchange(command)
     }
 
+    // Only two fields of an installed-app client cross the owner pipe.
+    func configureGoogle(_ url: URL) async throws {
+        struct Desktop: Decodable {
+            struct Client: Codable { let client_id, client_secret: String }
+            let installed: Client
+        }
+        guard try url.resourceValues(forKeys: [.isRegularFileKey]).isRegularFile == true else {
+            throw Failure.protocolError
+        }
+        let handle = try FileHandle(forReadingFrom: url)
+        defer { try? handle.close() }
+        guard var bytes = try handle.read(upToCount: 65537), bytes.count <= 65536 else {
+            throw Failure.protocolError
+        }
+        defer { bytes.resetBytes(in: 0..<bytes.count) }
+        let client = try JSONDecoder().decode(Desktop.self, from: bytes).installed
+        var command = Data("google-desktop\t".utf8)
+        command.append(try JSONEncoder().encode(client))
+        defer { command.resetBytes(in: 0..<command.count) }
+        guard command.count < 320 else { throw Failure.protocolError }
+        let (_, status) = try await exchange(command)
+        if status == 409 { throw Failure.busy }
+        guard status == 200 else { throw Failure.protocolError }
+    }
+
     struct ChromePlaylist: Decodable {
         struct Track: Decodable {
             let id: String?
