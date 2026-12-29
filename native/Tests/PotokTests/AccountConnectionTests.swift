@@ -47,3 +47,54 @@ final class AccountConnectionTests: XCTestCase {
         }
     }
 }
+
+#if DEBUG
+extension AccountConnectionTests {
+    @MainActor
+    func testDisconnectRequiresReceiptAndRejectsRedirect() async throws {
+        for code in [200, 302] {
+            let api = try AccountConnection(port: 4317, transport: { request in
+                XCTAssertEqual(request.url?.absoluteString, "http://127.0.0.1:4317/api/disconnect/spotify")
+                XCTAssertEqual(request.httpMethod, "POST")
+                return (Data(#"{"ok":false}"#.utf8), code)
+            }, open: { _ in XCTFail(); return false })
+            do { try await api.disconnect(.spotify); XCTFail() }
+            catch { XCTAssertEqual(error as? AccountConnection.Failure, code == 200 ? .malformed : .http(302)) }
+        }
+    }
+
+    @MainActor
+    func testOwnedAccountProcess() async throws {
+        try XCTSkipUnless(ProcessInfo.processInfo.environment["POTOK_TEST_NODE"] == "1")
+        let files = FileManager.default
+        let root = files.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        let other = files.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        defer {
+            try? files.removeItem(at: root)
+            try? files.removeItem(at: other)
+        }
+        let port = UInt16.random(in: 49152...65535)
+        let owner = AccountProcess(port: port)
+        let api = try await owner.start(testRoot: root)
+        let conflict = AccountProcess(port: port)
+        do { _ = try await conflict.start(testRoot: other); XCTFail() }
+        catch { XCTAssertTrue(error is AccountProcess.Failure) }
+        let status = try await api.status()
+        XCTAssertNil(status.accounts.spotify)
+        XCTAssertNil(status.accounts.youtube)
+        try await api.disconnect(.spotify)
+        try await owner.stop()
+        let profile = root.appendingPathComponent("PotokNativeAccounts-v1")
+        XCTAssertFalse(files.fileExists(atPath: profile.appendingPathComponent("session.lock").path))
+        let state = profile.appendingPathComponent("state.json")
+        XCTAssertEqual(try files.attributesOfItem(atPath: state.path)[.posixPermissions] as? Int, 0o600)
+        let replacement = AccountProcess(port: port)
+        let reopened = try await replacement.start(testRoot: root)
+        do { _ = try await api.status(); XCTFail() }
+        catch { XCTAssertEqual(error as? AccountConnection.Failure, .offline) }
+        let fresh = try await reopened.status()
+        XCTAssertNil(fresh.accounts.spotify)
+        try await replacement.stop()
+    }
+}
+#endif

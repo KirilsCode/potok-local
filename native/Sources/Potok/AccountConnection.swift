@@ -1,7 +1,7 @@
 import AppKit
 import Foundation
 
-// Only a future authenticated production session may supply this transport.
+// Only an authenticated production session may supply this transport.
 // No default URLSession, demo fallback or discovery of an existing listener.
 @MainActor
 struct AccountConnection {
@@ -33,6 +33,13 @@ struct AccountConnection {
     }
 
     func status() async throws -> Status { try await request("status") }
+
+    // Caller must confirm removal of local access, pairs and drafts first.
+    func disconnect(_ service: Service) async throws {
+        struct Receipt: Decodable { let ok: Bool }
+        let receipt: Receipt = try await request("disconnect/\(service.rawValue)", post: true)
+        guard receipt.ok else { throw Failure.malformed }
+    }
 
     // Call only from an explicit user action. Browser launch does not indicate account access.
     func beginAuthorization(_ service: Service) async throws {

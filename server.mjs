@@ -136,7 +136,7 @@ function api(provider, demo) {
 const userIds = () => Object.fromEntries(providers.map(provider => [provider, accountFor(provider)?.userId]));
 const labelError = error => {
   if (error instanceof AppError) return error.message;
-  console.error(error);
+  if (!native) console.error(error);
   return 'Произошла ошибка. Повторите попытку.';
 };
 const englishErrors = new Map([
@@ -1325,7 +1325,7 @@ export const ready = new Promise((resolve, reject) => {
     server.off('error', reject);
     resolve();
     console.log(`Поток · ${origin}`);
-    if (native) return;
+    if (native) return native.start(server, origin);
     resumeInterruptedWrite();
     if (upgradedDrafts) save();
     runScheduled();

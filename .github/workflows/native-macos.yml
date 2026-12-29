@@ -44,6 +44,7 @@ jobs:
           "$runtime" -e 'console.log(process.version, process.arch); if (process.arch !== "arm64" || parseInt(process.versions.node) < 22) process.exit(1)'
           swift test --arch arm64 2>&1 | tee "$RUNNER_TEMP/native-tests.log"
           grep -E 'Test Case .*DeveloperDemoTests testCheckoutDemo.* passed' "$RUNNER_TEMP/native-tests.log"
+          grep -E 'Test Case .*AccountConnectionTests testOwnedAccountProcess.* passed' "$RUNNER_TEMP/native-tests.log"
       - name: Package and verify the extracted demo app
         run: |
           bin="$(swift build --arch arm64 --show-bin-path)"

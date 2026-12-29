@@ -65,7 +65,7 @@ test('native account owner pipe, private profile, loopback and OAuth boundaries'
   assert.deepEqual(status.accounts, { spotify: null, youtube: null });
   assert.equal((await call('/api/connect/spotify', {}, true)).status, 403);
   assert.equal((await call('/api/connect/spotify', { ...owner.auth, Origin: 'https://invalid.example' }, true)).status, 403);
-  assert.equal((await call('/api/disconnect/youtube', owner.auth, true)).status, 403);
+  assert.equal((await call('/api/disconnect/youtube', {}, true)).status, 403);
   const link = await (await call('/api/connect/spotify', { ...owner.auth, Origin: origin }, true)).json();
   const url = new URL(link.url);
   assert.equal(url.origin, 'https://accounts.spotify.com');

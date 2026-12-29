@@ -1,0 +1,111 @@
+#if DEBUG
+import Foundation
+import Security
+
+/// Checkout only. Never borrow an HTTP listener or the demo/Electron profile.
+@MainActor
+final class AccountProcess {
+    enum Failure: Error { case unavailable, timeout, busy, protocolError }
+    private struct Reply: Decodable { let status: Int, body: Data }
+    private let child = Process()
+    private let input = Pipe()
+    private var line: String?
+    private var waiting = false
+    private var stopped = false
+    private let port: UInt16
+
+    init(port: UInt16) { self.port = port }
+
+    func start(testRoot: URL? = nil) async throws -> AccountConnection {
+        guard port != 0, !stopped, child.executableURL == nil,
+              Bundle.main.bundleURL.pathExtension != "app" else { throw Failure.unavailable }
+        let files = FileManager.default
+        let root = try testRoot ?? files.url(for: .applicationSupportDirectory, in: .userDomainMask,
+                                             appropriateFor: nil, create: true)
+            .appendingPathComponent("app.potok.native.accounts")
+        if !files.fileExists(atPath: root.path) {
+            try files.createDirectory(at: root, withIntermediateDirectories: false,
+                                      attributes: [.posixPermissions: 0o700])
+        }
+        let script = URL(fileURLWithPath: #filePath).deletingLastPathComponent()
+            .appendingPathComponent("../../../server.mjs").standardizedFileURL
+        let output = Pipe()
+        child.executableURL = URL(fileURLWithPath: "/opt/homebrew/bin/node")
+        child.arguments = [script.path, "--native-accounts", "--native-pipe"]
+        child.environment = ["PORT": String(port), "POTOK_NATIVE_ROOT": root.path]
+        child.currentDirectoryURL = root
+        child.standardInput = input
+        child.standardOutput = output
+        child.standardError = FileHandle.nullDevice
+        var key = Data(count: 32)
+        defer { key.resetBytes(in: 0..<32) }
+        guard key.withUnsafeMutableBytes({ bytes in
+            SecRandomCopyBytes(kSecRandomDefault, 32, bytes.baseAddress!)
+        }) == errSecSuccess else { throw Failure.unavailable }
+        try child.run()
+        Task { [weak self] in
+            do {
+                for try await value in output.fileHandleForReading.bytes.lines {
+                    guard let self, !self.stopped, self.line == nil else { break }
+                    self.line = value
+                }
+            } catch {}
+            self?.stopped = true
+        }
+        do {
+            try input.fileHandleForWriting.write(contentsOf: key)
+            guard try await readLine() == "Поток · http://127.0.0.1:\(port)" else { throw Failure.protocolError }
+            let api = try AccountConnection(port: port, transport: { [weak self] request in
+                guard let self else { throw Failure.unavailable }
+                return try await self.send(request)
+            })
+            _ = try await api.status()
+            return api
+        } catch {
+            try? await stop()
+            throw error
+        }
+    }
+
+    private func readLine() async throws -> String {
+        let deadline = ContinuousClock.now + .seconds(8)
+        while !stopped && child.isRunning {
+            if let line { self.line = nil; return line }
+            guard ContinuousClock.now < deadline else { throw Failure.timeout }
+            try await Task.sleep(for: .milliseconds(20))
+        }
+        throw Failure.unavailable
+    }
+
+    private func send(_ request: URLRequest) async throws -> (Data, Int) {
+        guard !waiting else { throw Failure.busy }
+        guard !stopped, child.isRunning, let path = request.url?.path,
+              request.url?.absoluteString == "http://127.0.0.1:\(port)" + path,
+              path.range(of: #"^/api/(status|(connect|disconnect)/(youtube|spotify))$"#,
+                         options: .regularExpression) != nil,
+              request.httpMethod == (path == "/api/status" ? "GET" : "POST") else { throw Failure.unavailable }
+        waiting = true
+        defer { waiting = false }
+        do {
+            try input.fileHandleForWriting.write(contentsOf: Data((path + "\n").utf8))
+            let reply = try JSONDecoder().decode(Reply.self, from: Data((try await readLine()).utf8))
+            return (reply.body, reply.status)
+        } catch {
+            try? await stop()
+            throw error
+        }
+    }
+
+    func stop() async throws {
+        stopped = true
+        line = nil
+        try? input.fileHandleForWriting.close()
+        for _ in 0..<150 where child.isRunning {
+            try await Task.sleep(for: .milliseconds(20))
+        }
+        if child.isRunning { throw Failure.timeout }
+    }
+
+    deinit { try? input.fileHandleForWriting.close() }
+}
+#endif
