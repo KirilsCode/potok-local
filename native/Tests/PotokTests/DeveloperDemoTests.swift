@@ -43,6 +43,16 @@ final class DeveloperDemoTests: XCTestCase {
         XCTAssertEqual(model.draft?.outcomes, ["added", "duplicate", "added"] +
                        Array(repeating: "skipped", count: rows.count - 3))
         XCTAssertFalse(model.canApply)
+        let api = try DemoAPI(port: Int(port), transport: owner.send)
+        let history = try await api.history()
+        let entry = try XCTUnwrap(history.first)
+        XCTAssertEqual(entry.id, model.draft?.id)
+        for _ in 0..<2 {
+            let reopened = try await api.snapshot(entry.id)
+            let report = try XCTUnwrap(DemoReport(reopened))
+            XCTAssertEqual(report.counts, ["added": 2, "duplicate": 1, "skipped": rows.count - 3])
+            XCTAssertEqual(report.tracks.map { $0.title }, rows.map { Optional($0.source.title) })
+        }
         library.selection.swapDirection()
         await model.load(library.selection)
         let target = try XCTUnwrap(model.draft?.rows).compactMap { $0.source.id }

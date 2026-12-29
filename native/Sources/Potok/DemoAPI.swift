@@ -57,6 +57,18 @@ struct DemoAPI {
         return try await request("drafts?", body: JSONEncoder().encode(body), expected: 202)
     }
 
+    struct Recent: Decodable, Identifiable {
+        let id: UUID
+        let name: String
+        let status: String
+        let createdAt: Double
+    }
+
+    func history() async throws -> [Recent] {
+        let drafts: [Recent] = try await request("drafts?")
+        return drafts.filter { ["done", "partial"].contains($0.status) }
+    }
+
     func snapshot(_ id: UUID) async throws -> DemoDraft {
         let draft: DemoDraft = try await request("drafts/\(id.uuidString.lowercased())?")
         guard draft.id == id else { throw Failure.invalidResponse }

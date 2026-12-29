@@ -110,6 +110,7 @@ private struct PlaylistSelection: View {
         _review = StateObject(wrappedValue: DemoReviewModel(port: port ?? 4317, transport: transport))
     }
     @State private var showingReview = false
+    @State private var showingHistory = false
 
     private var russian: Bool { locale.language.languageCode?.identifier == "ru" }
 
@@ -144,6 +145,9 @@ private struct PlaylistSelection: View {
                                             : "Keeps the selected playlist for each service."))
         }
         .formStyle(.grouped)
+        .sheet(isPresented: $showingHistory) {
+            DemoHistory(port: managedPort ?? 4317, transport: transport, russian: russian, temporary: managedPort != nil)
+        }
         .sheet(isPresented: $showingReview) {
             DemoReviewView(model: review, selection: library.selection, russian: russian)
         }
@@ -167,6 +171,7 @@ private struct PlaylistSelection: View {
                 Button(russian ? "Проверить совпадения…" : "Review matches…") { showingReview = true }
                     .keyboardShortcut(.defaultAction)
             }
+            Button(russian ? "История переносов…" : "Transfer history…") { showingHistory = true }
             Button(russian ? "Обновить списки" : "Refresh playlists") { load.revision += 1 }
         }
     }

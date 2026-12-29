@@ -37,10 +37,14 @@ struct DemoReviewView: View {
             if let index = model.searchIndex, rows.indices.contains(index) {
                 searchPanel(index, row: rows[index])
             }
-            List(rows.indices, id: \.self) { index in
-                reviewRow(rows[index], index: index)
+            if model.submitted, model.phase == .ready, let draft = model.draft {
+                DemoReportView(draft: draft, russian: russian)
+            } else {
+                List(rows.indices, id: \.self) { index in
+                    reviewRow(rows[index], index: index)
+                }
+                .listStyle(.inset)
             }
-            .listStyle(.inset)
             HStack {
                 Text(russian ? "Только демо" : "Demo only")
                     .foregroundStyle(.secondary)

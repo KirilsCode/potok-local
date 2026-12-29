@@ -47,6 +47,8 @@ struct DemoDraft: Codable {
         return outcomes.indices.filter { outcomes[$0] == "unverified" }
     }
     var added: Int?
+    struct Event: Codable { let id: String?; let error: String?; let requestedIds: [String]? }
+    var events: [Event]?
     var outcomes: [String]?
     var choices: [String: String?]?
 
