@@ -150,7 +150,23 @@ final class AccountProcess {
         let tracks: [Track]
     }
 
+    struct Comparison: Decodable {
+        struct Row: Decodable {
+            let row, position: Int
+            let title, artist, status: String
+            let candidate: ChromePlaylist.Track?
+        }
+        let source, sourceId, name, targetId: String
+        let sourcePartial, partial: Bool
+        let count, total: Int
+        let rows: [Row]
+    }
+
     struct ChromeLink: Decodable {
+        let comparison: Comparison?
+        let csvId: String?
+        let csvCount: Int?
+        let target: Bool?
         let playlist, youtube: ChromePlaylist?
         let issue: String?
         let linked, code: String?
@@ -163,12 +179,15 @@ final class AccountProcess {
         return id
     }
 
-    enum ChromeAction { case status, start(String), importRows, youtubeRows, appendRows, cancelImport, disconnect }
+    enum ChromeAction { case status, start(String), target(String), importRows, youtubeRows, appendRows, cancelImport, disconnect }
 
     func chrome(_ action: ChromeAction) async throws -> ChromeLink {
         let command: String
         switch action {
         case .status: command = "chrome/status"
+        case .target(let id):
+            guard UUID(uuidString: id) != nil else { throw Failure.protocolError }
+            command = "chrome/target\t" + id
         case .youtubeRows: command = "chrome/youtube"
         case .appendRows: command = "chrome/append"
         case .cancelImport: command = "chrome/cancel"
