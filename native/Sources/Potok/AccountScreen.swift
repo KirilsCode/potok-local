@@ -1,5 +1,6 @@
 #if DEBUG || POTOK_PREVIEW
 import SwiftUI
+import UniformTypeIdentifiers
 
 @MainActor
 final class AccountPanel: ObservableObject {
@@ -79,6 +80,15 @@ final class AccountPanel: ObservableObject {
         }
     }
 
+    func importCSV(_ file: URL) async throws -> [AccountProcess.CSVRow] {
+        guard !busy else { throw AccountProcess.Failure.busy }
+        if owner == nil { await perform(.refresh) }
+        guard let owner else { throw AccountProcess.Failure.unavailable }
+        busy = true
+        defer { busy = false }
+        return try await owner.importCSV(file)
+    }
+
     func stop() async {
         let process = owner
         owner = nil
@@ -91,6 +101,7 @@ final class AccountPanel: ObservableObject {
 struct AccountScreen: View {
     @StateObject private var panel = AccountPanel()
     @Environment(\.locale) private var locale
+    @State private var csv = false
     @State private var preview = false
     @State private var verify = false
     @State private var pending: AccountConnection.Service?
@@ -99,7 +110,7 @@ struct AccountScreen: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 16) {
             HStack {
-                Text(ru ? "Аккаунты · официальный OAuth" : "Accounts · official OAuth").font(.headline)
+                Text(ru ? "Источники" : "Sources").font(.headline)
                 Spacer()
                 if panel.busy { ProgressView().controlSize(.small) }
                 #if POTOK_PREVIEW
@@ -113,6 +124,8 @@ struct AccountScreen: View {
                     .keyboardShortcut("r")
                     .disabled(panel.status == nil && Bundle.main.bundleIdentifier == "app.potok.native.preview")
             }
+            Button(ru ? "Импорт CSV без входа…" : "Import CSV without signing in…") { csv = true }
+                .sheet(isPresented: $csv) { CSVImport(panel: panel, ru: ru) }
             if panel.status != nil {
                 row(.spotify, "Spotify")
                 SpotifyConfig(panel: panel, ru: ru)
@@ -228,6 +241,49 @@ private struct SpotifyConfig: View {
         let input = value
         value = ""
         Task { await panel.perform(.configure(input, replacing: replacing)) }
+    }
+}
+
+private struct CSVImport: View {
+    @ObservedObject var panel: AccountPanel
+    let ru: Bool
+    @Environment(\.dismiss) private var dismiss
+    @State private var rows: [AccountProcess.CSVRow] = []
+    @State private var failed = false
+
+    var body: some View {
+        VStack(alignment: .leading) {
+            Text(ru ? "Локальная проверка CSV · UTF-8 до 256 КиБ" : "Local CSV review · UTF-8 up to 256 KiB")
+            HStack {
+                Button(ru ? "Выбрать файл…" : "Choose file…") {
+                    let picker = NSOpenPanel()
+                    picker.allowedContentTypes = [.commaSeparatedText]
+                    guard picker.runModal() == .OK, let file = picker.url else { return }
+                    failed = false
+                    rows = []
+                    Task {
+                        do { rows = try await panel.importCSV(file) }
+                        catch { failed = true }
+                    }
+                }
+                if panel.busy { ProgressView().controlSize(.small) }
+                Spacer()
+                Button(ru ? "Закрыть" : "Close") { dismiss() }.keyboardShortcut(.cancelAction)
+            }
+            if failed {
+                Text(ru ? "Проверьте файл, заголовки CSV и запуск движка." : "Check the file, CSV headers and engine startup.")
+            }
+            Text(ru ? "Позиций: \(rows.count)" : "Rows: \(rows.count)")
+            List(rows) { track in
+                HStack {
+                    Text(String(track.position)).monospacedDigit()
+                    Text(track.title.isEmpty ? track.ids.values.sorted().joined(separator: " · ") : track.title)
+                    Text(track.artist).foregroundStyle(.secondary)
+                    if track.unavailable { Text(ru ? "Недоступно" : "Unavailable") }
+                }
+            }
+        }
+        .padding().frame(width: 520, height: 360).disabled(panel.busy)
     }
 }
 #endif

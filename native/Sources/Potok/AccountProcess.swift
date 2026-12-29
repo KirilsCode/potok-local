@@ -101,16 +101,44 @@ final class AccountProcess {
               read || path.range(of: #"^/api/(preview|preview/[a-f0-9-]{36}/(review|preflight|apply|verify|stop)|config/spotify|(connect|disconnect)/(youtube|spotify))$"#,
                          options: .regularExpression) != nil,
               request.httpMethod == (read ? "GET" : "POST") else { throw Failure.unavailable }
+        var command = Data(path.utf8)
+        if path == "/api/config/spotify" || path == "/api/preview" || path.hasPrefix("/api/preview/") {
+            guard let body = request.httpBody, body.count <= (path.hasPrefix("/api/preview") ? 280 : 96),
+                  !body.contains(10), !body.contains(9) else { throw Failure.protocolError }
+            command.append(9)
+            command.append(body)
+        }
+        return try await exchange(command)
+    }
+
+    struct CSVRow: Decodable, Identifiable {
+        let row, position: Int
+        let title, artist: String
+        let ids: [String: String]
+        let unavailable: Bool
+        var id: Int { row }
+    }
+
+    func importCSV(_ file: URL) async throws -> [CSVRow] {
+        guard try file.resourceValues(forKeys: [.isRegularFileKey]).isRegularFile == true else {
+            throw Failure.unavailable
+        }
+        let handle = try FileHandle(forReadingFrom: file)
+        defer { try? handle.close() }
+        guard let data = try handle.read(upToCount: 262145), data.count <= 262144 else {
+            throw Failure.protocolError
+        }
+        let (body, status) = try await exchange(Data("csv\t".utf8) + data.base64EncodedData())
+        guard status == 200 else { throw Failure.protocolError }
+        return try JSONDecoder().decode([CSVRow].self, from: body)
+    }
+
+    private func exchange(_ payload: Data) async throws -> (Data, Int) {
+        guard !waiting, !stopped, child.isRunning else { throw Failure.unavailable }
+        var command = payload
         waiting = true
         defer { waiting = false }
         do {
-            var command = Data(path.utf8)
-            if path == "/api/config/spotify" || path == "/api/preview" || path.hasPrefix("/api/preview/") {
-                guard let body = request.httpBody, body.count <= (path.hasPrefix("/api/preview") ? 280 : 96),
-                      !body.contains(10), !body.contains(9) else { throw Failure.protocolError }
-                command.append(9)
-                command.append(body)
-            }
             command.append(10)
             try input.fileHandleForWriting.write(contentsOf: command)
             let reply = try JSONDecoder().decode(Reply.self, from: Data((try await readLine()).utf8))

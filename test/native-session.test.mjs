@@ -218,6 +218,12 @@ test('native account owner pipe, private profile, loopback and OAuth boundaries'
     assert.equal(receipt.status, expected);
     return JSON.parse(Buffer.from(receipt.body, 'base64'));
   }
+  const csv = text => 'csv\t' + Buffer.from(text).toString('base64');
+  const csvRows = await pipeCommand(csv('title,artist,position,unavailable\nА,X,7,0\n"B,C",Y,3,1\nА,X,7,0'), 200);
+  assert.deepEqual(csvRows.map(r => [r.row, r.position, r.title, r.unavailable]),
+    [[2, 7, 'А', false], [3, 3, 'B,C', true], [4, 7, 'А', false]]);
+  await pipeCommand(csv('title\n"broken'), 400);
+  assert.equal((await call('/api/csv', previewOwner.auth)).status, 403);
   const { id } = await pipeCommand(previewPath + '\t' + JSON.stringify(selection), 202);
   assert.equal((await call(previewPath + '/' + id, next.auth)).status, 403);
   const { data } = await poll(id);

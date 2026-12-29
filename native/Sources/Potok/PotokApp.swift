@@ -18,6 +18,12 @@ enum PreviewEntry {
         let port = UInt16.random(in: 49152...65535)
         let owner = AccountProcess(port: port)
         let api = try await owner.start(testRoot: root)
+        let csv = root.appendingPathComponent("fixture.csv")
+        try Data("title,artist,position,unavailable\nА,X,7,0\nB,Y,3,1\nА,X,7,0".utf8).write(to: csv)
+        let rows = try await owner.importCSV(csv)
+        guard rows.map(\.position) == [7, 3, 7], rows.map(\.title) == ["А", "B", "А"],
+              rows[1].unavailable, Set(rows.map(\.id)).count == 3 else { throw AccountProcess.Failure.protocolError }
+        print("Local CSV import passed")
         let conflict = AccountProcess(port: port)
         do {
             _ = try await conflict.start(testRoot: other)
