@@ -910,7 +910,7 @@ function backupYouTube(demo) {
   const id = db.youtubeMusic?.userId;
   return !demo && id && configured('youtube') && db.accounts.youtube?.userId === id ? clients.youtube.live : null;
 }
-async function nativePlaylists(provider, selectedId = null) {
+function nativeGrant(provider) {
   const account = db.accounts[providerKey(provider)];
   reject(!account?.userId || account.kind || !account.accessToken ||
     !(account.expiresAt > Date.now() + 30_000), 'Reconnect account', 401);
@@ -924,18 +924,94 @@ async function nativePlaylists(provider, selectedId = null) {
   const grant = { ...account, refreshToken: undefined };
   const current = () => {
     reject(db.accounts[provider] !== account, 'Account changed', 409);
+    reject(account.expiresAt <= Date.now() + 30_000, 'Reconnect account', 401);
     return grant;
   };
   const official = makeProvider(provider, current);
-  const identity = await official.profile({ requirePremium: true });
-  reject(identity.userId !== account.userId, 'Account mismatch', 403);
-  const lists = await official.playlists();
-  current();
+  async function playlists() {
+    const identity = await official.profile({ requirePremium: true });
+    reject(identity.userId !== account.userId, 'Account mismatch', 403);
+    const lists = await official.playlists();
+    current();
+    return lists;
+  }
+  return { official, current, playlists };
+}
+
+async function nativePlaylists(provider, selectedId = null) {
+  const { official, current, playlists } = nativeGrant(provider);
+  const lists = await playlists();
   if (selectedId === null) return lists.map(({ id, name, count }) => ({ id, name, count }));
   reject(!lists.some(item => item.id === selectedId), 'Playlist not available', 403);
   const tracks = await official.tracks(selectedId);
   current();
   return tracks.map(({ position, title, artist, unavailable }) => ({ position, title, artist, unavailable }));
+}
+
+let preview;
+let retryAt = 0;
+
+function startNativePreview(body) {
+  const { source, dest, sourceId, targetId } = body;
+  const valid = (provider, id) => typeof id === 'string' && (provider === 'spotify'
+    ? /^[a-zA-Z0-9]{22}$/.test(id) : /^[a-zA-Z0-9_-]{2,100}$/.test(id));
+  reject(Object.keys(body).length !== 4 || !providers.includes(source) || dest !== other(source) ||
+    !valid(source, sourceId) || !valid(dest, targetId), 'Invalid selection');
+  reject(preview?.draft.status === 'preparing', 'Preview in progress', 409);
+  const from = nativeGrant(source);
+  const to = nativeGrant(dest);
+  if (retryAt > Date.now()) throw Object.assign(new AppError('Retry later', 429), {
+    retryAfter: Math.ceil((retryAt - Date.now()) / 1000),
+  });
+  const draft = { id: randomUUID(), source, dest, sourceId, targetId, rows: [], added: 0,
+    status: 'preparing', expiresAt: Date.now() + draftLifetime };
+  const check = () => { from.current(); to.current(); };
+  const job = { draft, check };
+  preview = job;
+  prepareNativePreview(draft, from, to, check).catch(error => {
+    draft.status = error.partial ? 'partial' : 'failed';
+    if (error.partial) {
+      if (draft.tracks) {
+        job.targetExpected = error.partial.expected;
+        job.targetReceived = error.partial.tracks.length;
+      } else {
+        draft.partialSource = error.partial;
+        draft.total = error.partial.expected;
+      }
+    } else {
+      job.failure = error;
+      if (error.retryAfter) retryAt = Date.now() + error.retryAfter * 1000;
+    }
+  });
+  return visibleDraft(draft);
+}
+
+async function prepareNativePreview(draft, from, to, check) {
+  const select = async (grant, id) => {
+    const list = (await grant.playlists()).find(item => item.id === id);
+    check();
+    reject(!list, 'Playlist not available', 403);
+    return list;
+  };
+  const source = await select(from, draft.sourceId);
+  const target = await select(to, draft.targetId);
+  draft.name = target.name;
+  draft.sourceName = source.name;
+  draft.sourceExpected = source.count;
+  draft.tracks = await readPlaylist(from.official, source);
+  check();
+  draft.total = draft.tracks.length;
+  const existing = await readPlaylist(to.official, target);
+  check();
+  const destination = indexDestination(existing);
+  const searches = new Map();
+  for (const track of draft.tracks) {
+    check();
+    const result = await resolveTrack(track, to.official, draft.dest, destination, undefined, searches);
+    draft.rows.push({ track, ...result, searchedAt: Date.now() });
+  }
+  check();
+  draft.status = 'ready';
 }
 
 async function playlistsFor(provider,demo) {
@@ -1064,6 +1140,7 @@ const server = createServer(async (request, response) => {
         if (!account.refreshToken) account.refreshToken = db.accounts[provider]?.refreshToken;
         if (provider === 'spotify' && db.accounts.spotify?.kind === 'browser') { webSpotify.cancel(); delete db.spotifyBrowser; }
         if (provider === 'youtube' && db.youtubeMusic) { webYoutube.close(); delete db.youtubeMusic; }
+        if (native) preview = undefined;
         db.accounts[provider] = account;
         save();
         message = `${serviceNames[provider]} подключён.`;
@@ -1109,6 +1186,16 @@ const server = createServer(async (request, response) => {
       extensionState: process.env.POTOK_EXTENSION_STATE,
       spotifyBrowserOnline: !demo && webSpotify.online(),
     });
+    if (native && method === 'GET' && path.startsWith('/api/preview/')) {
+      reject(!preview || preview.draft.id !== path.split('/')[3], 'Unknown preview', 404);
+      preview.check();
+      if (preview.failure) throw preview.failure;
+      const snapshot = visibleDraft(preview.draft);
+      snapshot.targetExpected = preview.targetExpected;
+      snapshot.targetReceived = preview.targetReceived;
+      snapshot.rows?.forEach((row, index) => { row.position = index + 1; });
+      return json(snapshot);
+    }
     if (native && method === 'GET' && path === '/api/tracks') {
       return json(await nativePlaylists(url.searchParams.get('provider'), url.searchParams.get('id')));
     }
@@ -1154,6 +1241,7 @@ const server = createServer(async (request, response) => {
     if (method === 'POST' && path.startsWith('/api/')) {
       reject(request.headers.origin && request.headers.origin !== origin || request.headers['sec-fetch-site'] === 'cross-site', 'Запрос с другого сайта заблокирован.', 403);
       const body = await readJson(request);
+      if (native && path === '/api/preview') return json(startNativePreview(body), 202);
       const [, , section, id, action] = path.split('/');
       if (section === 'diagnostics' && !id) {
         const checks = {};
@@ -1242,6 +1330,7 @@ const server = createServer(async (request, response) => {
       if (section === 'disconnect' && !demo) {
         reject(active.has(false), 'Дождитесь завершения текущей операции.', 409);
         if (native && id === 'spotify') invalidateSpotifyLogin();
+        if (native) preview = undefined;
         delete db.accounts[providerKey(id)];
         if (id === 'spotify') { webSpotify.cancel(); delete db.spotifyBrowser; }
         if (id === 'youtube') { webYoutube.close(); delete db.youtubeMusic; }
@@ -1370,6 +1459,10 @@ const server = createServer(async (request, response) => {
   } catch (error) {
     if (!response.headersSent) {
       const language = new URL(request.url, origin).searchParams.get('lang');
+      if (native && error.retryAfter) {
+        return send(response, 429, { error: error.message, retryAfter: error.retryAfter },
+          'application/json', { 'Retry-After': String(error.retryAfter) });
+      }
       send(response, error instanceof AppError ? error.status : 500, { error: localizedError(labelError(error), language) });
     }
   } finally { requests--; }

@@ -32,7 +32,7 @@ test('native account owner pipe, private profile, loopback and OAuth boundaries'
       if (path.origin === 'https://api.spotify.com' && ['Bearer fixture', 'Bearer free'].includes(options.headers.Authorization)) {
         if (path.pathname === '/v1/me') return Response.json({ id: 'synthetic', product: options.headers.Authorization === 'Bearer fixture' ? 'premium' : undefined });
         if (path.pathname === '/v1/playlists/' + 'A'.repeat(22) + '/items') {
-          const item = { id: 'track', type: 'track', name: 'Fixture', artists: [{ name: 'Artist' }] };
+          const item = { id: 'track', type: 'track', name: 'Fixture', artists: [{ name: 'Artist' }], duration_ms: 180000 };
           return Response.json({ items: [{ item }, { item: null }, { item }] });
         }
         if (path.pathname === '/v1/me/playlists') return Response.json({ items: [
@@ -40,14 +40,29 @@ test('native account owner pipe, private profile, loopback and OAuth boundaries'
           { id: 'B'.repeat(22), owner: { id: 'other' } }
         ] });
       }
+      if (process.env.TEST_PREVIEW && path.origin === 'https://www.googleapis.com') {
+        const page = items => Response.json({ items });
+        switch (path.pathname) {
+          case '/youtube/v3/channels': return page([{ id: 'synthetic', snippet: { title: 'Owner' } }]);
+          case '/youtube/v3/playlists': return page(['PL_ok', 'PL_limit', 'PL_short'].map(id =>
+            ({ id, snippet: { title: id }, contentDetails: { itemCount: id === 'PL_short' ? 2 : 0 } })));
+          case '/youtube/v3/playlistItems':
+            if (path.searchParams.get('playlistId') === 'PL_limit')
+              return Response.json({}, { status: 429, headers: { 'Retry-After': '60' } });
+            return page(path.searchParams.get('playlistId') === 'PL_short' ? [{ snippet: { title: 'Unavailable' } }] : []);
+          case '/youtube/v3/search': return page([{ id: { videoId: 'abcdefghijk' } }]);
+          case '/youtube/v3/videos': return page([{ id: 'abcdefghijk', contentDetails: { duration: 'PT3M' },
+            snippet: { categoryId: '10', title: 'Fixture', channelTitle: 'Artist' } }]);
+        }
+      }
       if (path.href.startsWith('https://www.googleapis.com/youtube/v3/channels?'))
         return Response.json({ error: {} }, { status: 403 });
       throw Error('Unexpected provider');
     };
   `);
-  function launch(extra = {}) {
+  function launch(extra = {}, ...flags) {
     const key = randomBytes(32);
-    const child = spawn(process.execPath, ['--import', './official-stub.mjs', fileURLToPath(new URL('../server.mjs', import.meta.url)), '--native-accounts'], {
+    const child = spawn(process.execPath, ['--import', './official-stub.mjs', fileURLToPath(new URL('../server.mjs', import.meta.url)), '--native-accounts', ...flags], {
       cwd: root, env: { PORT: String(port), POTOK_NATIVE_ROOT: root, ...extra },
     });
     const closed = once(child, 'close');
@@ -126,8 +141,62 @@ test('native account owner pipe, private profile, loopback and OAuth boundaries'
   db.accounts.spotify = { ...grant, name: 'Fixture', clientId: first, grantedScope: 'playlist-read-private' };
   db.accounts.youtube = { ...grant, grantedScope: 'https://www.googleapis.com/auth/youtube.force-ssl' };
   await writeFile(file, JSON.stringify(db));
+  const selection = { source: 'spotify', sourceId: 'A'.repeat(22), dest: 'youtube', targetId: 'PL_ok' };
+  const previewOwner = launch({ TEST_PREVIEW: '1' }, '--native-pipe');
+  await once(previewOwner.child.stdout, 'data');
+  const previewPath = '/api/preview';
+  const submit = (body, auth = previewOwner.auth) => call(previewPath, auth, body);
+  async function poll(id) {
+    for (let i = 0; i < 150; i++) {
+      const response = await call(previewPath + '/' + id, previewOwner.auth);
+      const data = await response.json();
+      if (data.status !== 'preparing') return { response, data };
+      await new Promise(resolve => setTimeout(resolve, 20));
+    }
+    assert.fail('Preview did not settle');
+  }
+  async function start(body) {
+    const response = await submit(body);
+    assert.equal(response.status, 202);
+    return (await response.json()).id;
+  }
+  assert.equal((await submit(selection, next.auth)).status, 403);
+  assert.equal((await submit({ ...selection, profile: 'foreign' })).status, 400);
+  assert.equal((await submit({ ...selection, targetId: '' })).status, 400);
+  const foreignDraft = await start({ ...selection, targetId: 'PL_other' });
+  assert.equal((await poll(foreignDraft)).response.status, 403);
+  const partial = await poll(await start({ ...selection, targetId: 'PL_short' }));
+  assert.equal(partial.data.status, 'partial');
+  assert.equal(partial.data.sourceReceived, 3);
+  assert.equal(partial.data.targetExpected, 2);
+  assert.equal(partial.data.targetReceived, 1);
+  async function pipeCommand(command, expected) {
+    previewOwner.child.stdin.write(command + '\n');
+    let line = '';
+    while (!line.endsWith('\n')) line += (await once(previewOwner.child.stdout, 'data'))[0];
+    const receipt = JSON.parse(line);
+    assert.equal(receipt.status, expected);
+    return JSON.parse(Buffer.from(receipt.body, 'base64'));
+  }
+  const { id } = await pipeCommand(previewPath + '\t' + JSON.stringify(selection), 202);
+  assert.equal((await call(previewPath + '/' + id, next.auth)).status, 403);
+  const { data } = await poll(id);
+  assert.equal(data.status, 'ready');
+  assert.deepEqual(await pipeCommand(previewPath + '/' + id, 200), data);
+  assert.deepEqual(data.rows.map(row => [row.position, row.source.id, row.status]),
+    [[1, 'track', 'matched'], [2, null, 'unavailable'], [3, 'track', 'matched']]);
+  assert.equal((await call('/api/drafts/' + id + '/apply', previewOwner.auth, true)).status, 403);
+  const limit = await poll(await start({ ...selection, targetId: 'PL_limit' }));
+  assert.equal(limit.response.status, 429);
+  assert.equal(limit.response.headers.get('retry-after'), '60');
+  assert.equal(limit.data.retryAfter, 60);
+  assert.equal((await submit(selection)).status, 429);
+  previewOwner.child.stdin.end();
+  await previewOwner.closed;
+  assert.deepEqual(JSON.parse(await readFile(file, 'utf8')), db);
   const reopened = launch();
   await once(reopened.child.stdout, 'data');
+  assert.equal((await call(previewPath + '/' + id, reopened.auth)).status, 404);
   assert.deepEqual(await (await call(playlists, reopened.auth)).json(), [{ id: 'A'.repeat(22), name: 'Fixture', count: 3 }]);
   assert.equal((await call('/api/playlists?provider=youtube', reopened.auth)).status, 403);
   const tracks = '/api/tracks?provider=spotify&id=' + 'A'.repeat(22);
@@ -143,6 +212,7 @@ test('native account owner pipe, private profile, loopback and OAuth boundaries'
   assert.equal((await call(config, reopened.auth, replace)).status, 409);
   assert.equal((await call('/api/disconnect/spotify', reopened.auth, true)).status, 200);
   assert.equal((await call(tracks, reopened.auth)).status, 401);
+  assert.equal((await submit(selection, reopened.auth)).status, 401);
   assert.equal((await call(config, reopened.auth, replace)).status, 200);
   const result = await (await call('/api/connect/spotify', reopened.auth, true)).json();
   const query = new URL(result.url).searchParams;
