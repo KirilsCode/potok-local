@@ -71,6 +71,14 @@ struct AccountConnection {
         let processed: Int
         let total, sourceExpected, sourceReceived, targetExpected, targetReceived: Int?
         let rows: [DemoDraft.Row]?
+        let revision: Int?
+        let review: DemoDraft.Review?
+
+        enum Decision: Equatable { case selected(String), skipped }
+        func decision(at position: Int) -> Decision? {
+            guard let review, let choice = review.choices[String(position - 1)] else { return nil }
+            return choice.map(Decision.selected) ?? .skipped
+        }
     }
 
     func preview(source: Service, spotify: String, youtube: String, id: UUID? = nil) async throws -> Preview {
@@ -95,6 +103,30 @@ struct AccountConnection {
                   rows.enumerated().allSatisfy({ $0.element.position == $0.offset + 1 }) else { throw Failure.malformed }
         }
         return draft
+    }
+
+    func decide(_ draft: Preview, position: Int, candidateID: String?) async throws -> (Preview, Bool) {
+        struct Receipt: Decodable { let revision: Int }
+        guard draft.status == "ready", let revision = draft.revision,
+              let source = Service(rawValue: draft.source),
+              let row = draft.rows?.first(where: { $0.position == position }),
+              candidateID == nil || row.options.contains(where: { $0.id == candidateID && $0.unavailable != true })
+        else { throw Failure.malformed }
+        let payload: [String: Any] = ["revision": revision, "position": position,
+                                     "candidateId": (candidateID as Any?) ?? NSNull()]
+        let receipt: Receipt?
+        do {
+            receipt = try await request("preview/" + draft.id.uuidString.lowercased() + "/review",
+                                        post: true, body: JSONSerialization.data(withJSONObject: payload))
+        } catch Failure.busy {
+            receipt = nil // Conflict: read the winning snapshot, never replay a decision.
+        }
+        let current = try await preview(source: source,
+            spotify: source == .spotify ? draft.sourceId : draft.targetId,
+            youtube: source == .youtube ? draft.sourceId : draft.targetId, id: draft.id)
+        guard current.status == "ready", let version = current.revision,
+              version >= (receipt?.revision ?? revision) else { throw Failure.malformed }
+        return (current, receipt == nil)
     }
 
     func status() async throws -> Status { try await request("status") }

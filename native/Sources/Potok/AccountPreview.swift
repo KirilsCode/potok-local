@@ -16,10 +16,12 @@ struct AccountPreview: View {
     @State private var failure: AccountConnection.Failure?
     @State private var running = false
 
+    @State private var conflict = false
+
     var body: some View {
         VStack(alignment: .leading, spacing: 12) {
             HStack {
-                Text(ru ? "Аккаунты · только просмотр" : "Accounts · read only").font(.headline)
+                Text(ru ? "Черновик · без записи в сервисы" : "Draft · no playlist writes").font(.headline)
                 Spacer()
                 Button(ru ? "Закрыть" : "Close") { dismiss() }.keyboardShortcut(.cancelAction)
                     .disabled(loading)
@@ -38,9 +40,12 @@ struct AccountPreview: View {
                     picker("Spotify", spotify, $sp)
                     picker("YouTube", youtube, $yt)
                 }
-                .disabled(running)
-                .onChange(of: [sp, yt, String(reverse)]) { _ in draft = nil; failure = nil }
-                if !running {
+                .disabled(running || loading)
+                .onChange(of: [sp, yt, String(reverse)]) { _ in draft = nil; failure = nil; conflict = false }
+                if draft?.status == "ready" {
+                    Button(ru ? "Обновить черновик" : "Refresh draft") { running = true }
+                        .disabled(loading || running)
+                } else if !running {
                     Button(ru ? "Проверить совпадения" : "Preview matches") { running = true }
                         .disabled(sp.isEmpty || yt.isEmpty)
                 }
@@ -49,6 +54,10 @@ struct AccountPreview: View {
             if let failure {
                 Text(AccountPlaylists.message(failure, ru: ru))
             } else if let draft {
+                if conflict {
+                    Text(ru ? "Конфликт. Показаны текущие решения. Изменение не применено."
+                            : "Conflict. Showing current decisions. Your change was not applied.")
+                }
                 results(draft)
             }
             Spacer(minLength: 0)
@@ -82,12 +91,28 @@ struct AccountPreview: View {
                 VStack(alignment: .leading) {
                     Text("\(row.position ?? 0). \(label(row.source))").bold()
                     Text(DemoReviewView.status(row.status, russian: ru)).foregroundStyle(.secondary)
-                    if let match = row.match { Text("→ " + label(match)) }
-                    ForEach(row.options.indices, id: \.self) { index in
-                        let option = row.options[index]
-                        if row.match == nil || option.id != row.match?.id { Text("• " + label(option)) }
+                    if let position = row.position {
+                        switch draft.decision(at: position) {
+                        case .selected(let id):
+                            if let chosen = row.options.first(where: { $0.id == id }) {
+                                Text((ru ? "Выбрано · " : "Selected · ") + label(chosen))
+                            }
+                        case .skipped: Text(ru ? "Пропущено" : "Skipped")
+                        case nil:
+                            if let match = row.match { Text("→ " + label(match)) }
+                        }
+                        Menu(ru ? "Изменить" : "Edit") {
+                            ForEach(row.options.indices, id: \.self) { index in
+                                let option = row.options[index]
+                                if let id = option.id, option.unavailable != true {
+                                    Button(label(option)) { decide(draft, position, id) }
+                                }
+                            }
+                            Button(ru ? "Пропустить" : "Skip") { decide(draft, position, nil) }
+                        }
+                        .disabled(loading || running || draft.revision == nil)
                     }
-                }.accessibilityElement(children: .combine)
+                }.accessibilityElement(children: .contain)
             }
         }
     }
@@ -106,8 +131,23 @@ struct AccountPreview: View {
         } catch { failure = error as? AccountConnection.Failure ?? .offline }
     }
 
+    private func decide(_ snapshot: AccountConnection.Preview, _ position: Int, _ id: String?) {
+        guard !loading, !running, draft?.id == snapshot.id, draft?.revision == snapshot.revision else { return }
+        loading = true
+        conflict = false
+        Task {
+            defer { loading = false }
+            do {
+                let result = try await api.decide(snapshot, position: position, candidateID: id)
+                draft = result.0
+                conflict = result.1
+            } catch { failure = error as? AccountConnection.Failure ?? .offline }
+        }
+    }
+
     private func preview() async {
-        draft = nil
+        if draft?.status != "ready" { draft = nil }
+        conflict = false
         failure = nil
         defer { loading = false; running = false }
         do {
