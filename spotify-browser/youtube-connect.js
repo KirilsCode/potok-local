@@ -1,5 +1,5 @@
 // Runs in the isolated world of the playlist tab selected by the user.
-export async function readPlaylist() {
+export async function readPlaylist(previewId) {
   const page = location.href;
   const shelf = document.querySelector('ytmusic-playlist-shelf-renderer');
   if (location.origin !== 'https://music.youtube.com' || location.pathname !== '/playlist' || !shelf)
@@ -10,12 +10,15 @@ export async function readPlaylist() {
   const count = text(header).match(/([\d.,\s]+)\s*(?:songs?|tracks?|трек|пес|компози|titel|піс)/i);
   const total = Number(count?.[1].replace(/\D/g,'') || 0);
   const rows = () => [...shelf.querySelectorAll('ytmusic-responsive-list-item-renderer')];
+  if (previewId && (document.visibilityState !== 'visible' || location.search === '' ||
+      new URL(page).searchParams.get('list') !== previewId)) return {error:true};
   let last = 0, stable = 0;
   for (let i=0; i<180; i++) {
     if (location.href !== page || !shelf.isConnected) return {error:'Страница изменилась. Повторите импорт.'};
-    const list = rows();
-    if (list.length && (total === list.length || stable >= 6)) {
-      if (total && total !== list.length) return {error:'Загружено ' + list.length + ' из ' + total + '. Повторите импорт.'};
+    const list = previewId ? rows().filter(row => row.getClientRects().length && row.checkVisibility?.() !== false) : rows();
+    if (previewId && (!list.length || list.length > 500)) return {error:true};
+    if (previewId || list.length && (total === list.length || stable >= 6)) {
+      if (!previewId && total && total !== list.length) return {error:'Загружено ' + list.length + ' из ' + total + '. Повторите импорт.'};
       const tracks = list.map(row => {
         const a = row.querySelector('a[href*="watch?v="]');
         const columns = row.querySelectorAll('.flex-column');
@@ -24,6 +27,11 @@ export async function readPlaylist() {
           artist:text(columns[1]),album:text(columns[2]),
           duration:duration ? duration[0].split(':').reduce((n,s)=>n*60+Number(s),0)*1000 : 0};
       });
+      if (previewId) return { id: previewId, name: name.slice(0, 300), total,
+        rows: tracks.map(({id,title,artist,duration}) => ({
+          id: /^[\w-]{11}$/.test(id || '') ? id : null, title: title.slice(0, 500),
+          artist: artist.slice(0, 500), duration,
+        })) };
       if (tracks.some(t=>!t.id || !t.title || !t.artist)) return {error:'Есть недоступные строки. Используйте ручное подключение.'};
       return {name,tracks,total};
     }

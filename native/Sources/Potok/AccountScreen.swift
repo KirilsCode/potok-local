@@ -326,8 +326,8 @@ private struct ChromePairing: View {
     @State private var link: AccountProcess.ChromeLink?
     @State private var failed = false
 
-    private func imported(_ list: AccountProcess.ChromePlaylist) -> some View {
-        let canAppend = list.partial && (1...10000).contains(list.total) && list.tracks.count < list.total
+    private func imported(_ list: AccountProcess.ChromePlaylist, youtube: Bool = false) -> some View {
+        let canAppend = !youtube && list.partial && (1...10000).contains(list.total) && list.tracks.count < list.total
         let total = list.total > 0 ? String(list.total) : "?"
         return VStack(alignment: .leading) {
             Text(list.name.isEmpty ? list.id : list.name).font(.headline).lineLimit(1)
@@ -339,10 +339,13 @@ private struct ChromePairing: View {
                     }
                 }
             }
-            if let id = list.importId, let api = panel.api {
+            if !youtube, let id = list.importId, let api = panel.api {
                 ImportTarget(api: api, status: panel.status, ru: ru, source: "chrome", id: id, partial: list.partial)
             }
-            if canAppend {
+            if youtube {
+                Text(ru ? "YouTube Music · Только просмотр в порядке отображения. Цель Spotify Free пока недоступна."
+                        : "YouTube Music · Display order only. Spotify Free target unavailable.")
+            } else if canAppend {
                 Text(ru ? "Для записи нужны все позиции. Прокрутите тот же плейлист без смены сортировки и добавьте строки."
                         : "All positions required. Scroll the same playlist without changing sort order and add rows.")
             } else if list.partial {
@@ -381,9 +384,12 @@ private struct ChromePairing: View {
                 Text(ru ? "Не удалось проверить связь." : "Unable to check link.")
             } else if let id = link?.linked {
                 Text((ru ? "Связано: " : "Linked: ") + id)
-                if link?.playlist == nil {
+                if link?.playlist == nil && link?.youtube == nil {
                     Button(ru ? "Импорт из активной вкладки Spotify…" : "Import from active Spotify tab…") {
                         Task { await update(.importRows) }
+                    }
+                    Button(ru ? "Видимые строки YouTube Music…" : "Visible YouTube Music rows…") {
+                        Task { await update(.youtubeRows) }
                     }
                 }
                 if link?.issue == "conflict" {
@@ -395,9 +401,13 @@ private struct ChromePairing: View {
                     Text(ru ? "Строки недоступны. Закройте окно и выберите импорт CSV."
                             : "No readable rows. Close this window and choose CSV import.")
                 }
+                if let youtube = link?.youtube { imported(youtube, youtube: true) }
                 if let playlist = link?.playlist { imported(playlist) }
             } else if let code = link?.code, let until = link?.until {
-                if code.hasPrefix("snapshot:") {
+                if code.hasPrefix("ytm:") {
+                    Text(ru ? "Откройте плейлист YouTube Music. Вставьте код в расширение и нажмите «Передать открытый плейлист YouTube Music». До 500 отображённых строк."
+                            : "Open a YouTube Music playlist. Paste the code in the extension and click “Send open YouTube Music playlist to Potok”. Up to 500 rendered rows.")
+                } else if code.hasPrefix("snapshot:") {
                     Text(ru ? "Откройте плейлист Spotify. Вставьте код и нажмите «Передать отображённые строки Spotify в Preview». Доступны только строки, загруженные на странице."
                             : "Open a Spotify playlist, paste the code and click “Send displayed Spotify rows to Preview”. Only rendered rows are included.")
                 } else {
@@ -412,7 +422,7 @@ private struct ChromePairing: View {
                 }
             }
             HStack {
-                if link?.playlist != nil || link?.code?.hasPrefix("snapshot:") == true {
+                if link?.playlist != nil || link?.youtube != nil || link?.code?.hasPrefix("preview:") == false {
                     Button(ru ? "Сбросить импорт" : "Clear import") { Task { await update(.cancelImport) } }
                 }
                 if link?.linked != nil || link?.code != nil {

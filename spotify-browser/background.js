@@ -1,4 +1,4 @@
-import { connectYoutube } from './youtube-connect.js';
+import { connectYoutube, readPlaylist } from './youtube-connect.js';
 
 const spotify = 'https://open.spotify.com';
 const validId = id => typeof id === 'string' && /^[a-zA-Z0-9]{22}$/.test(id);
@@ -236,14 +236,23 @@ function listen() {
 
 // Popup only. No navigation, scrolling, page-world hooks or Spotify requests.
 async function sendPreviewRows(code) {
-  if (!code?.startsWith('snapshot:')) throw Error();
-  const config = parsePair(code.slice(9));
+  const youtube = code?.startsWith('ytm:');
+  if (!youtube && !code?.startsWith('snapshot:')) throw Error();
+  const config = parsePair(code.slice(youtube ? 4 : 9));
   const { previewOrigin } = await chrome.storage.session.get('previewOrigin');
   if (config.origin !== previewOrigin) throw Error();
   const [tab] = await chrome.tabs.query({ active: true, currentWindow: true });
   const id = tab?.url?.match(/^https:\/\/open\.spotify\.com\/(?:intl-[a-z-]+\/)?playlist\/([a-zA-Z0-9]{22})\/?(?:[?#]|$)/)?.[1];
   let data = { error: true };
-  if (id) {
+  if (youtube) {
+    if (tab?.url?.startsWith('https://music.youtube.com/playlist?')) {
+      const list = new URL(tab.url).searchParams.get('list');
+      if (list && /^[\w-]{1,128}$/.test(list)) {
+        const [page] = await chrome.scripting.executeScript({ target: { tabId: tab.id }, func: readPlaylist, args: [list] });
+        if (page?.result?.id === list) data = page.result;
+      }
+    }
+  } else if (id) {
     try {
       await chrome.scripting.executeScript({ target: { tabId: tab.id }, files: ['player.js'] });
       const reply = await chrome.tabs.sendMessage(tab.id, { type: 'potok-spotify', step: 'previewRows',
@@ -267,6 +276,10 @@ async function sendPreviewRows(code) {
 chrome.runtime.onMessage.addListener((message, sender, respond) => {
   const popup = !sender.tab && ['popup.html','popup.en.html'].some(file =>
     sender.url?.split(/[?#]/)[0] === chrome.runtime.getURL(file));
+  if (message?.type === 'youtube-connect' && popup && message.code?.startsWith('ytm:')) {
+    sendPreviewRows(message.code).then(ok => respond({ ok }), () => respond({ ok: false }));
+    return true;
+  }
   if (message?.type === 'youtube-connect' && popup) {
     importing++;
     void (async () => {
@@ -292,7 +305,7 @@ chrome.runtime.onMessage.addListener((message, sender, respond) => {
     void call(activeJob.config, 'progress', { id: activeJob.id, done: message.done, total: message.total }).catch(() => {});
     return;
   }
-  if (popup && message?.type === 'preview-rows') {
+  if (popup && message?.type === 'preview-rows' && message.code?.startsWith('snapshot:')) {
     sendPreviewRows(message.code).then(ok => respond({ ok }), () => respond({ ok: false }));
     return true;
   }

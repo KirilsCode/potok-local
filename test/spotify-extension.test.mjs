@@ -80,7 +80,7 @@ async function checkRead({ hiddenList }) {
     if (target.endsWith('/result')) result.resolve();
     return Response.json({ ok: true });
   };
-  runInNewContext(source.replace("import { connectYoutube } from './youtube-connect.js';", 'const connectYoutube = () => {};')
+  runInNewContext(source.replace("import { connectYoutube, readPlaylist } from './youtube-connect.js';", 'const connectYoutube = () => {};')
     .replace('export async function execute', 'async function execute'), {
     chrome, fetch, URL, AbortSignal, setTimeout, clearTimeout, setInterval, clearInterval,
   });
@@ -273,15 +273,21 @@ test('Preview popup confirms the local challenge and imports metadata, independe
   const getURL = file => 'chrome-extension://' + id + '/' + file;
   const session = {};
   const playlist = 'P'.repeat(22);
-  let page;
+  const { readPlaylist } = await import('../spotify-browser/youtube-connect.js');
+  let page, youtubeTab;
   const event = { addListener() {} };
   const source = readFileSync(new URL('../spotify-browser/background.js', import.meta.url), 'utf8');
   runInNewContext(source.replace(/^import .*$/m, '').replace('export async function execute', 'async function execute'), {
-    URL, AbortSignal, crypto, TextEncoder, btoa,
+    URL, AbortSignal, crypto, TextEncoder, btoa, readPlaylist,
     chrome: { runtime: { getURL, onMessage: { addListener(fn) { handler = fn; } }, onInstalled: event, onStartup: event },
       storage: { session: { get: async () => session, set: async update => Object.assign(session, update) } },
-      scripting: { executeScript: async () => {} },
-      tabs: { query: async () => [{ id: 4, url: 'https://open.spotify.com/playlist/' + playlist }],
+      scripting: { executeScript: async ({ func, args }) => {
+        if (!youtubeTab) return;
+        assert.equal(func, readPlaylist);
+        assert.deepEqual([...args], ['PLstub']);
+        return [{ result: page }];
+      } },
+      tabs: { query: async () => [{ id: 4, url: youtubeTab || 'https://open.spotify.com/playlist/' + playlist }],
         sendMessage: async (tab, message) => {
           assert.equal(tab, 4);
           assert.equal(message.step, 'previewRows');
@@ -310,6 +316,24 @@ test('Preview popup confirms the local challenge and imports metadata, independe
   assert.equal(link.command('status').linked, id);
   const send = code => new Promise(resolve => handler({ type: 'preview-rows', code }, { url: getURL('popup.html') }, resolve));
   const request = () => link.command('import', undefined, origin);
+  const yt = () => link.command('youtube', undefined, origin).code;
+  const sendYT = code => new Promise(resolve => handler({ type: 'youtube-connect', code }, { url: getURL('popup.html') }, resolve));
+  assert.equal((await sendYT(yt())).ok, false);
+  youtubeTab = 'https://music.youtube.com/playlist?list=PLstub';
+  const item = { id: 'abcdefghijk', title: 'Synthetic', artist: 'Artist', duration: 5000 };
+  page = { id: 'PLstub', name: 'Synthetic', total: 632, rows: [item, { ...item, id: null }, item] };
+  const key = yt();
+  assert.equal((await sendYT(key)).ok, true);
+  const fragment = link.command('status').youtube;
+  assert.equal(fragment.partial, true);
+  assert.equal(fragment.total, 632);
+  assert.deepEqual(fragment.tracks.map(t => [t.position, t.id, t.unavailable]),
+    [[1, item.id, false], [2, null, true], [3, item.id, false]]);
+  assert.equal(link.playlist, undefined);
+  assert.equal((await sendYT(key)).ok, false);
+  link.command('cancel');
+  assert.equal(link.command('status').youtube, undefined);
+  youtubeTab = page = undefined;
   const timeout = request();
   now = timeout.until;
   assert.equal((await send(timeout.code)).ok, false);

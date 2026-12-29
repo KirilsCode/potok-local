@@ -8,3 +8,24 @@ test('extract playlist rows and duration from page',async()=>{
  try { assert.deepEqual((await readPlaylist()).tracks,[{title:'Song',artist:'Artist',album:'',duration:182000,id:'abcdefghijk'}]); }
  finally {delete globalThis.location;delete globalThis.document;}
 });
+
+test('Preview reads only rendered YTM rows in place and rejects a changed playlist', async () => {
+  globalThis.location = new URL('https://music.youtube.com/playlist?list=PLstub');
+  const row = {
+    getClientRects: () => [{}],
+    querySelector: s => s.includes('watch') ? { href: 'https://music.youtube.com/watch?v=abcdefghijk', textContent: 'Synthetic' } : { textContent: '1:02' },
+    querySelectorAll: () => [{}, { textContent: 'Artist' }],
+  };
+  const shelf = { isConnected: true, lastElementChild: { scrollIntoView: () => assert.fail('unexpected scroll') },
+    querySelectorAll: () => [row, { getClientRects: () => [] }, row] };
+  globalThis.document = { visibilityState: 'visible', querySelector: s => s.includes('shelf') ? shelf :
+    { textContent: '632 songs', querySelector: () => ({ textContent: 'Stub' }) } };
+  try {
+    assert.equal((await readPlaylist('PLother')).error, true);
+    const data = await readPlaylist('PLstub');
+    assert.equal(data.total, 632);
+    assert.deepEqual(data.rows.map(r => [r.id, r.duration]), [['abcdefghijk', 62000], ['abcdefghijk', 62000]]);
+    document.visibilityState = 'hidden';
+    assert.equal((await readPlaylist('PLstub')).error, true);
+  } finally { delete globalThis.location; delete globalThis.document; }
+});

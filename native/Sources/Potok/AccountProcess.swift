@@ -151,7 +151,7 @@ final class AccountProcess {
     }
 
     struct ChromeLink: Decodable {
-        let playlist: ChromePlaylist?
+        let playlist, youtube: ChromePlaylist?
         let issue: String?
         let linked, code: String?
         let until: Double?
@@ -163,12 +163,13 @@ final class AccountProcess {
         return id
     }
 
-    enum ChromeAction { case status, start(String), importRows, appendRows, cancelImport, disconnect }
+    enum ChromeAction { case status, start(String), importRows, youtubeRows, appendRows, cancelImport, disconnect }
 
     func chrome(_ action: ChromeAction) async throws -> ChromeLink {
         let command: String
         switch action {
         case .status: command = "chrome/status"
+        case .youtubeRows: command = "chrome/youtube"
         case .appendRows: command = "chrome/append"
         case .cancelImport: command = "chrome/cancel"
         case .importRows: command = "chrome/import"
