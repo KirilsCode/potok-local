@@ -25,7 +25,13 @@ const port = Number(process.env.PORT || 4317);
 if (!Number.isInteger(port) || port < 1 || port > 65535) throw new Error('Проверьте PORT в .env.');
 const origin = `http://127.0.0.1:${port}`;
 const youtubePair = youtubePairing(origin);
-const dataDir = resolve(process.env.POTOK_DATA_DIR || resolve(root, '.data'));
+let native;
+if (process.argv.includes('--native-accounts')) {
+  if (nativeDemo || process.versions.electron) throw new Error('Conflicting native modes');
+  const { nativeSession } = await import('./lib/native-session.mjs');
+  native = await nativeSession();
+}
+const dataDir = native?.profile ?? resolve(process.env.POTOK_DATA_DIR || resolve(root, '.data'));
 const journal = checkpoints(dataDir);
 const writes = writeCheckpoints(dataDir);
 const interruptedWrites = [];
@@ -851,7 +857,7 @@ function runScheduled() {
     if (next) startSync(next);
   }
 }
-setInterval(runScheduled, 15_000).unref();
+if (!native) setInterval(runScheduled, 15_000).unref();
 
 const staticFiles = {
   '/review-save.js': ['public/review-save.js', 'text/javascript; charset=utf-8'],
@@ -998,6 +1004,7 @@ const server = createServer(async (request, response) => {
     const path = url.pathname;
     const demo = url.searchParams.get('demo') === '1';
     const method = request.method;
+    if (native) reject(url.origin !== origin || !native.allows(request, url), 'Forbidden', 403);
     if (nativeDemo) {
       const allowed = method === 'GET'
         ? /^\/api\/(status|playlists|drafts(\/[a-f0-9-]+)?)$/
@@ -1025,6 +1032,7 @@ const server = createServer(async (request, response) => {
         save();
         message = `${serviceNames[provider]} подключён.`;
       } catch (error) { message = labelError(error); }
+      if (native) return send(response, 200, 'Return to Potok to check account status.', 'text/plain');
       const notice = new URLSearchParams({ demo:'0', notice:message });
       const english = spotifyErrorEnglish(message);
       if (english) notice.set('noticeEn', english);
@@ -1174,6 +1182,7 @@ const server = createServer(async (request, response) => {
         }
         throw new AppError('Маршрут не найден.', 404);
       }
+      if (native) reject(body.clientId !== undefined, 'Forbidden', 403);
       if (section === 'connect' && !demo) return json({ url: authorize(providerKey(id), origin, body.clientId) });
       if (section === 'disconnect' && !demo) {
         reject(active.has(false), 'Дождитесь завершения текущей операции.', 409);
@@ -1316,6 +1325,7 @@ export const ready = new Promise((resolve, reject) => {
     server.off('error', reject);
     resolve();
     console.log(`Поток · ${origin}`);
+    if (native) return;
     resumeInterruptedWrite();
     if (upgradedDrafts) save();
     runScheduled();
