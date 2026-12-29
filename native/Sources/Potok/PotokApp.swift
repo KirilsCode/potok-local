@@ -18,6 +18,15 @@ struct PotokApp: App {
             #endif
         }
         .defaultSize(width: 560, height: 400)
+        #if DEBUG
+        Settings {
+            if let controller = delegate.checkout {
+                DemoSettings(controller: controller)
+            } else {
+                Text("Potok Demo")
+            }
+        }
+        #endif
     }
 }
 
@@ -43,17 +52,18 @@ private final class DemoAppDelegate: NSObject, NSApplicationDelegate {
 @MainActor
 private struct CheckoutSelection: View {
     @ObservedObject var controller: DemoController
-    @Environment(\.locale) private var locale
+    private var locale: Locale { controller.locale }
 
     var body: some View {
         VStack(spacing: 0) {
             DemoControls(controller: controller, russian: locale.language.languageCode?.identifier == "ru")
                 .padding()
             if controller.state == .ready, let port = controller.port {
-                PlaylistSelection(port: Int(port), transport: controller.send)
+                PlaylistSelection(port: Int(port), transport: controller.send).id(controller.session)
             }
         }
         .frame(minWidth: 440, minHeight: 300)
+        .environment(\.locale, locale)
         .onDisappear { controller.stop() }
     }
 }

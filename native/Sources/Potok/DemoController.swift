@@ -5,6 +5,26 @@ import SwiftUI
 final class DemoController: ObservableObject {
     enum State { case idle, starting, ready, stopping, error, timeout, portInUse }
     @Published private(set) var state = State.idle
+    @Published var language = ""
+    @Published private(set) var session = UUID()
+    var locale: Locale { language.isEmpty ? .autoupdatingCurrent : Locale(identifier: language) }
+    var canReset: Bool { applying == nil && (canStart || canStop) }
+
+    func reset(session expected: UUID) async -> Bool {
+        guard session == expected, canReset else { return false }
+        if engine.hasChild {
+            stop()
+            while state == .stopping {
+                do { try await Task.sleep(for: .milliseconds(50)) } catch { return false }
+            }
+            guard state == .idle, !engine.hasChild, session == expected else { return false }
+        }
+        language = ""
+        session = UUID()
+        state = .idle
+        return true
+    }
+
     private let engine: DemoEngine
     private(set) var port: UInt16?
     private let timeout: Duration
@@ -64,6 +84,7 @@ final class DemoController: ObservableObject {
 
     func start() async {
         guard canStart else { return }
+        session = UUID()
         stopRequested = false
         applying = nil
         state = .starting

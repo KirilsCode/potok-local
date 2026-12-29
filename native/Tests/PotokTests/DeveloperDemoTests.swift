@@ -59,10 +59,13 @@ final class DeveloperDemoTests: XCTestCase {
         XCTAssertEqual(target.count, 9)
         XCTAssertEqual(Array(target.suffix(2)), [first, second])
         XCTAssertEqual(Set(target).count, target.count)
-        owner.stop()
-        for _ in 0..<200 where owner.state == .stopping {
-            try await Task.sleep(for: .milliseconds(50))
-        }
+        let reset = await owner.reset(session: owner.session)
+        XCTAssertTrue(reset)
+        await owner.start()
+        let fresh = try await api.history()
+        XCTAssertTrue(fresh.isEmpty)
+        let cleared = await owner.reset(session: owner.session)
+        XCTAssertTrue(cleared)
         XCTAssertEqual(owner.state, .idle)
         XCTAssertTrue(owner.canStart)
     }

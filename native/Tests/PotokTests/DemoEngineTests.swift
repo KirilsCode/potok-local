@@ -98,6 +98,41 @@ final class DemoEngineTests: XCTestCase {
 #if DEBUG
 extension DemoEngineTests {
     @MainActor
+    func testResetOnlyRemovesOwnedIdleProfile() async throws {
+        let files = FileManager.default
+        let outside = files.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        try Data("keep".utf8).write(to: outside)
+        defer { try? files.removeItem(at: outside) }
+        let child = FakeChild()
+        var directory: URL?
+        let controller = DemoController(engine: DemoEngine { config in
+            directory = config.profile
+            child.readyLine = "Поток · \(config.origin)"
+            return child
+        })
+        let stale = controller.session
+        await controller.start()
+        let profile = try XCTUnwrap(directory)
+        try files.createSymbolicLink(at: profile.appendingPathComponent("link"), withDestinationURL: outside)
+        controller.language = "ru"
+        child.idle = false
+        let busy = await controller.reset(session: controller.session)
+        XCTAssertFalse(busy)
+        XCTAssertTrue(files.fileExists(atPath: profile.path))
+        XCTAssertEqual(controller.language, "ru")
+        child.idle = true
+        let outdated = await controller.reset(session: stale)
+        XCTAssertFalse(outdated)
+        XCTAssertEqual(child.stops, 0)
+        let reset = await controller.reset(session: controller.session)
+        XCTAssertTrue(reset)
+        XCTAssertEqual(child.stops, 1)
+        XCTAssertEqual(controller.language, "")
+        XCTAssertFalse(files.fileExists(atPath: profile.path))
+        XCTAssertEqual(try Data(contentsOf: outside), Data("keep".utf8))
+    }
+
+    @MainActor
     func testDemoControlsRespectOwnershipAndIdleConfirmation() async {
         let child = FakeChild()
         let controller = DemoController(engine: DemoEngine { config in
