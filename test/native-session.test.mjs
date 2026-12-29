@@ -365,6 +365,7 @@ test('native account owner pipe, private profile, loopback and OAuth boundaries'
   const fragment = { id: 'PL_stub', name: 'YTM', total: 9, rows: [yt, { ...yt, title: 'Other' }, yt, { ...yt, id: null }] };
   assert.equal((await upload(extension, seal(ytKey, fragment))).status, 200);
   const source = (await pipeCommand('chrome/status', 200)).youtube.importId;
+  assert.equal((await pipeCommand('chrome/append', 200)).issue, 'unavailable');
   const target = { id: 'T'.repeat(22), name: 'Destination', total: 20, rows: page(3, 4) };
   const staleKey = await targetCode(source);
   assert.equal(staleKey.target, true);
@@ -386,6 +387,36 @@ test('native account owner pipe, private profile, loopback and OAuth boundaries'
   await pipeCommand('chrome/cancel', 200);
   assert.equal((await upload(extension, seal(abort, target))).status, 403);
   assert.equal((await targetCode(source)).issue, 'stale');
+  const ytmPage = async (first, last, change = {}, status = 200, action = 'append') => {
+    const code = await pipeCommand('chrome/' + action, 200);
+    assert.ok(code.code.startsWith('ytm:'));
+    const rows = page(first, last).map(({ position }) => ({ ...yt, position }));
+    const packet = seal(code, { ...fragment, indexed: true, total: 632, rows, ...change });
+    assert.equal((await upload(extension, packet)).status, status);
+    return (await pipeCommand('chrome/status', 200)).youtube;
+  };
+  const lastPage = await ytmPage(401, 632, {}, 200, 'youtube');
+  assert.equal(lastPage.partial, true);
+  for (const change of [{ id: 'PL_other' }, { total: 633 }, { indexed: false },
+    { rows: [{ ...yt, position: 401, title: 'Different' }] }])
+    assert.equal((await ytmPage(1, 2, change, 409)).importId, lastPage.importId);
+  const oneMissing = await ytmPage(1, 399);
+  assert.equal(oneMissing.partial, true);
+  assert.equal(oneMissing.tracks.length, 631);
+  const completeYT = await ytmPage(399, 402);
+  assert.equal(completeYT.partial, false);
+  assert.deepEqual(completeYT.tracks.map(t => t.position), page(1, 632).map(t => t.position));
+  assert.equal((await targetCode(oneMissing.importId)).issue, 'stale');
+  const reviewKey = await targetCode(completeYT.importId);
+  assert.equal((await upload(extension, seal(reviewKey, target))).status, 200);
+  const view = await pipeCommand('chrome/status', 200);
+  assert.equal(view.playlist, undefined);
+  assert.equal(view.comparison.rows.length, 632);
+  assert.ok(view.comparison.rows.every((r, i) => r.position === i + 1 && r.youtubeID === yt.id && r.status === 'candidate'));
+  await ytmPage(1, 3, {}, 200, 'youtube');
+  const cancelledYT = await pipeCommand('chrome/append', 200);
+  await pipeCommand('chrome/cancel', 200);
+  assert.equal((await upload(extension, seal(cancelledYT, fragment))).status, 403);
   const fileInput = 'csv\t1:' + Buffer.from('title,spotify_id\nOne,' + entry.id).toString('base64');
   const [csvInput] = await pipeCommand(fileInput, 200);
   const csvKey = await targetCode(csvInput.importId);

@@ -15,7 +15,11 @@ export async function readPlaylist(previewId) {
   let last = 0, stable = 0;
   for (let i=0; i<180; i++) {
     if (location.href !== page || !shelf.isConnected) return {error:'Страница изменилась. Повторите импорт.'};
-    const list = previewId ? rows().filter(row => row.getClientRects().length && row.checkVisibility?.() !== false) : rows();
+    const list = previewId ? rows().filter(row => {
+      if (!row.getClientRects().length || row.checkVisibility?.() === false) return false;
+      const rect = row.getBoundingClientRect();
+      return rect.bottom > 0 && rect.top < innerHeight;
+    }) : rows();
     if (previewId && (!list.length || list.length > 500)) return {error:true};
     if (previewId || list.length && (total === list.length || stable >= 6)) {
       if (!previewId && total && total !== list.length) return {error:'Загружено ' + list.length + ' из ' + total + '. Повторите импорт.'};
@@ -27,11 +31,19 @@ export async function readPlaylist(previewId) {
           artist:text(columns[1]),album:text(columns[2]),
           duration:duration ? duration[0].split(':').reduce((n,s)=>n*60+Number(s),0)*1000 : 0};
       });
-      if (previewId) return { id: previewId, name: name.slice(0, 300), total,
-        rows: tracks.map(({id,title,artist,duration}) => ({
-          id: /^[\w-]{11}$/.test(id || '') ? id : null, title: title.slice(0, 500),
-          artist: artist.slice(0, 500), duration,
-        })) };
+      if (previewId) {
+        // Only explicit accessibility positions can span virtualized pages.
+        const size = Number(list[0].getAttribute('aria-setsize'));
+        const indexed = Number.isSafeInteger(size) && size > 0 && size <= 10000 && (!total || total === size) &&
+          list.every(row => row.getAttribute('aria-setsize') === String(size) &&
+            /^[1-9]\d{0,4}$/.test(row.getAttribute('aria-posinset')));
+        return { id: previewId, name: name.slice(0, 300), total: indexed ? size : total, indexed,
+          rows: tracks.map(({id,title,artist,duration}, i) => ({
+            id: /^[\w-]{11}$/.test(id || '') ? id : null, title: title.slice(0, 500),
+            artist: artist.slice(0, 500), duration,
+            ...(indexed && { position: Number(list[i].getAttribute('aria-posinset')) }),
+          })) };
+      }
       if (tracks.some(t=>!t.id || !t.title || !t.artist)) return {error:'Есть недоступные строки. Используйте ручное подключение.'};
       return {name,tracks,total};
     }

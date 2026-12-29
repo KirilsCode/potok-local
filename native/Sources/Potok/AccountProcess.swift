@@ -150,6 +150,7 @@ final class AccountProcess {
         let total: Int
         let partial: Bool
         let tracks: [Track]
+        let indexed: Bool?
     }
 
     struct Comparison: Decodable {

@@ -376,7 +376,7 @@ private struct ChromePairing: View {
     @State private var failed = false
 
     private func imported(_ list: AccountProcess.ChromePlaylist, youtube: Bool = false) -> some View {
-        let canAppend = !youtube && list.partial && (1...10000).contains(list.total) && list.tracks.count < list.total
+        let canAppend = (!youtube || list.indexed == true) && list.partial && (1...10000).contains(list.total) && list.tracks.count < list.total
         let total = list.total > 0 ? String(list.total) : "?"
         return VStack(alignment: .leading) {
             Text(list.name.isEmpty ? list.id : list.name).font(.headline).lineLimit(1)
@@ -395,8 +395,15 @@ private struct ChromePairing: View {
                 ManualSpotifyButton(ru: ru, items: list.tracks.map {
                     .init(id: $0.position, title: $0.title, artist: $0.artist, spotifyID: nil, youtubeID: $0.id, unavailable: $0.unavailable)
                 })
-                Text(ru ? "Источник YouTube Music · Отображённые строки"
-                        : "YouTube Music source · Displayed rows")
+                if canAppend {
+                    Text(ru ? "Неполный список. Прокрутите этот же плейлист без смены порядка и добавьте строки. Только сверка."
+                            : "Partial list. Scroll the same playlist without reordering and add rows. Review only.")
+                } else if list.partial {
+                    Text(ru ? "Полнота не подтверждена. Для полного списка используйте CSV. Запись отключена."
+                            : "Coverage unverified. Use CSV for the full list. Writing disabled.")
+                } else {
+                    Text(ru ? "Все позиции YouTube Music собраны. Только сверка." : "All YouTube Music positions collected. Review only.")
+                }
             } else if canAppend {
                 Text(ru ? "Для записи нужны все позиции. Прокрутите тот же плейлист без смены сортировки и добавьте строки."
                         : "All positions required. Scroll the same playlist without changing sort order and add rows.")

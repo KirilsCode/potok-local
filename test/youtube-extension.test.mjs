@@ -11,7 +11,10 @@ test('extract playlist rows and duration from page',async()=>{
 
 test('Preview reads only rendered YTM rows in place and rejects a changed playlist', async () => {
   globalThis.location = new URL('https://music.youtube.com/playlist?list=PLstub');
+  globalThis.innerHeight = 600;
   const row = {
+    getAttribute: () => null,
+    getBoundingClientRect: () => ({ top: 20, bottom: 40 }),
     getClientRects: () => [{}],
     querySelector: s => s.includes('watch') ? { href: 'https://music.youtube.com/watch?v=abcdefghijk', textContent: 'Synthetic' } : { textContent: '1:02' },
     querySelectorAll: () => [{}, { textContent: 'Artist' }],
@@ -25,7 +28,14 @@ test('Preview reads only rendered YTM rows in place and rejects a changed playli
     const data = await readPlaylist('PLstub');
     assert.equal(data.total, 632);
     assert.deepEqual(data.rows.map(r => [r.id, r.duration]), [['abcdefghijk', 62000], ['abcdefghijk', 62000]]);
+    assert.equal(data.indexed, false);
+    const indexed = n => ({ ...row, getAttribute: key => key === 'aria-setsize' ? '632' : String(n) });
+    shelf.querySelectorAll = () => [indexed(501), indexed(502), { ...indexed(503),
+      getBoundingClientRect: () => ({ top: 700, bottom: 740 }) }];
+    const page = await readPlaylist('PLstub');
+    assert.equal(page.indexed, true);
+    assert.deepEqual(page.rows.map(r => r.position), [501, 502]);
     document.visibilityState = 'hidden';
     assert.equal((await readPlaylist('PLstub')).error, true);
-  } finally { delete globalThis.location; delete globalThis.document; }
+  } finally { delete globalThis.innerHeight; delete globalThis.location; delete globalThis.document; }
 });
