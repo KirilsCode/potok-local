@@ -23,6 +23,11 @@ final class AccountPanel: ObservableObject {
         return service == .spotify ? status.configured.spotify : status.configured.youtube
     }
 
+    func playlists(_ service: Service) async throws -> [AccountConnection.Playlist] {
+        guard !busy, let api, account(service) != nil else { throw AccountConnection.Failure.http(401) }
+        return try await api.playlists(service)
+    }
+
     func perform(_ action: Action) async {
         guard !busy else { return }
         busy = true
@@ -143,6 +148,7 @@ struct AccountScreen: View {
                 }
                 Spacer()
                 if panel.account(service) != nil {
+                    PlaylistButton(panel: panel, service: service, name: name, ru: ru)
                     Button(ru ? "Отключить…" : "Disconnect…") { pending = service }
                 } else {
                     Button(ru ? "Войти в браузере…" : "Sign in via browser…") {

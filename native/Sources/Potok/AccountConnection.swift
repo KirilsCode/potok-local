@@ -7,7 +7,7 @@ import Foundation
 struct AccountConnection {
     enum Service: String { case spotify, youtube }
     enum Failure: Error, Equatable {
-        case invalidPort, offline, forbidden, busy, http(Int), malformed, unsafeDestination, browserUnavailable
+        case premiumUnverified, invalidPort, offline, forbidden, busy, http(Int), malformed, unsafeDestination, browserUnavailable
     }
     struct Status: Decodable {
         struct Configuration: Decodable { let spotify: Bool, youtube: Bool }
@@ -30,6 +30,16 @@ struct AccountConnection {
         origin = "http://127.0.0.1:\(port)"
         self.transport = transport
         self.open = open
+    }
+
+    struct Playlist: Decodable, Identifiable {
+        let id: String
+        let name: String
+        let count: Int?
+    }
+
+    func playlists(_ service: Service) async throws -> [Playlist] {
+        try await request("playlists?provider=\(service.rawValue)")
     }
 
     func status() async throws -> Status { try await request("status") }
@@ -98,7 +108,12 @@ struct AccountConnection {
         catch { throw Failure.offline }
         switch result.1 {
         case 200: break
-        case 403: throw Failure.forbidden
+        case 403:
+            struct Reason: Decodable { let error: String }
+            if path == "playlists?provider=spotify",
+               let reason = try? JSONDecoder().decode(Reason.self, from: result.0),
+               reason.error == "Spotify Premium не подтверждён." { throw Failure.premiumUnverified }
+            throw Failure.forbidden
         case 409: throw Failure.busy
         default: throw Failure.http(result.1)
         }

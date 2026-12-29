@@ -79,11 +79,14 @@ final class AccountProcess {
 
     private func send(_ request: URLRequest) async throws -> (Data, Int) {
         guard !waiting else { throw Failure.busy }
-        guard !stopped, child.isRunning, let path = request.url?.path,
-              request.url?.absoluteString == "http://127.0.0.1:\(port)" + path,
-              path.range(of: #"^/api/(status|config/spotify|(connect|disconnect)/(youtube|spotify))$"#,
+        guard !stopped, child.isRunning, let url = request.url else { throw Failure.unavailable }
+        let path = url.path + (url.query.map { "?" + $0 } ?? "")
+        let reads = ["/api/status", "/api/playlists?provider=spotify", "/api/playlists?provider=youtube"]
+        let read = reads.contains(path)
+        guard url.absoluteString == "http://127.0.0.1:\(port)" + path,
+              read || path.range(of: #"^/api/(config/spotify|(connect|disconnect)/(youtube|spotify))$"#,
                          options: .regularExpression) != nil,
-              request.httpMethod == (path == "/api/status" ? "GET" : "POST") else { throw Failure.unavailable }
+              request.httpMethod == (read ? "GET" : "POST") else { throw Failure.unavailable }
         waiting = true
         defer { waiting = false }
         do {

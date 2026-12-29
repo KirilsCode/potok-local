@@ -76,6 +76,8 @@ extension AccountConnectionTests {
         let port = UInt16.random(in: 49152...65535)
         let owner = AccountProcess(port: port)
         let api = try await owner.start(testRoot: root)
+        do { _ = try await api.playlists(.spotify); XCTFail() }
+        catch { XCTAssertEqual(error as? AccountConnection.Failure, .http(401)) }
         let conflict = AccountProcess(port: port)
         do { _ = try await conflict.start(testRoot: other); XCTFail() }
         catch { XCTAssertTrue(error is AccountProcess.Failure) }
@@ -141,3 +143,32 @@ extension AccountConnectionTests {
     }
 }
 #endif
+
+extension AccountConnectionTests {
+    @MainActor
+    func testOfficialPlaylistReads() async throws {
+        let replies: [(Int, String, AccountConnection.Failure?)] = [
+            (200, #"[{"id":"one","name":"Fixture","count":null}]"#, nil),
+            (200, "[]", nil), (401, "{}", .http(401)), (403, "{}", .forbidden),
+            (403, #"{"error":"Spotify Premium не подтверждён."}"#, .premiumUnverified),
+            (429, "{}", .http(429)), (200, "{}", .malformed)
+        ]
+        for (code, body, expected) in replies {
+            let client = try AccountConnection(port: 4317, transport: { request in
+                XCTAssertEqual(request.httpMethod, "GET")
+                XCTAssertNil(request.httpBody)
+                XCTAssertEqual(request.url?.absoluteString, "http://127.0.0.1:4317/api/playlists?provider=spotify")
+                return (Data(body.utf8), code)
+            }, open: { _ in XCTFail(); return false })
+            do {
+                let rows = try await client.playlists(.spotify)
+                XCTAssertNil(expected)
+                XCTAssertEqual(rows.map(\.id), body == "[]" ? [] : ["one"])
+                XCTAssertNil(rows.first?.count)
+            } catch {
+                XCTAssertNotNil(expected)
+                XCTAssertEqual(error as? AccountConnection.Failure, expected)
+            }
+        }
+    }
+}
