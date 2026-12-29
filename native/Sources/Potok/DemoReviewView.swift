@@ -7,9 +7,10 @@ struct DemoReviewView: View {
     let selection: DemoSelection
     let russian: Bool
 
+    @State private var pending: DemoAPI.DraftAction?
     @State private var confirming = false
     private var locked: Bool {
-        model.phase == .saving || model.phase == .searching || model.phase == .applying
+        model.stopping || model.phase == .saving || model.phase == .searching || model.phase == .applying
     }
 
     var body: some View {
@@ -26,6 +27,11 @@ struct DemoReviewView: View {
             } else {
                 reviewStatus
             }
+            if model.stopFailed {
+                Text(russian ? "Остановка не подтверждена. Проверьте состояние." : "Stop not confirmed. Check status.")
+            } else if model.stopping || ((model.stopSent || model.draft?.stopRequested == true) && (locked || model.phase == .loading)) {
+                Text(russian ? "Остановка запрошена…" : "Stop requested…")
+            }
             let rows = model.draft?.rows ?? []
 
             if let index = model.searchIndex, rows.indices.contains(index) {
@@ -39,7 +45,16 @@ struct DemoReviewView: View {
                 Text(russian ? "Только демо" : "Demo only")
                     .foregroundStyle(.secondary)
                 Spacer()
-                if !model.submitted {
+                if let action = model.action {
+                    Button(actionLabel(action)) { pending = action }
+                        .alert(item: $pending) { item in
+                            Alert(title: Text(actionLabel(item) + "?"),
+                                  message: Text(russian ? "Только текущий демо-черновик." : "Current demo draft only."),
+                                  primaryButton: .default(Text(actionLabel(item))) {
+                                      Task { await model.perform(item) }
+                                  }, secondaryButton: .cancel())
+                        }
+                } else if !model.submitted {
                     Button(russian ? "Перенести…" : "Transfer…") { confirming = true }
                         .disabled(!model.canApply)
                 }
@@ -62,6 +77,15 @@ struct DemoReviewView: View {
         .task { await model.load(selection) }
     }
 
+    private func actionLabel(_ action: DemoAPI.DraftAction) -> String {
+        switch action {
+        case .stop: return russian ? "Остановить" : "Stop"
+        case .resume: return russian ? "Продолжить проверку" : "Resume matching"
+        case .verify: return russian ? "Сверить без записи" : "Verify only"
+        case .retry: return russian ? "Дозаписать недостающие" : "Add missing tracks"
+        }
+    }
+
     @ViewBuilder
     private var reviewStatus: some View {
         switch model.phase {
@@ -79,7 +103,9 @@ struct DemoReviewView: View {
             Text(russian ? "Черновик изменился. Данные обновлены. Повторите выбор."
                          : "Draft changed. Latest decisions loaded. Choose again.")
         case .ready:
-            if model.draft?.error != nil {
+            if model.draft?.status == "paused" {
+                Text(russian ? "Проверка приостановлена" : "Matching paused")
+            } else if model.draft?.error != nil {
                 Text(russian ? "Проверка завершилась с ошибкой." : "Review encountered an error.")
             } else if model.draft?.rows?.isEmpty == true {
                 Text(russian ? "Нет треков" : "No tracks")
@@ -92,6 +118,10 @@ struct DemoReviewView: View {
         if model.phase == .failed || model.phase == .conflict {
             Text(russian ? "Перенос не подтверждён. Обновите состояние."
                          : "Transfer not confirmed. Refresh the status.")
+        } else if model.phase == .ready && model.draft?.status == "partial" {
+            let count = model.draft?.unverified.count ?? 0
+            Text(russian ? "Перенос прерван · Не подтверждено: \(count)"
+                         : "Transfer interrupted · Unverified: \(count)")
         } else if model.phase == .ready {
             Text(model.draft?.status == "done" && model.draft?.error == nil
                  ? (russian ? "Перенос завершён" : "Transfer complete")

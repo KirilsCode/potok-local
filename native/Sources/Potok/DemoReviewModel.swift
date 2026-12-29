@@ -56,6 +56,63 @@ final class DemoReviewModel: ObservableObject {
     }
 
     @Published private(set) var submitted = false
+    @Published private(set) var stopping = false
+    @Published private(set) var stopSent = false
+    @Published private(set) var stopFailed = false
+    @Published private var verified: [Int]?
+
+    var action: DemoAPI.DraftAction? {
+        guard let draft, let selection, draft.targetId == selection.destinationID,
+              !stopping else { return nil }
+        if (phase == .loading && draft.status == "preparing") ||
+           (phase == .applying && draft.status == "applying") {
+            return stopSent || draft.stopRequested == true ? nil : .stop
+        }
+        guard phase == .ready, !busy else { return nil }
+        if !submitted && draft.status == "paused" && draft.canResume == true { return .resume }
+        if submitted && draft.status == "partial" && !draft.unverified.isEmpty {
+            return verified == draft.unverified ? .retry : .verify
+        }
+        return nil
+    }
+
+    func perform(_ requested: DemoAPI.DraftAction) async {
+        guard requested == action, let current = draft else { return }
+        stopFailed = false
+        if requested == .stop {
+            // The polling task owns the snapshot. A late stop reply must never rewind it.
+            stopping = true
+            defer { stopping = false }
+            do {
+                let api = try DemoAPI(port: port, transport: transport)
+                _ = try await api.control(.stop, draft: current)
+                stopSent = true
+            } catch { stopFailed = true }
+            return
+        }
+        busy = true
+        defer { busy = false }
+        stopSent = false
+        verified = nil
+        phase = .saving
+        do {
+            let api = try DemoAPI(port: port, transport: transport)
+            let fresh = try await api.snapshot(current.id)
+            guard fresh.targetId == current.targetId, fresh.status == current.status,
+                  fresh.reviewGeneration == current.reviewGeneration,
+                  fresh.review?.sequence == current.review?.sequence,
+                  fresh.decisions == current.decisions, fresh.unverified == current.unverified
+            else { throw DemoAPI.Failure.invalidDecision }
+            draft = try await api.control(requested, draft: fresh)
+            if requested == .resume {
+                try await followPreparation(api)
+            } else {
+                try await followTransfer(api)
+                if requested == .verify { verified = draft?.unverified }
+            }
+        } catch { phase = .failed }
+    }
+
     var canApply: Bool {
         guard !submitted, phase == .ready, let draft else { return false }
         return draft.status == "ready" && draft.error == nil && draft.selectedCount > 0
@@ -66,6 +123,7 @@ final class DemoReviewModel: ObservableObject {
         busy = true
         defer { busy = false }
         submitted = true
+        stopSent = false
         phase = .applying
         searchIndex = nil
         do {
@@ -106,6 +164,9 @@ final class DemoReviewModel: ObservableObject {
         defer { busy = false }
         phase = .loading
         searchState = .idle
+        verified = nil
+        stopSent = false
+        stopFailed = false
         if input != selection {
             searchIndex = nil
             submitted = false
@@ -127,16 +188,21 @@ final class DemoReviewModel: ObservableObject {
                 try await followTransfer(api)
                 return
             }
-            let clock = ContinuousClock()
-            let deadline = clock.now + .seconds(30)
-            while let current = draft, current.status == "preparing" {
-                guard clock.now < deadline else { throw URLError(.timedOut) }
-                try await Task.sleep(for: .milliseconds(400))
-                draft = try await api.snapshot(current.id)
-            }
-            guard draft?.rows != nil else { throw DemoAPI.Failure.invalidResponse }
-            phase = .ready
+            try await followPreparation(api)
         } catch { phase = .failed }
+    }
+
+    private func followPreparation(_ api: DemoAPI) async throws {
+        phase = .loading
+        let clock = ContinuousClock()
+        let deadline = clock.now + .seconds(30)
+        while let current = draft, current.status == "preparing" {
+            guard clock.now < deadline else { throw URLError(.timedOut) }
+            try await Task.sleep(for: .milliseconds(400))
+            draft = try await api.snapshot(current.id)
+        }
+        guard draft?.rows != nil else { throw DemoAPI.Failure.invalidResponse }
+        phase = .ready
     }
 
     func decide(_ index: Int, optionID: String?) async {

@@ -39,6 +39,13 @@ struct DemoDraft: Codable {
         let total: Int?
     }
     var progress: Progress?
+    var targetId: String?
+    var canResume: Bool?
+    var stopRequested: Bool?
+    var unverified: [Int] {
+        guard let outcomes, outcomes.count == rows?.count else { return [] }
+        return outcomes.indices.filter { outcomes[$0] == "unverified" }
+    }
     var added: Int?
     var outcomes: [String]?
     var choices: [String: String?]?

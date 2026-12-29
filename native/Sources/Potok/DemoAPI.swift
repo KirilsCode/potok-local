@@ -72,6 +72,31 @@ struct DemoAPI {
                                  body: JSONEncoder().encode(Search(index: index, query: text)))
     }
 
+    enum DraftAction: String, Identifiable {
+        case stop, resume, verify, retry
+        var id: String { rawValue }
+    }
+
+    func control(_ action: DraftAction, draft: DemoDraft) async throws -> DemoDraft {
+        let body: Data
+        switch action {
+        case .stop:
+            guard ["preparing", "applying"].contains(draft.status) else { throw Failure.invalidDecision }
+            body = Data("{}".utf8)
+        case .resume:
+            guard draft.status == "paused", draft.canResume == true else { throw Failure.invalidDecision }
+            body = try JSONEncoder().encode(["choices": draft.decisions])
+        case .verify, .retry:
+            guard draft.status == "partial", !draft.unverified.isEmpty else { throw Failure.invalidDecision }
+            body = action == .verify ? Data("{}".utf8) : try JSONEncoder().encode(["retry": draft.unverified])
+        }
+        let name = action == .retry ? "apply" : action.rawValue
+        let result: DemoDraft = try await request("drafts/\(draft.id.uuidString.lowercased())/\(name)?",
+                                                 body: body, expected: 202)
+        guard result.id == draft.id, result.targetId == draft.targetId else { throw Failure.invalidResponse }
+        return result
+    }
+
     func apply(_ draft: DemoDraft) async throws -> DemoDraft {
         guard draft.status == "ready", draft.selectedCount > 0 else { throw Failure.invalidDecision }
         let body = try JSONEncoder().encode(["choices": draft.decisions])

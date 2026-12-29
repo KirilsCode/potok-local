@@ -39,7 +39,7 @@ final class DemoController: ObservableObject {
         }
         activity.count += 1
         defer { activity.count -= 1 }
-        if request.url?.lastPathComponent == "apply" {
+        if ["apply", "verify"].contains(request.url?.lastPathComponent ?? "") {
             guard applying == nil, let id = request.url?.deletingLastPathComponent().lastPathComponent,
                   let uuid = UUID(uuidString: id) else { throw DemoAPI.Failure.invalidDecision }
             applying = uuid
