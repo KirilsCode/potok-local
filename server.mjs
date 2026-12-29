@@ -1002,32 +1002,6 @@ async function checkSelection({ draft, from, to, check }) {
   return { source, target };
 }
 
-function preflightNativePreview({ draft, to }, body) {
-  const { revision } = body;
-  reject(Object.keys(body).length !== 3 || body.confirmed !== true || body.targetId !== draft.targetId,
-    'Confirm the selected target');
-  // Spotify playlist summaries do not expose visibility. Require both write grants.
-  const scopes = to.current().grantedScope.split(' ');
-  if (draft.dest === 'spotify') {
-    reject(!['playlist-modify-private', 'playlist-modify-public'].every(scope => scopes.includes(scope)),
-      'Missing playlist permission', 403);
-  }
-  // YouTube force-ssl was required by nativeGrant. Never infer approval from an automatic match.
-  const choices = draft.review?.choices ?? {};
-  const ids = new Set();
-  let skipped = 0;
-  draft.rows.forEach((row, index) => {
-    reject(!Object.hasOwn(choices, index), 'Review every position', 409);
-    const selected = choices[index];
-    if (selected === null) { skipped++; return; }
-    reject(row.track.unavailable || !row.options.some(option => option.id === selected && !option.unavailable),
-      'Review unavailable position', 409);
-    ids.add(selected);
-  });
-  reject(!ids.size, 'No selected tracks', 409);
-  return { revision, selected: draft.rows.length - skipped, unique: ids.size, skipped };
-}
-
 async function reviewNativePreview(id, body, preflight) {
   const job = preview;
   reject(!job || job.draft.id !== id, 'Unknown preview', 404);
@@ -1039,9 +1013,9 @@ async function reviewNativePreview(id, body, preflight) {
       revision !== (draft.review?.sequence ?? 0), 'Refresh preview', 409);
   };
   checkRevision();
-  let result, review;
+  let binding, review;
   if (preflight) {
-    result = preflightNativePreview(job, body);
+    binding = native.bindNativeWrite(job, body, checkRevision);
   } else {
     reject(Object.keys(body).length !== 3 || !Number.isSafeInteger(position) ||
       position < 1 || position > draft.rows.length || !Number.isSafeInteger(revision) ||
@@ -1059,8 +1033,11 @@ async function reviewNativePreview(id, body, preflight) {
     if (error.retryAfter) retryAt = Date.now() + error.retryAfter * 1000;
     throw error;
   }
+  if (preflight) {
+    binding.check();
+    return binding.summary;
+  }
   checkRevision();
-  if (preflight) return result;
   draft.review = review;
   return { revision: review.sequence };
 }
