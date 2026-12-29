@@ -5,7 +5,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { randomUUID } from 'node:crypto';
 import { reconcile } from '../lib/potok-engine.mjs';
-import { bindNativeWrite } from '../lib/native-write.mjs';
+import { applyNativePlan, bindNativeWrite } from '../lib/native-write.mjs';
 import { appendTracks } from '../lib/operations.mjs';
 import { writeCheckpoints } from '../lib/write-checkpoint.mjs';
 
@@ -92,4 +92,53 @@ test('native binding pins both accounts and journals only missing IDs until a gr
   symlinkSync(outside, file + '.tmp');
   assert.throws(() => begin(restart, saved), { code: 'EEXIST' });
   assert.equal(readFileSync(outside, 'utf8'), 'keep');
+});
+
+test('native plan precedes the first packet and reconciles a lost response without replay', async t => {
+  const profile = mkdtempSync(join(tmpdir(), 'potok-plan-'));
+  t.after(() => rmSync(profile, { recursive: true, force: true }));
+  const journal = writeCheckpoints(profile, true);
+  const draft = { id: randomUUID(), source: 'spotify', sourceId: 'list', dest: 'youtube',
+    targetId: 'target', status: 'ready', expiresAt: Date.now() + 60000,
+    rows: ['A', 'B', 'C'].map(id => ({ track: {}, options: [{ id }] })),
+    review: { sequence: 3, choices: { 0: 'A', 1: 'B', 2: 'C' } } };
+  const body = { targetId: 'target', revision: 3, confirmed: true };
+  const tracks = [{ id: 'A' }];
+  const sent = [];
+  const file = join(profile, 'write-' + draft.id + '.json');
+  const official = {
+    async tracks(id) { assert.equal(id, 'target'); return tracks.slice(); },
+    async add(target, ids, added, _, context) {
+      assert.equal(draft.status, 'applying');
+      assert.deepEqual(ids, ['B', 'C']);
+      context.beforeWrite(...ids);
+      const { plan, attempted } = JSON.parse(readFileSync(file));
+      assert.deepEqual(attempted, ids);
+      assert.deepEqual(plan.accounts, { spotify: 'source', youtube: 'owner' });
+      assert.equal(plan.id, draft.id);
+      assert.equal(plan.revision, 3);
+      assert.equal(plan.targetId, target);
+      assert.deepEqual(plan.choices, draft.review.choices);
+      assert.deepEqual(plan.writePlan.allowed, ids);
+      sent.push(...ids);
+      tracks.push({ id: 'B' });
+      throw new Error('Response lost');
+    },
+  };
+  let owned = false;
+  const job = { profile, draft, check() {},
+    from: { current: () => ({ userId: 'source' }), playlists: async () => [{ id: 'list' }] },
+    to: { official, current: () => ({ userId: 'owner', grantedScope: 'https://www.googleapis.com/auth/youtube.force-ssl' }),
+      playlists: async () => owned ? [{ id: 'target', count: tracks.length }] : [] } };
+  const submit = () => applyNativePlan(job, body, journal, current => current === job);
+  await assert.rejects(submit(), { status: 403 });
+  owned = true;
+  job.profile = 'foreign';
+  await assert.rejects(submit(), { status: 409 });
+  job.profile = profile;
+  const [first, duplicate] = await Promise.allSettled([submit(), submit()]);
+  assert.deepEqual(first.value, { status: 'partial', added: 1, missing: ['C'], unverified: ['C'] });
+  assert.equal(duplicate.reason.status, 409);
+  await assert.rejects(submit(), { status: 409 });
+  assert.deepEqual(sent, ['B', 'C']);
 });

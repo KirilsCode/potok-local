@@ -970,7 +970,7 @@ function startNativePreview(body) {
   const draft = { id: randomUUID(), source, dest, sourceId, targetId, rows: [], added: 0,
     status: 'preparing', expiresAt: Date.now() + draftLifetime };
   const check = () => { from.current(); to.current(); };
-  const job = { draft, check, from, to };
+  const job = { draft, check, from, to, profile: native.profile };
   preview = job;
   prepareNativePreview(job).catch(error => {
     draft.status = error.partial ? 'partial' : 'failed';
