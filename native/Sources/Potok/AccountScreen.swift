@@ -4,8 +4,8 @@ import SwiftUI
 @MainActor
 final class AccountPanel: ObservableObject {
     typealias Service = AccountConnection.Service
-    enum Action { case refresh, connect(Service), disconnect(Service) }
-    enum Notice { case browser, denied, unavailable, failed }
+    enum Action { case refresh, connect(Service), disconnect(Service), configure(String, replacing: Bool) }
+    enum Notice { case browser, denied, unavailable, failed, saved, conflict }
     @Published private(set) var status: AccountConnection.Status?
     @Published private(set) var notice: Notice?
     @Published private(set) var busy = false
@@ -43,11 +43,16 @@ final class AccountPanel: ObservableObject {
                 try await api.beginAuthorization(service)
                 notice = .browser
                 return
+            case .configure(let value, let replacing):
+                guard let status, status.accounts.spotify == nil, status.configured.spotify == replacing,
+                      AccountConnection.validClientID(value) else { notice = .conflict; return }
+                try await api.configureSpotify(value, replacing: replacing)
             case .disconnect(let service):
                 guard account(service) != nil else { return }
                 try await api.disconnect(service)
             }
             status = try await api.status()
+            if case .configure = action { notice = .saved }
         } catch {
             status = nil
             if error is AccountProcess.Failure {
@@ -55,6 +60,7 @@ final class AccountPanel: ObservableObject {
             } else {
                 switch error as? AccountConnection.Failure {
                 case .forbidden, .http(401): notice = .denied
+                case .busy: notice = .conflict
                 case .offline: notice = .unavailable
                 default: notice = .failed
                 }
@@ -89,18 +95,21 @@ struct AccountScreen: View {
             }
             if panel.status != nil {
                 row(.spotify, "Spotify")
+                SpotifyConfig(panel: panel, ru: ru)
                 row(.youtube, "YouTube")
             }
             switch panel.notice {
             case .browser: Text(ru ? "Завершите вход в браузере и обновите статус." : "Finish in your browser, then refresh.")
             case .denied: Text(ru ? "Доступ запрещён." : "Access denied.")
             case .unavailable: Text(ru ? "Движок недоступен. Проверьте Node, профиль и порт 4317." : "Engine unavailable. Check Node, the profile and port 4317.")
+            case .saved: Text(ru ? "Client ID сохранён." : "Client ID saved.")
+            case .conflict: Text(ru ? "Обновите статус и проверьте подключение." : "Refresh status and check the connection.")
             case .failed: Text(ru ? "Операция не выполнена. Обновите статус." : "Operation failed. Refresh status.")
             case nil: EmptyView()
             }
             Spacer()
         }
-        .padding().frame(minWidth: 530, minHeight: 320)
+        .padding().frame(minWidth: 530, minHeight: 410)
         .disabled(panel.busy)
         .task { await panel.perform(.refresh) }
         .onDisappear { Task { await panel.stop() } }
@@ -128,8 +137,8 @@ struct AccountScreen: View {
                     } else if panel.canConnect(service) {
                         Text(ru ? "Не подключён" : "Disconnected")
                     } else {
-                        Text(ru ? "OAuth не настроен. Ввод Client ID пока недоступен."
-                                : "OAuth is not configured. Client ID entry is unavailable.")
+                        Text(ru ? "OAuth не настроен."
+                                : "OAuth is not configured.")
                     }
                 }
                 Spacer()
@@ -142,6 +151,48 @@ struct AccountScreen: View {
                 }
             }.padding(6)
         }
+    }
+}
+
+private struct SpotifyConfig: View {
+    @ObservedObject var panel: AccountPanel
+    let ru: Bool
+    @State private var value = ""
+    @State private var confirming = false
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 6) {
+            Text(ru ? "Для Spotify Personal требуется Premium. Сам Client ID доступа не даёт."
+                    : "Spotify Personal requires Premium. A Client ID alone does not grant access.")
+            if panel.account(.spotify) != nil {
+                Text(ru ? "Для замены Client ID сначала отключите Spotify."
+                        : "Disconnect Spotify before replacing the Client ID.")
+            } else {
+                let replacing = panel.status?.configured.spotify == true
+                HStack {
+                    SecureField("Spotify Client ID", text: $value)
+                    Button(ru ? "Отмена" : "Cancel") { value = "" }.disabled(value.isEmpty)
+                    Button(replacing ? (ru ? "Заменить…" : "Replace…") : (ru ? "Сохранить" : "Save")) {
+                        if replacing { confirming = true } else { save(false) }
+                    }.disabled(!AccountConnection.validClientID(value))
+                }
+                if !value.isEmpty && !AccountConnection.validClientID(value) {
+                    Text(ru ? "Нужно 32 латинские буквы или цифры." : "Enter 32 ASCII letters or digits.")
+                }
+            }
+        }
+        .alert(ru ? "Заменить Client ID Spotify?" : "Replace Spotify Client ID?", isPresented: $confirming) {
+            Button(ru ? "Заменить" : "Replace", role: .destructive) { save(true) }
+            Button(ru ? "Отмена" : "Cancel", role: .cancel) { value = "" }
+        } message: {
+            Text(ru ? "Прежние запросы входа станут недействительны." : "Pending sign-in requests will expire.")
+        }
+    }
+
+    private func save(_ replacing: Bool) {
+        let input = value
+        value = ""
+        Task { await panel.perform(.configure(input, replacing: replacing)) }
     }
 }
 #endif

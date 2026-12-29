@@ -70,7 +70,20 @@ struct AccountConnection {
         guard open(url) else { throw Failure.browserUnavailable }
     }
 
-    private func request<T: Decodable>(_ path: String, post: Bool = false) async throws -> T {
+    static func validClientID(_ value: String) -> Bool {
+        value.utf8.count == 32 && value.range(of: #"^[A-Za-z0-9]{32}$"#, options: .regularExpression) != nil
+    }
+
+    func configureSpotify(_ value: String, replacing: Bool) async throws {
+        guard Self.validClientID(value) else { throw Failure.malformed }
+        struct Config: Encodable { let clientId: String, confirmReplace: Bool }
+        struct Receipt: Decodable { let ok: Bool }
+        let data = try JSONEncoder().encode(Config(clientId: value, confirmReplace: replacing))
+        let receipt: Receipt = try await request("config/spotify", post: true, body: data)
+        guard receipt.ok else { throw Failure.malformed }
+    }
+
+    private func request<T: Decodable>(_ path: String, post: Bool = false, body: Data? = nil) async throws -> T {
         guard let url = URL(string: "\(origin)/api/\(path)") else { throw Failure.malformed }
         var req = URLRequest(url: url, cachePolicy: .reloadIgnoringLocalCacheData, timeoutInterval: 10)
         req.httpShouldHandleCookies = false
@@ -78,7 +91,7 @@ struct AccountConnection {
             req.httpMethod = "POST"
             req.setValue(origin, forHTTPHeaderField: "Origin")
             req.setValue("application/json", forHTTPHeaderField: "Content-Type")
-            req.httpBody = Data("{}".utf8)
+            req.httpBody = body ?? Data("{}".utf8)
         }
         let result: (Data, Int)
         do { result = try await transport(req) }

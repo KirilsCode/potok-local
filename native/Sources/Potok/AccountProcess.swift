@@ -81,13 +81,21 @@ final class AccountProcess {
         guard !waiting else { throw Failure.busy }
         guard !stopped, child.isRunning, let path = request.url?.path,
               request.url?.absoluteString == "http://127.0.0.1:\(port)" + path,
-              path.range(of: #"^/api/(status|(connect|disconnect)/(youtube|spotify))$"#,
+              path.range(of: #"^/api/(status|config/spotify|(connect|disconnect)/(youtube|spotify))$"#,
                          options: .regularExpression) != nil,
               request.httpMethod == (path == "/api/status" ? "GET" : "POST") else { throw Failure.unavailable }
         waiting = true
         defer { waiting = false }
         do {
-            try input.fileHandleForWriting.write(contentsOf: Data((path + "\n").utf8))
+            var command = Data(path.utf8)
+            if path == "/api/config/spotify" {
+                guard let body = request.httpBody, body.count <= 96,
+                      !body.contains(10), !body.contains(9) else { throw Failure.protocolError }
+                command.append(9)
+                command.append(body)
+            }
+            command.append(10)
+            try input.fileHandleForWriting.write(contentsOf: command)
             let reply = try JSONDecoder().decode(Reply.self, from: Data((try await readLine()).utf8))
             return (reply.body, reply.status)
         } catch {

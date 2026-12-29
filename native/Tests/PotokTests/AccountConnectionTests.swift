@@ -83,6 +83,18 @@ extension AccountConnectionTests {
         XCTAssertNil(status.accounts.spotify)
         XCTAssertNil(status.accounts.youtube)
         try await api.disconnect(.spotify)
+        let panel = AccountPanel(api: api)
+        await panel.perform(.refresh)
+        XCTAssertFalse(panel.canConnect(.spotify))
+        await panel.perform(.configure(String(repeating: "a", count: 32), replacing: false))
+        XCTAssertEqual(panel.notice, .saved)
+        XCTAssertTrue(panel.canConnect(.spotify))
+        let replacement = String(repeating: "b", count: 32)
+        await panel.perform(.configure(replacement, replacing: false))
+        XCTAssertEqual(panel.notice, .conflict)
+        await panel.perform(.configure(replacement, replacing: true))
+        XCTAssertEqual(panel.notice, .saved)
+        XCTAssertNil(panel.account(.spotify))
         try await owner.stop()
         let profile = root.appendingPathComponent("PotokNativeAccounts-v1")
         XCTAssertFalse(files.fileExists(atPath: profile.appendingPathComponent("session.lock").path))
@@ -94,6 +106,7 @@ extension AccountConnectionTests {
         catch { XCTAssertEqual(error as? AccountConnection.Failure, .offline) }
         let fresh = try await reopened.status()
         XCTAssertNil(fresh.accounts.spotify)
+        XCTAssertTrue(fresh.configured.spotify)
         try await replacement.stop()
     }
 }
@@ -103,6 +116,8 @@ extension AccountConnectionTests {
 extension AccountConnectionTests {
     @MainActor
     func testPanelUsesEngineStatusAndRequiresConfiguredService() async throws {
+        XCTAssertFalse(AccountConnection.validClientID(String(repeating: "a", count: 31) + "\n"))
+        XCTAssertFalse(AccountConnection.validClientID("bad"))
         var paths: [String] = []
         let api = try AccountConnection(port: 4317, transport: { request in
             paths.append(request.url!.path)
