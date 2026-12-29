@@ -111,6 +111,27 @@ final class AccountProcess {
         return try await exchange(command)
     }
 
+    struct ChromeLink: Decodable {
+        let linked, code: String?
+        let until: Double?
+    }
+
+    enum ChromeAction { case status, start(String), disconnect }
+
+    func chrome(_ action: ChromeAction) async throws -> ChromeLink {
+        let command: String
+        switch action {
+        case .status: command = "chrome/status"
+        case .disconnect: command = "chrome/disconnect"
+        case .start(let id):
+            guard id.range(of: #"^[a-p]{32}\z"#, options: .regularExpression) != nil else { throw Failure.protocolError }
+            command = "chrome/start\t" + id
+        }
+        let (body, status) = try await exchange(Data(command.utf8))
+        guard status == 200 else { throw Failure.protocolError }
+        return try JSONDecoder().decode(ChromeLink.self, from: body)
+    }
+
     struct CSVRow: Decodable, Identifiable {
         let row, position: Int
         let title, artist: String

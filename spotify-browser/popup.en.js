@@ -22,6 +22,11 @@ form.addEventListener('submit', async event => {
   button.disabled = true;
   try {
     const result = await chrome.runtime.sendMessage({ type: 'pair', code: field.value.trim() });
+    if (result?.preview) {
+      field.value = '';
+      status.textContent = result.ok ? 'Preview linked. No Spotify account connected.' : 'Check the extension ID and request a new Preview code.';
+      return;
+    }
     if (!result?.ok) throw new Error(result?.error || 'The thread didn’t respond.');
     field.value = '';
     status.textContent = 'The extension is linked. Login to Spotify in this Chrome profile and return to Potok to check.';

@@ -1229,6 +1229,7 @@ const server = createServer(async (request, response) => {
     }
     const json = (body, status = 200) => send(response, status,
       path.startsWith('/api/') && url.searchParams.get('lang') === 'en' ? englishResponse(body, demo) : body);
+    if (native && path === '/bridge/preview/hello') return json(native.chrome.confirm(request, await readJson(request)));
     if (method === 'POST' && path === '/bridge/youtube/import') {
       reject(!/^chrome-extension:\/\/[a-p]{32}$/.test(request.headers.origin || ''), 'Нужно расширение Потока.', 403);
       return json(youtubePair.consume(request.headers.authorization, await readJson(request)));

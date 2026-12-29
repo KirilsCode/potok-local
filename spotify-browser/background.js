@@ -265,6 +265,15 @@ chrome.runtime.onMessage.addListener((message, sender, respond) => {
   if (!popup || message?.type !== 'pair') return;
   void (async () => {
     try {
+      if (message.code?.startsWith('preview:')) {
+        const config = parsePair(message.code.slice(8));
+        const response = await fetch(config.origin + '/bridge/preview/hello', {
+          method: 'POST', credentials: 'omit', redirect: 'error', signal: AbortSignal.timeout(5000),
+          headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ code: config.token }),
+        });
+        respond({ preview: true, ok: response.ok && (await response.json()).ok === true });
+        return;
+      }
       const config = parsePair(message.code);
       await call(config, 'hello', { version: installedVersion });
       await chrome.storage.local.set({ potok: config });

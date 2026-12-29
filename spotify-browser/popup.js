@@ -22,6 +22,11 @@ form.addEventListener('submit', async event => {
   button.disabled = true;
   try {
     const result = await chrome.runtime.sendMessage({ type: 'pair', code: field.value.trim() });
+    if (result?.preview) {
+      field.value = '';
+      status.textContent = result.ok ? 'Связь с Preview подтверждена. Аккаунт Spotify не подключён.' : 'Проверьте ID расширения и запросите новый код Preview.';
+      return;
+    }
     if (!result?.ok) throw new Error(result?.error || 'Поток не ответил.');
     field.value = '';
     status.textContent = 'Расширение связано. Войди в Spotify в этом профиле Chrome и вернись в Поток для проверки.';

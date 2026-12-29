@@ -18,6 +18,13 @@ enum PreviewEntry {
         let port = UInt16.random(in: 49152...65535)
         let owner = AccountProcess(port: port)
         let api = try await owner.start(testRoot: root)
+        let challenge = try await owner.chrome(.start(String(repeating: "a", count: 32)))
+        let pending = try await owner.chrome(.status)
+        let cleared = try await owner.chrome(.disconnect)
+        guard challenge.code?.hasPrefix("preview:http://127.0.0.1:\(port)#") == true,
+              pending.code == challenge.code, cleared.code == nil, cleared.linked == nil
+        else { throw AccountProcess.Failure.protocolError }
+        print("Preview Chrome pairing controls passed")
         let csv = root.appendingPathComponent("fixture.csv")
         try Data("title,artist,position,unavailable\nА,X,7,0\nB,Y,3,1\nА,X,7,0".utf8).write(to: csv)
         let rows = try await owner.importCSV(csv)

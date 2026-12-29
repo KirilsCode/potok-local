@@ -80,6 +80,13 @@ final class AccountPanel: ObservableObject {
         }
     }
 
+    func chrome(_ action: AccountProcess.ChromeAction) async throws -> AccountProcess.ChromeLink {
+        guard !busy, let owner else { throw AccountProcess.Failure.unavailable }
+        busy = true
+        defer { busy = false }
+        return try await owner.chrome(action)
+    }
+
     func importCSV(_ file: URL) async throws -> [AccountProcess.CSVRow] {
         guard !busy else { throw AccountProcess.Failure.busy }
         if owner == nil { await perform(.refresh) }
@@ -101,6 +108,7 @@ final class AccountPanel: ObservableObject {
 struct AccountScreen: View {
     @StateObject private var panel = AccountPanel()
     @Environment(\.locale) private var locale
+    @State private var chrome = false
     @State private var csv = false
     @State private var preview = false
     @State private var verify = false
@@ -127,7 +135,9 @@ struct AccountScreen: View {
             Button(ru ? "Импорт CSV без входа…" : "Import CSV without signing in…") { csv = true }
                 .sheet(isPresented: $csv) { CSVImport(panel: panel, ru: ru) }
             if panel.status != nil {
-                row(.spotify, "Spotify")
+                Button(ru ? "Расширение Chrome…" : "Chrome extension…") { chrome = true }
+                    .sheet(isPresented: $chrome) { ChromePairing(panel: panel, ru: ru) }
+                row(.spotify, "Spotify · OAuth")
                 SpotifyConfig(panel: panel, ru: ru)
                 row(.youtube, "YouTube")
                 if let api = panel.api, panel.account(.spotify) != nil, panel.account(.youtube) != nil {
@@ -241,6 +251,59 @@ private struct SpotifyConfig: View {
         let input = value
         value = ""
         Task { await panel.perform(.configure(input, replacing: replacing)) }
+    }
+}
+
+private struct ChromePairing: View {
+    @ObservedObject var panel: AccountPanel
+    let ru: Bool
+    @Environment(\.dismiss) private var dismiss
+    @State private var extensionID = ""
+    @State private var link: AccountProcess.ChromeLink?
+    @State private var failed = false
+
+    private func update(_ action: AccountProcess.ChromeAction) async {
+        do { link = try await panel.chrome(action); failed = false }
+        catch { failed = true; link = nil }
+    }
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 12) {
+            Text(ru ? "Расширение Chrome · Preview" : "Chrome extension · Preview").font(.headline)
+            Text(ru ? "Только локальная связь до остановки движка. Без входа в Spotify и переноса."
+                    : "Local link until the engine stops. No Spotify login or transfer.")
+            if failed {
+                Text(ru ? "Не удалось проверить связь." : "Unable to check link.")
+            } else if let id = link?.linked {
+                Text((ru ? "Связано: " : "Linked: ") + id)
+            } else if let code = link?.code, let until = link?.until {
+                Text(ru ? "Вставьте код в расширение Потока с поддержкой Preview." : "Paste this code in the Preview-compatible Potok extension.")
+                Text(code).font(.body.monospaced()).textSelection(.enabled).fixedSize(horizontal: false, vertical: true)
+                Text(Date(timeIntervalSince1970: until / 1000), style: .timer)
+            } else if link != nil {
+                Text(ru ? "Нет связи. Скопируйте ID Потока из chrome://extensions." : "Not linked. Copy Potok’s ID from chrome://extensions.")
+                TextField(ru ? "ID расширения" : "Extension ID", text: $extensionID)
+                Button(ru ? "Получить код на 2 минуты" : "Get a two-minute code") {
+                    Task { await update(.start(extensionID)) }
+                }.disabled(extensionID.range(of: #"^[a-p]{32}\z"#, options: .regularExpression) == nil)
+            }
+            HStack {
+                if link?.linked != nil || link?.code != nil {
+                    Button(ru ? "Отключить" : "Disconnect") { Task { await update(.disconnect) } }
+                }
+                Button(ru ? "Проверить" : "Check") { Task { await update(.status) } }
+                Spacer()
+                Button(ru ? "Закрыть" : "Close") { dismiss() }.keyboardShortcut(.cancelAction)
+            }
+        }
+        .padding().frame(width: 470).disabled(panel.busy)
+        .task { await update(.status) }
+        .task(id: link?.code) {
+            while link?.code != nil {
+                do { try await Task.sleep(for: .seconds(2)) } catch { return }
+                if !panel.busy { await update(.status) }
+            }
+        }
     }
 }
 

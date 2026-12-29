@@ -263,3 +263,37 @@ test('Spotify does not close an expanded playlist submenu while its rows load', 
   await context.testAdd({ account: 'owner', trackId, id, name: 'Сборка' }, Date.now() + 10000);
   assert.equal(writes, 1);
 });
+
+test('Preview popup confirms only the local challenge, independent of Electron storage', async () => {
+  const { chromePairing } = await import('../lib/native-session.mjs');
+  let now = 0, handler;
+  const link = chromePairing(() => now);
+  const origin = 'http://127.0.0.1:4317';
+  const id = 'a'.repeat(32);
+  const getURL = file => 'chrome-extension://' + id + '/' + file;
+  const event = { addListener() {} };
+  const source = readFileSync(new URL('../spotify-browser/background.js', import.meta.url), 'utf8');
+  runInNewContext(source.replace(/^import .*$/m, '').replace('export async function execute', 'async function execute'), {
+    URL, AbortSignal,
+    chrome: { runtime: { getURL, onMessage: { addListener(fn) { handler = fn; } }, onInstalled: event, onStartup: event },
+      alarms: { onAlarm: event } },
+    fetch: async (url, options) => {
+      assert.equal(url, origin + '/bridge/preview/hello');
+      assert.equal(options.credentials, 'omit');
+      assert.equal(options.redirect, 'error');
+      const req = { url: new URL(url).pathname, method: options.method,
+        headers: { origin: getURL('').slice(0, -1), 'content-length': options.body.length } };
+      if (!link.accepts(req)) return { ok: false };
+      const result = link.confirm(req, JSON.parse(options.body));
+      return { ok: true, json: async () => result };
+    },
+  });
+  const pair = code => new Promise(resolve => handler({ type: 'pair', code }, { url: getURL('popup.html') }, resolve));
+  const expired = link.command('start', id, origin);
+  now = expired.until;
+  assert.equal((await pair(expired.code)).ok, false);
+  assert.deepEqual(link.command('status'), { linked: undefined });
+  const fresh = link.command('start', id, origin);
+  assert.equal((await pair(fresh.code)).preview, true);
+  assert.equal(link.command('status').linked, id);
+});
