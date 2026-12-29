@@ -566,6 +566,7 @@ test('native account owner pipe, private profile, loopback and OAuth boundaries'
     const sent = () => readFile(join(root, 'sent'), 'utf8');
     await until(async () => (await sent()).length > 0);
     await postPipe(apply, confirm, 409);
+    await pipeCommand('reset-profile\tconfirm', 409);
     await postPipe(previewPath, selection, 409);
     await postPipe('/api/config/spotify', { clientId: first }, 409);
     await pipeCommand('/api/disconnect/spotify', 409);
@@ -721,6 +722,27 @@ test('native account owner pipe, private profile, loopback and OAuth boundaries'
     assert.notEqual((await launch().closed)[0], 0);
     await unlink(name);
   }
+  await writeFile(file, JSON.stringify(db), { mode: 0o600 });
+  await openPipe('reset');
+  await pipeCommand('reset-profile\tcancel', 400);
+  assert.deepEqual(JSON.parse(await readFile(file, 'utf8')), db);
+  await symlink(sentinel, log);
+  await pipeCommand('reset-profile\tconfirm', 500);
+  await previewOwner.closed;
+  assert.deepEqual(JSON.parse(await readFile(file, 'utf8')), db);
+  await unlink(log);
+  for (const name of [log, log + '.tmp', file + '.tmp']) await writeFile(name, '{}', { mode: 0o600 });
+  await openPipe('reset');
+  await pipeCommand('chrome/start\t' + extension, 200);
+  await pipeCommand('reset-profile\tconfirm', 200);
+  assert.equal((await previewOwner.closed)[0], 0);
+  assert.deepEqual(await readdir(profile), ['.native-accounts-v1']);
+  await openPipe('reset');
+  assert.deepEqual(await pipeCommand('chrome/status', 200), {});
+  const empty = await pipeCommand('/api/status', 200);
+  assert.ok(!empty.accounts.spotify && !empty.accounts.youtube && !empty.configured.spotify);
+  previewOwner.child.stdin.end();
+  await previewOwner.closed;
   await symlink(sentinel, join(profile, 'state.json'));
   assert.notEqual((await launch().closed)[0], 0);
   assert.notEqual((await launch({ POTOK_DATA_DIR: root }).closed)[0], 0);

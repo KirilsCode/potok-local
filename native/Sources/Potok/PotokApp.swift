@@ -42,8 +42,17 @@ enum PreviewEntry {
             try await conflict.stop()
             throw AccountConnection.Failure.invalidPort
         } catch is AccountProcess.Failure {}
-        let status = try await api.status()
-        try await owner.stop()
+        try await owner.resetProfile(confirmed: false)
+        _ = try await api.status()
+        try await owner.resetProfile(confirmed: true)
+        let fresh = AccountProcess(port: port)
+        let freshAPI = try await fresh.start(testRoot: root)
+        let status = try await freshAPI.status()
+        let link = try await fresh.chrome(.status)
+        guard link.code == nil, link.linked == nil, link.csvId == nil,
+              files.fileExists(atPath: csv.path) else { throw AccountProcess.Failure.protocolError }
+        try await fresh.stop()
+        print("Preview reset and clean restart passed")
         guard status.accounts.spotify == nil, status.accounts.youtube == nil,
               !files.fileExists(atPath: root.appendingPathComponent("PotokNativeAccounts-v1/session.lock").path)
         else { throw AccountProcess.Failure.protocolError }

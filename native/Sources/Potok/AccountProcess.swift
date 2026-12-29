@@ -82,12 +82,14 @@ final class AccountProcess {
 
     private func readLine() async throws -> String {
         let deadline = ContinuousClock.now + .seconds(8)
-        while !stopped && child.isRunning {
-            if let line { self.line = nil; return line }
+        // Reset acknowledges and exits in one turn. Drain its final line before EOF.
+        while line == nil && !stopped {
             guard ContinuousClock.now < deadline else { throw Failure.timeout }
             try await Task.sleep(for: .milliseconds(20))
         }
-        throw Failure.unavailable
+        guard let line else { throw Failure.unavailable }
+        self.line = nil
+        return line
     }
 
     private func send(_ request: URLRequest) async throws -> (Data, Int) {
@@ -242,6 +244,15 @@ final class AccountProcess {
             try? await stop()
             throw error
         }
+    }
+
+    func resetProfile(confirmed: Bool) async throws {
+        guard confirmed else { return }
+        guard !waiting else { throw Failure.busy }
+        let (_, status) = try await exchange(Data("reset-profile\tconfirm".utf8))
+        if status == 409 { throw Failure.busy }
+        try await stop()
+        guard status == 200, child.terminationStatus == 0 else { throw Failure.protocolError }
     }
 
     func stop() async throws {

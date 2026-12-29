@@ -6,7 +6,7 @@ import UniformTypeIdentifiers
 final class AccountPanel: ObservableObject {
     typealias Service = AccountConnection.Service
     enum Action { case refresh, connect(Service), disconnect(Service), configure(String, replacing: Bool) }
-    enum Notice { case browser, denied, unavailable, failed, saved, conflict, invalidGoogle, googleReady }
+    enum Notice { case browser, denied, unavailable, failed, saved, conflict, invalidGoogle, googleReady, resetDone, resetBusy, resetFailed }
     @Published private(set) var status: AccountConnection.Status?
     @Published private(set) var notice: Notice?
     @Published private(set) var busy = false
@@ -109,6 +109,20 @@ final class AccountPanel: ObservableObject {
         return try await owner.importCSV(file, expected: expected)
     }
 
+    func resetProfile() async {
+        guard !busy, let owner else { return }
+        busy = true
+        defer { busy = false }
+        do {
+            try await owner.resetProfile(confirmed: true)
+            notice = .resetDone
+        } catch AccountProcess.Failure.busy {
+            notice = .resetBusy
+            return
+        } catch { notice = .resetFailed }
+        await stop()
+    }
+
     func stop() async {
         let process = owner
         owner = nil
@@ -125,6 +139,7 @@ struct AccountScreen: View {
     @State private var csv = false
     @State private var preview = false
     @State private var verify = false
+    @State private var confirmingReset = false
     @State private var pending: AccountConnection.Service?
     private var ru: Bool { locale.language.languageCode?.identifier == "ru" }
 
@@ -136,6 +151,16 @@ struct AccountScreen: View {
                 if panel.busy { ProgressView().controlSize(.small) }
                 #if POTOK_PREVIEW
                 if panel.status != nil {
+                    Button(ru ? "Сбросить Preview…" : "Reset Preview…", role: .destructive) { confirmingReset = true }
+                        .alert(ru ? "Сбросить Potok Preview?" : "Reset Potok Preview?", isPresented: $confirmingReset) {
+                            Button(ru ? "Удалить данные" : "Delete data", role: .destructive) {
+                                Task { await panel.resetProfile() }
+                            }
+                            Button(ru ? "Отмена" : "Cancel", role: .cancel) {}
+                        } message: {
+                            Text(ru ? "Движок остановится. Удалятся локальные входы, настройки, кеш, привязка расширения, черновики и история Preview. Плейлисты, Chrome, Electron и экспортированные файлы сохранятся."
+                                    : "The engine will stop. Local sign-ins, settings, cache, extension pairing, drafts and Preview history will be deleted. Playlists, Chrome, Electron and exported files stay intact.")
+                        }
                     Button(ru ? "Остановить" : "Stop engine") { Task { await panel.stop() } }
                 } else {
                     Button(ru ? "Запустить" : "Start engine") { Task { await panel.perform(.refresh) } }
@@ -170,6 +195,9 @@ struct AccountScreen: View {
             }
             #endif
             switch panel.notice {
+            case .resetDone: Text(ru ? "Профиль очищен. Нажмите «Запустить»." : "Profile cleared. Choose Start engine.")
+            case .resetBusy: Text(ru ? "Сброс недоступен до завершения операции." : "Finish the active operation before resetting.")
+            case .resetFailed: Text(ru ? "Не удалось подтвердить очистку профиля." : "Could not confirm profile cleanup.")
             case .invalidGoogle: Text(ru ? "Нужен JSON клиента Google типа Desktop app." : "Select a Google Desktop app client JSON file.")
             case .googleReady: Text(ru ? "Клиент загружен до остановки движка. Нажмите «Войти в браузере»."
                                        : "Client loaded until the engine stops. Choose Sign in via browser.")
