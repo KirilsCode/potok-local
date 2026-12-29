@@ -1,5 +1,44 @@
 import SwiftUI
 
+#if POTOK_PREVIEW
+@main
+enum PreviewEntry {
+    @MainActor static func main() async throws {
+        guard Array(CommandLine.arguments.dropFirst()) == ["--smoke-preview"] else {
+            PreviewApp.main()
+            return
+        }
+        let files = FileManager.default
+        let root = files.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        let other = files.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        defer {
+            try? files.removeItem(at: root)
+            try? files.removeItem(at: other)
+        }
+        let port = UInt16.random(in: 49152...65535)
+        let owner = AccountProcess(port: port)
+        let api = try await owner.start(testRoot: root)
+        let conflict = AccountProcess(port: port)
+        do {
+            _ = try await conflict.start(testRoot: other)
+            try await conflict.stop()
+            throw AccountConnection.Failure.invalidPort
+        } catch is AccountProcess.Failure {}
+        let status = try await api.status()
+        try await owner.stop()
+        guard status.accounts.spotify == nil, status.accounts.youtube == nil,
+              !files.fileExists(atPath: root.appendingPathComponent("PotokNativeAccounts-v1/session.lock").path)
+        else { throw AccountProcess.Failure.protocolError }
+        print("Preview handshake, port conflict, status and shutdown passed")
+    }
+}
+private struct PreviewApp: App {
+    var body: some Scene {
+        Window("Potok Preview", id: "accounts") { AccountScreen() }
+            .defaultSize(width: 620, height: 540)
+    }
+}
+#else
 @main
 struct PotokApp: App {
     #if DEBUG
@@ -32,6 +71,8 @@ struct PotokApp: App {
         #endif
     }
 }
+
+#endif
 
 #if DEBUG
 @MainActor

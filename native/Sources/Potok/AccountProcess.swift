@@ -1,8 +1,8 @@
-#if DEBUG
+#if DEBUG || POTOK_PREVIEW
 import Foundation
 import Security
 
-/// Checkout only. Never borrow an HTTP listener or the demo/Electron profile.
+/// Never borrow an HTTP listener or the demo/Electron profile.
 @MainActor
 final class AccountProcess {
     enum Failure: Error { case unavailable, timeout, busy, protocolError }
@@ -17,22 +17,35 @@ final class AccountProcess {
     init(port: UInt16) { self.port = port }
 
     func start(testRoot: URL? = nil) async throws -> AccountConnection {
-        guard port != 0, !stopped, child.executableURL == nil,
-              Bundle.main.bundleURL.pathExtension != "app" else { throw Failure.unavailable }
+        guard port != 0, !stopped, child.executableURL == nil else { throw Failure.unavailable }
         let files = FileManager.default
+        #if POTOK_PREVIEW
+        let app = Bundle.main.bundleURL.resolvingSymlinksInPath()
+        let node = app.appendingPathComponent("Contents/Helpers/node")
+        let script = app.appendingPathComponent("Contents/Resources/engine/server.mjs")
+        guard app.pathExtension == "app", Bundle.main.bundleIdentifier == "app.potok.native.preview",
+              node.resolvingSymlinksInPath().path == node.path, files.isExecutableFile(atPath: node.path),
+              script.resolvingSymlinksInPath().path == script.path, files.isReadableFile(atPath: script.path)
+        else { throw Failure.unavailable }
+        let profile = "app.potok.native.preview"
+        #else
+        guard Bundle.main.bundleURL.pathExtension != "app" else { throw Failure.unavailable }
+        let node = URL(fileURLWithPath: "/opt/homebrew/bin/node")
+        let script = URL(fileURLWithPath: #filePath).deletingLastPathComponent()
+            .appendingPathComponent("../../../server.mjs").standardizedFileURL
+        let profile = "app.potok.native.accounts"
+        #endif
         let root = try testRoot ?? files.url(for: .applicationSupportDirectory, in: .userDomainMask,
                                              appropriateFor: nil, create: true)
-            .appendingPathComponent("app.potok.native.accounts")
+            .appendingPathComponent(profile)
         if !files.fileExists(atPath: root.path) {
             try files.createDirectory(at: root, withIntermediateDirectories: false,
                                       attributes: [.posixPermissions: 0o700])
         }
-        let script = URL(fileURLWithPath: #filePath).deletingLastPathComponent()
-            .appendingPathComponent("../../../server.mjs").standardizedFileURL
         let output = Pipe()
-        child.executableURL = URL(fileURLWithPath: "/opt/homebrew/bin/node")
+        child.executableURL = node
         child.arguments = [script.path, "--native-accounts", "--native-pipe"]
-        child.environment = ["PORT": String(port), "POTOK_NATIVE_ROOT": root.path]
+        child.environment = ["PATH": "", "PORT": String(port), "POTOK_NATIVE_ROOT": root.path]
         child.currentDirectoryURL = root
         child.standardInput = input
         child.standardOutput = output

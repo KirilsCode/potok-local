@@ -83,7 +83,8 @@ jobs:
           python3 smoke_demo.py "$contents"
       - name: Smoke protected Preview engine only (no distribution)
         run: |
-          bin="$(swift build --arch arm64 --show-bin-path)"
+          swift build -c release --arch arm64 -Xswiftc -DPOTOK_PREVIEW
+          bin="$(swift build -c release --arch arm64 --show-bin-path)"
           app="Potok Preview.app"
           python3 package_demo.py --preview-engine "$bin/Potok" . "$(command -v node)"
           codesign --force --sign - --timestamp=none "$app/Contents/Helpers/node"
@@ -103,6 +104,7 @@ jobs:
           cp ../test/native-session.test.mjs "$smoke/test/"
           ln -s "$contents/Resources/engine/server.mjs" "$smoke/server.mjs"
           cd "$smoke"
+          env -i PATH='' "$contents/MacOS/Potok" --smoke-preview
           env -i PATH='' "$contents/Helpers/node" --test test/native-session.test.mjs
       - uses: actions/upload-artifact@v4
         with:

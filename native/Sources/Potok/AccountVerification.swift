@@ -1,4 +1,4 @@
-#if DEBUG
+#if DEBUG || POTOK_PREVIEW
 import SwiftUI
 import UniformTypeIdentifiers
 

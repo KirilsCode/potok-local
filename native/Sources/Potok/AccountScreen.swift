@@ -1,4 +1,4 @@
-#if DEBUG
+#if DEBUG || POTOK_PREVIEW
 import SwiftUI
 
 @MainActor
@@ -99,11 +99,19 @@ struct AccountScreen: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 16) {
             HStack {
-                Text(ru ? "Аккаунты · профиль разработчика" : "Accounts · developer profile").font(.headline)
+                Text(ru ? "Аккаунты · официальный OAuth" : "Accounts · official OAuth").font(.headline)
                 Spacer()
                 if panel.busy { ProgressView().controlSize(.small) }
+                #if POTOK_PREVIEW
+                if panel.status != nil {
+                    Button(ru ? "Остановить" : "Stop engine") { Task { await panel.stop() } }
+                } else {
+                    Button(ru ? "Запустить" : "Start engine") { Task { await panel.perform(.refresh) } }
+                }
+                #endif
                 Button(ru ? "Обновить" : "Refresh") { Task { await panel.perform(.refresh) } }
                     .keyboardShortcut("r")
+                    .disabled(panel.status == nil && Bundle.main.bundleIdentifier == "app.potok.native.preview")
             }
             if panel.status != nil {
                 row(.spotify, "Spotify")
@@ -116,6 +124,12 @@ struct AccountScreen: View {
                         .sheet(isPresented: $verify) { AccountVerification(api: api, ru: ru) }
                 }
             }
+            #if POTOK_PREVIEW
+            if panel.status == nil {
+                Text(ru ? "Отдельный профиль Preview. Для Spotify Personal требуется Premium."
+                        : "Separate Preview profile. Spotify Personal requires Premium.")
+            }
+            #endif
             switch panel.notice {
             case .browser: Text(ru ? "Завершите вход в браузере и обновите статус." : "Finish in your browser, then refresh.")
             case .denied: Text(ru ? "Доступ запрещён." : "Access denied.")
@@ -129,7 +143,9 @@ struct AccountScreen: View {
         }
         .padding().frame(minWidth: 530, minHeight: 410)
         .disabled(panel.busy)
+        #if !POTOK_PREVIEW
         .task { await panel.perform(.refresh) }
+        #endif
         .onDisappear { Task { await panel.stop() } }
         .alert(ru ? "Отключить аккаунт?" : "Disconnect account?",
                isPresented: Binding(get: { pending != nil }, set: { if !$0 { pending = nil } }),
