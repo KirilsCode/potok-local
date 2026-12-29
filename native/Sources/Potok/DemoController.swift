@@ -10,14 +10,15 @@ final class DemoController: ObservableObject {
     private let timeout: Duration
     private var stopRequested = false
     var canStart: Bool { state != .starting && state != .stopping && !engine.hasChild }
-    var canStop: Bool { state != .starting && state != .stopping && engine.hasChild }
+    @Published private var applying: UUID?
+    var canStop: Bool { applying == nil && state != .starting && state != .stopping && engine.hasChild }
 
     init(engine: DemoEngine, timeout: Duration = .seconds(5)) {
         self.engine = engine
         self.timeout = timeout
     }
 
-    // Isolated checkout only. This controller never submits playlist writes.
+    // Isolated checkout only. Keep ownership across gaps between progress polls.
     static func checkout(port: UInt16 = .random(in: 49152...65535)) -> DemoController {
         let activity = Activity()
         let controller = DemoController(engine: DemoEngine { config in
@@ -38,12 +39,33 @@ final class DemoController: ObservableObject {
         }
         activity.count += 1
         defer { activity.count -= 1 }
-        return try await DemoAPI.send(request)
+        if request.url?.lastPathComponent == "apply" {
+            guard applying == nil, let id = request.url?.deletingLastPathComponent().lastPathComponent,
+                  let uuid = UUID(uuidString: id) else { throw DemoAPI.Failure.invalidDecision }
+            applying = uuid
+            // A closed sheet or lost response must not strand the shutdown guard.
+            Task { [weak self] in
+                while self?.applying == uuid {
+                    try await Task.sleep(for: .seconds(2))
+                    guard let self, self.applying == uuid, self.state == .ready else { return }
+                    let api = try DemoAPI(port: Int(port), transport: self.send)
+                    _ = try? await api.snapshot(uuid)
+                }
+            }
+        }
+        let result = try await DemoAPI.send(request)
+        if let applying, (200...202).contains(result.1),
+           let snapshot = try? JSONDecoder().decode(DemoDraft.self, from: result.0),
+           snapshot.id == applying, snapshot.status != "applying" {
+            self.applying = nil
+        }
+        return result
     }
 
     func start() async {
         guard canStart else { return }
         stopRequested = false
+        applying = nil
         state = .starting
         do {
             if let port {

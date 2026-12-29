@@ -27,6 +27,28 @@ final class DeveloperDemoTests: XCTestCase {
         await model.load(library.selection)
         XCTAssertEqual(model.phase, .ready)
         XCTAssertFalse(try XCTUnwrap(model.draft?.rows).isEmpty)
+        let rows = try XCTUnwrap(model.draft?.rows)
+        let first = try XCTUnwrap(rows[0].match?.id)
+        let second = try XCTUnwrap(rows[2].match?.id)
+        model.openSearch(1)
+        model.query = rows[0].source.title
+        await model.search()
+        await model.decide(1, optionID: first)
+        for index in 3..<rows.count { await model.decide(index, optionID: nil) }
+        XCTAssertEqual(model.draft?.selectedCount, 3)
+        await model.apply()
+        await model.apply()
+        XCTAssertEqual(model.draft?.status, "done")
+        XCTAssertEqual(model.draft?.added, 2)
+        XCTAssertEqual(model.draft?.outcomes, ["added", "duplicate", "added"] +
+                       Array(repeating: "skipped", count: rows.count - 3))
+        XCTAssertFalse(model.canApply)
+        library.selection.swapDirection()
+        await model.load(library.selection)
+        let target = try XCTUnwrap(model.draft?.rows).compactMap { $0.source.id }
+        XCTAssertEqual(target.count, 9)
+        XCTAssertEqual(Array(target.suffix(2)), [first, second])
+        XCTAssertEqual(Set(target).count, target.count)
         owner.stop()
         for _ in 0..<200 where owner.state == .stopping {
             try await Task.sleep(for: .milliseconds(50))

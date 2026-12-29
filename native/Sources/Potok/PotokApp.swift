@@ -131,8 +131,8 @@ private struct PlaylistSelection: View {
             } header: {
                 Text(russian ? "Демо-плейлисты" : "Demo playlists")
             } footer: {
-                Text(russian ? "Демо без подключения к аккаунтам. Плейлисты не изменятся."
-                             : "This demo uses no accounts and leaves playlists unchanged.")
+                Text(russian ? "Демо без подключения к аккаунтам. Меняются только демо-плейлисты."
+                             : "Only demo playlists can change. No accounts are used.")
             }
             Button {
                 library.selection.swapDirection()

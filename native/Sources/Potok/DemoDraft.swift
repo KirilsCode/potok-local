@@ -33,6 +33,22 @@ struct DemoDraft: Codable {
     let rows: [Row]?
     let reviewGeneration: Int
     var review: Review?
+    struct Progress: Codable {
+        let phase: String
+        let done: Int?
+        let total: Int?
+    }
+    var progress: Progress?
+    var added: Int?
+    var outcomes: [String]?
+    var choices: [String: String?]?
+
+    var decisions: [String: String?] { review?.choices ?? choices ?? [:] }
+    var selectedCount: Int {
+        guard let rows else { return 0 }
+        let selected = decisions
+        return rows.indices.filter { (selected[String($0)] ?? rows[$0].match?.id) != nil }.count
+    }
 
     // Keep original array offsets when filtering or sorting repeated recordings.
     func deciding(at index: Int, optionID: String?) throws -> Review {

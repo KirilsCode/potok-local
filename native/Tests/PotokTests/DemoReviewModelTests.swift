@@ -113,4 +113,49 @@ final class DemoReviewModelTests: XCTestCase {
         model.openSearch(0)
         guard case .idle = model.searchState else { return XCTFail() }
     }
+
+    @MainActor
+    func testApplyOnceAndRecoverBySnapshotOnly() async throws {
+        let id = UUID()
+        let track = DemoDraft.Track(id: "x", title: "One", artist: "P", unavailable: false)
+        let row = DemoDraft.Row(source: track, status: "matched", match: track, options: [track], error: nil)
+        var posts = 0
+        var reads = 0
+        let model = DemoReviewModel { request in
+            var snapshot = DemoDraft(id: id, status: "ready", processed: 2, total: 2, error: nil,
+                                     rows: [row, row], reviewGeneration: 0,
+                                     review: .init(generation: 0, sequence: 1, choices: ["1": nil],
+                                                   reviewed: [], bulk: []))
+            if request.url?.path.hasSuffix("/apply") == true {
+                posts += 1
+                XCTAssertEqual(request.url?.query, "demo=1")
+                let payload = try JSONDecoder().decode([String: [String: String?]].self,
+                                                        from: XCTUnwrap(request.httpBody))
+                XCTAssertEqual(payload["choices"], ["1": nil])
+                snapshot = DemoDraft(id: id, status: "applying", processed: 2, total: 2,
+                                     error: nil, rows: nil, reviewGeneration: 1, review: nil)
+                snapshot.progress = .init(phase: "writing", done: 0, total: 1)
+            } else if request.httpMethod == "GET" {
+                reads += 1
+                if reads == 1 { throw URLError(.timedOut) }
+                snapshot = DemoDraft(id: id, status: "done", processed: 2, total: 2,
+                                     error: nil, rows: [row, row], reviewGeneration: 1, review: nil)
+                snapshot.added = 1
+            }
+            return (try JSONEncoder().encode(snapshot), request.httpMethod == "GET" ? 200 : 202)
+        }
+        await model.load(DemoSelection())
+        XCTAssertEqual(model.draft?.selectedCount, 1)
+        let task = Task { await model.apply() }
+        await Task.yield()
+        await model.apply()
+        await task.value
+        XCTAssertEqual(model.phase, .failed)
+        XCTAssertEqual(model.draft?.progress?.total, 1)
+        await model.apply()
+        await model.load(DemoSelection())
+        XCTAssertEqual(model.draft?.added, 1)
+        XCTAssertFalse(model.canApply)
+        XCTAssertEqual(posts, 1)
+    }
 }

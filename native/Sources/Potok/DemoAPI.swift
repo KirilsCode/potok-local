@@ -72,6 +72,15 @@ struct DemoAPI {
                                  body: JSONEncoder().encode(Search(index: index, query: text)))
     }
 
+    func apply(_ draft: DemoDraft) async throws -> DemoDraft {
+        guard draft.status == "ready", draft.selectedCount > 0 else { throw Failure.invalidDecision }
+        let body = try JSONEncoder().encode(["choices": draft.decisions])
+        let result: DemoDraft = try await request("drafts/\(draft.id.uuidString.lowercased())/apply?",
+                                                 body: body, expected: 202)
+        guard result.id == draft.id else { throw Failure.invalidResponse }
+        return result
+    }
+
     private struct Receipt: Decodable { let sequence: Int }
 
     func decide(_ draft: DemoDraft, at index: Int, optionID: String?) async throws -> DemoDraft.Review {

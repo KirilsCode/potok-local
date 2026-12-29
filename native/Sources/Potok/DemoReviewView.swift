@@ -7,6 +7,11 @@ struct DemoReviewView: View {
     let selection: DemoSelection
     let russian: Bool
 
+    @State private var confirming = false
+    private var locked: Bool {
+        model.phase == .saving || model.phase == .searching || model.phase == .applying
+    }
+
     var body: some View {
         VStack(alignment: .leading, spacing: 12) {
             HStack {
@@ -14,29 +19,15 @@ struct DemoReviewView: View {
                 Spacer()
                 Button(russian ? "Обновить" : "Refresh") { Task { await model.load(selection) } }
                     .keyboardShortcut("r")
-                    .disabled(model.phase == .loading || model.phase == .saving || model.phase == .searching)
+                    .disabled(model.phase == .loading || locked)
             }
-            switch model.phase {
-            case .loading:
-                ProgressView(russian ? "Сопоставление…" : "Matching…")
-            case .searching:
-                ProgressView(russian ? "Поиск…" : "Searching…")
-            case .saving:
-                ProgressView(russian ? "Сохранение…" : "Saving…")
-            case .failed:
-                Text(russian ? "Не удалось загрузить или сохранить решения. Нажмите «Обновить»."
-                             : "Could not load or save decisions. Refresh to retry.")
-            case .conflict:
-                Text(russian ? "Черновик изменился. Данные обновлены. Повторите выбор."
-                             : "Draft changed. Latest decisions loaded. Choose again.")
-            case .ready:
-                if model.draft?.error != nil {
-                    Text(russian ? "Проверка завершилась с ошибкой." : "Review encountered an error.")
-                } else if model.draft?.rows?.isEmpty == true {
-                    Text(russian ? "Нет треков" : "No tracks")
-                }
+            if model.submitted {
+                transferStatus
+            } else {
+                reviewStatus
             }
             let rows = model.draft?.rows ?? []
+
             if let index = model.searchIndex, rows.indices.contains(index) {
                 searchPanel(index, row: rows[index])
             }
@@ -45,18 +36,77 @@ struct DemoReviewView: View {
             }
             .listStyle(.inset)
             HStack {
-                Text(russian ? "Демо · Плейлисты не изменятся" : "Demo · Playlists stay unchanged")
+                Text(russian ? "Только демо" : "Demo only")
                     .foregroundStyle(.secondary)
                 Spacer()
+                if !model.submitted {
+                    Button(russian ? "Перенести…" : "Transfer…") { confirming = true }
+                        .disabled(!model.canApply)
+                }
                 Button(russian ? "Закрыть" : "Close") { dismiss() }
                     .keyboardShortcut(.cancelAction)
-                    .disabled(model.phase == .saving || model.phase == .searching)
+                    .disabled(locked)
             }
         }
         .padding()
         .frame(width: 560, height: 410)
-        .interactiveDismissDisabled(model.phase == .saving || model.phase == .searching)
+        .interactiveDismissDisabled(locked)
+        .alert(russian ? "Изменить демо-плейлист?" : "Update the demo playlist?", isPresented: $confirming) {
+            Button(russian ? "Отмена" : "Cancel", role: .cancel) {}
+            Button(russian ? "Перенести" : "Transfer") { Task { await model.apply() } }
+        } message: {
+            let count = model.draft?.selectedCount ?? 0
+            Text(russian ? "Выбрано позиций: \(count). Повторы не добавятся."
+                         : "Selected positions: \(count). Duplicates will be skipped.")
+        }
         .task { await model.load(selection) }
+    }
+
+    @ViewBuilder
+    private var reviewStatus: some View {
+        switch model.phase {
+        case .applying: EmptyView()
+        case .loading:
+            ProgressView(russian ? "Сопоставление…" : "Matching…")
+        case .searching:
+            ProgressView(russian ? "Поиск…" : "Searching…")
+        case .saving:
+            ProgressView(russian ? "Сохранение…" : "Saving…")
+        case .failed:
+            Text(russian ? "Не удалось загрузить или сохранить решения. Нажмите «Обновить»."
+                         : "Could not load or save decisions. Refresh to retry.")
+        case .conflict:
+            Text(russian ? "Черновик изменился. Данные обновлены. Повторите выбор."
+                         : "Draft changed. Latest decisions loaded. Choose again.")
+        case .ready:
+            if model.draft?.error != nil {
+                Text(russian ? "Проверка завершилась с ошибкой." : "Review encountered an error.")
+            } else if model.draft?.rows?.isEmpty == true {
+                Text(russian ? "Нет треков" : "No tracks")
+            }
+        }
+    }
+
+    @ViewBuilder
+    private var transferStatus: some View {
+        if model.phase == .failed || model.phase == .conflict {
+            Text(russian ? "Перенос не подтверждён. Обновите состояние."
+                         : "Transfer not confirmed. Refresh the status.")
+        } else if model.phase == .ready {
+            Text(model.draft?.status == "done" && model.draft?.error == nil
+                 ? (russian ? "Перенос завершён" : "Transfer complete")
+                 : (russian ? "Перенос не завершён" : "Transfer incomplete"))
+        } else if let progress = model.draft?.progress, model.draft?.status == "applying",
+                  let total = progress.total, let done = progress.done, total > 0, (0...total).contains(done) {
+            let writing = progress.phase == "writing"
+            let label = writing ? (russian ? "Запись" : "Writing") : (russian ? "Проверка" : "Checking")
+            ProgressView("\(label) · \(done) / \(total)", value: Double(done), total: Double(total))
+        } else {
+            ProgressView(russian ? "Перенос…" : "Transferring…")
+        }
+        if let added = model.draft?.added {
+            Text(russian ? "Добавлено: \(added)" : "Added: \(added)")
+        }
     }
 
     @FocusState private var searchFocused: Bool
@@ -112,7 +162,7 @@ struct DemoReviewView: View {
 
     private func reviewRow(_ row: DemoDraft.Row, index: Int) -> some View {
         let title = "\(index + 1). \(label(row.source))"
-        let choices = model.draft?.review?.choices ?? [:]
+        let choices = model.draft?.decisions ?? [:]
         let options = row.options.filter { $0.id != nil && $0.unavailable != true }
         return HStack {
             VStack(alignment: .leading, spacing: 3) {
