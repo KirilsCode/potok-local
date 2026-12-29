@@ -11,6 +11,7 @@ parser = argparse.ArgumentParser(description=__doc__)
 parser.add_argument("binary", type=Path)
 parser.add_argument("output_dir", type=Path)
 parser.add_argument("node", type=Path, help="setup-node arm64 bin/node")
+parser.add_argument("--preview-engine", action="store_true", help="CI only: include protected account engine")
 args = parser.parse_args()
 
 # SwiftPM --arch arm64 produces a thin, little-endian Mach-O executable.
@@ -24,7 +25,8 @@ version = json.loads(manifest.read_text(encoding="utf-8"))["version"]
 if not re.fullmatch(r"[0-9]+\.[0-9]+\.[0-9]+", version):
     parser.error("Expected a numeric major.minor.patch version")
 
-app = args.output_dir / "Potok Demo.app"
+variant = "Preview" if args.preview_engine else "Demo"
+app = args.output_dir / f"Potok {variant}.app"
 app.mkdir(parents=True, exist_ok=False)
 contents = app / "Contents"
 executable = contents / "MacOS" / "Potok"
@@ -34,8 +36,8 @@ executable.chmod(0o755)
 with (contents / "Info.plist").open("wb") as output:
     plistlib.dump({
         "CFBundleInfoDictionaryVersion": "6.0",
-        "CFBundleIdentifier": "app.potok.native.demo",
-        "CFBundleName": "Potok Demo",
+        "CFBundleIdentifier": f"app.potok.native.{variant.lower()}",
+        "CFBundleName": f"Potok {variant}",
         "CFBundleExecutable": executable.name,
         "CFBundlePackageType": "APPL",
         "CFBundleShortVersionString": version,
@@ -55,8 +57,11 @@ shutil.copyfile(args.node.parent.parent / "LICENSE", engine / "NODE-LICENSE.txt"
 root = manifest.parent
 shutil.copyfile(root / "server.mjs", engine / "server.mjs")
 # Static imports of server.mjs, including shared provider definitions.
-for module in ("apple-music checkpoints demo draft-review operations parser-apple parser-spotify "
+modules = ("apple-music checkpoints demo draft-review operations parser-apple parser-spotify "
                "parser-youtube potok-engine providers recovery spotify-browser spotify-search "
-               "track-model tracks write-checkpoint youtube-music youtube-pairing").split():
+               "track-model tracks write-checkpoint youtube-music youtube-pairing").split()
+if args.preview_engine:
+    modules.extend(["native-session", "native-write"])
+for module in modules:
     filename = module + ".mjs"
     shutil.copyfile(root / "lib" / filename, engine / "lib" / filename)

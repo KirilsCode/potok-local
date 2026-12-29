@@ -81,6 +81,29 @@ jobs:
           stat -f "ZIP bytes: %z" Potok-Demo-arm64.zip
           du -sk "$contents/.."
           python3 smoke_demo.py "$contents"
+      - name: Smoke protected Preview engine only (no distribution)
+        run: |
+          bin="$(swift build --arch arm64 --show-bin-path)"
+          app="Potok Preview.app"
+          python3 package_demo.py --preview-engine "$bin/Potok" . "$(command -v node)"
+          codesign --force --sign - --timestamp=none "$app/Contents/Helpers/node"
+          codesign --force --sign - --timestamp=none "$app"
+          zip -qr Potok-Preview-arm64.zip "$app"
+          smoke="$RUNNER_TEMP/preview"
+          unzip -q Potok-Preview-arm64.zip -d "$smoke"
+          codesign --verify --deep --strict "$smoke/$app"
+          contents="$smoke/$app/Contents"
+          test "$(plutil -extract CFBundleIdentifier raw "$contents/Info.plist")" = app.potok.native.preview
+          test "$(lipo -archs "$contents/Helpers/node")" = arm64
+          test "$(lipo -archs "$contents/MacOS/Potok")" = arm64
+          test -s "$contents/Resources/engine/NODE-LICENSE.txt"
+          stat -f "Preview ZIP bytes: %z" Potok-Preview-arm64.zip
+          du -sk "$smoke/$app"
+          mkdir "$smoke/test"
+          cp ../test/native-session.test.mjs "$smoke/test/"
+          ln -s "$contents/Resources/engine/server.mjs" "$smoke/server.mjs"
+          cd "$smoke"
+          env -i PATH='' "$contents/Helpers/node" --test test/native-session.test.mjs
       - uses: actions/upload-artifact@v4
         with:
           name: Potok-Demo-arm64-artifact

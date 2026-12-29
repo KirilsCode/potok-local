@@ -101,7 +101,7 @@ test('native account owner pipe, private profile, loopback and OAuth boundaries'
   function launch(extra = {}, ...flags) {
     const key = randomBytes(32);
     const child = spawn(process.execPath, ['--import', './official-stub.mjs', fileURLToPath(new URL('../server.mjs', import.meta.url)), '--native-accounts', ...flags], {
-      cwd: root, env: { PORT: String(port), POTOK_NATIVE_ROOT: root, ...extra },
+      cwd: root, env: { PATH: '', PORT: String(port), POTOK_NATIVE_ROOT: root, ...extra },
     });
     const closed = once(child, 'close');
     children.push({ child, closed });
