@@ -33,7 +33,11 @@ jobs:
       - name: Verify native account session isolation
         run: node --test ../test/native-session.test.mjs
       - name: Check readiness with a silent sibling
-        run: swift test --arch arm64 --filter DemoProcessTests.testReadinessWhileAnotherChildIsSilent
+        run: |
+          swift test --arch arm64 --filter DemoProcessTests.testReadinessWhileAnotherChildIsSilent
+          for pass in 1 2 3 4; do
+            swift test --arch arm64 --skip-build --filter DemoProcessTests
+          done
       - name: Test native demo with the checkout engine
         env:
           POTOK_TEST_NODE: '1'

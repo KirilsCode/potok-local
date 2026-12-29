@@ -46,14 +46,38 @@ final class DemoProcess: DemoChild {
         process.standardError = errors
         try process.run()
 
-        Task { [weak self] in
-            for try await line in output.fileHandleForReading.bytes.lines {
-                if line == "Поток · \(config.origin)" { self?.readyLine = line }
-            }
+        let expected = "Поток · \(config.origin)"
+        Self.observe(output.fileHandleForReading, matches: { $0 == expected }) { [weak self] in
+            self?.readyLine = expected
         }
-        Task { [weak self] in
-            for try await line in errors.fileHandleForReading.bytes.lines {
-                if line.contains("EADDRINUSE") { self?.portConflict = true }
+        Self.observe(errors.fileHandleForReading, matches: { $0.contains("EADDRINUSE") }) { [weak self] in
+            self?.portConflict = true
+        }
+    }
+
+    // FileHandle.AsyncBytes can stall behind a different silent pipe on macOS.
+    // Give each stream its own reader and keep draining it after the first match.
+    private static func observe(_ handle: FileHandle, matches: @escaping @Sendable (String) -> Bool,
+                                notify: @escaping @MainActor @Sendable () -> Void) {
+        DispatchQueue.global(qos: .utility).async {
+            var line = [UInt8]()
+            var found = false
+            while true {
+                let chunk = handle.availableData
+                if chunk.isEmpty { return }
+                if found { continue }
+                for byte in chunk {
+                    if byte == 10 {
+                        if line.count <= 4096 && matches(String(decoding: line, as: UTF8.self)) {
+                            found = true
+                            Task { @MainActor in notify() }
+                            break
+                        }
+                        line.removeAll(keepingCapacity: true)
+                    } else if line.count <= 4096 {
+                        line.append(byte)
+                    }
+                }
             }
         }
     }
