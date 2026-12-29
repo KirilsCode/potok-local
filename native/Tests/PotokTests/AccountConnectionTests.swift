@@ -98,3 +98,31 @@ extension AccountConnectionTests {
     }
 }
 #endif
+
+#if DEBUG
+extension AccountConnectionTests {
+    @MainActor
+    func testPanelUsesEngineStatusAndRequiresConfiguredService() async throws {
+        var paths: [String] = []
+        let api = try AccountConnection(port: 4317, transport: { request in
+            paths.append(request.url!.path)
+            if request.httpMethod == "POST" { return (Data(#"{"ok":true}"#.utf8), 200) }
+            if paths.count > 3 { return (Data(), 403) }
+            let account = paths.count == 1 ? #"{"name":"Fixture"}"# : "null"
+            let json = #"{"configured":{"spotify":false,"youtube":true},"accounts":{"spotify":null,"youtube":\#(account)},"youtubeApiConnected":false,"spotifyBrowserOnline":false}"#
+            return (Data(json.utf8), 200)
+        }, open: { _ in XCTFail(); return false })
+        let panel = AccountPanel(api: api)
+        await panel.perform(.refresh)
+        XCTAssertEqual(panel.account(.youtube)?.name, "Fixture")
+        await panel.perform(.connect(.spotify))
+        XCTAssertEqual(paths, ["/api/status"])
+        await panel.perform(.disconnect(.youtube))
+        XCTAssertEqual(paths, ["/api/status", "/api/disconnect/youtube", "/api/status"])
+        XCTAssertTrue(panel.canConnect(.youtube))
+        await panel.perform(.refresh)
+        XCTAssertEqual(panel.notice, .denied)
+        XCTAssertNil(panel.status)
+    }
+}
+#endif

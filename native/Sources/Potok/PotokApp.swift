@@ -8,7 +8,10 @@ struct PotokApp: App {
     var body: some Scene {
         Window("Potok", id: "playlists") {
             #if DEBUG
-            if let controller = delegate.checkout {
+            if Bundle.main.bundleURL.pathExtension != "app",
+               ProcessInfo.processInfo.environment["POTOK_NATIVE_ACCOUNTS"] == "1" {
+                AccountScreen()
+            } else if let controller = delegate.checkout {
                 CheckoutSelection(controller: controller)
             } else {
                 PlaylistSelection()
