@@ -951,6 +951,12 @@ async function nativePlaylists(provider, selectedId = null) {
 let preview;
 let retryAt = 0;
 
+function checkPreviewLimit() {
+  if (retryAt > Date.now()) throw Object.assign(new AppError('Retry later', 429), {
+    retryAfter: Math.ceil((retryAt - Date.now()) / 1000),
+  });
+}
+
 function startNativePreview(body) {
   const { source, dest, sourceId, targetId } = body;
   const valid = (provider, id) => typeof id === 'string' && (provider === 'spotify'
@@ -960,15 +966,13 @@ function startNativePreview(body) {
   reject(preview?.draft.status === 'preparing', 'Preview in progress', 409);
   const from = nativeGrant(source);
   const to = nativeGrant(dest);
-  if (retryAt > Date.now()) throw Object.assign(new AppError('Retry later', 429), {
-    retryAfter: Math.ceil((retryAt - Date.now()) / 1000),
-  });
+  checkPreviewLimit();
   const draft = { id: randomUUID(), source, dest, sourceId, targetId, rows: [], added: 0,
     status: 'preparing', expiresAt: Date.now() + draftLifetime };
   const check = () => { from.current(); to.current(); };
-  const job = { draft, check };
+  const job = { draft, check, from, to };
   preview = job;
-  prepareNativePreview(draft, from, to, check).catch(error => {
+  prepareNativePreview(job).catch(error => {
     draft.status = error.partial ? 'partial' : 'failed';
     if (error.partial) {
       if (draft.tracks) {
@@ -986,7 +990,7 @@ function startNativePreview(body) {
   return visibleDraft(draft);
 }
 
-async function prepareNativePreview(draft, from, to, check) {
+async function checkSelection({ draft, from, to, check }) {
   const select = async (grant, id) => {
     const list = (await grant.playlists()).find(item => item.id === id);
     check();
@@ -995,6 +999,43 @@ async function prepareNativePreview(draft, from, to, check) {
   };
   const source = await select(from, draft.sourceId);
   const target = await select(to, draft.targetId);
+  return { source, target };
+}
+
+async function reviewNativePreview(id, body) {
+  const job = preview;
+  reject(!job || job.draft.id !== id, 'Unknown preview', 404);
+  const { draft } = job;
+  const { revision, position, candidateId } = body;
+  const checkRevision = () => {
+    job.check();
+    reject(preview !== job || draft.status !== 'ready' || draft.expiresAt <= Date.now() ||
+      revision !== (draft.review?.sequence ?? 0), 'Refresh preview', 409);
+  };
+  checkRevision();
+  reject(Object.keys(body).length !== 3 || !Number.isSafeInteger(position) ||
+    position < 1 || position > draft.rows.length || !Number.isSafeInteger(revision) ||
+    (candidateId !== null && (typeof candidateId !== 'string' || !candidateId)), 'Invalid decision');
+  checkPreviewLimit();
+  const index = position - 1;
+  const review = validateReview(draft, {
+    generation: draft.reviewGeneration ?? 0, sequence: revision + 1, position: index,
+    choices: { ...draft.review?.choices, [index]: candidateId }, reviewed: [], bulk: [],
+  });
+  // Only ready drafts have stable candidates. Another edit may win during the ownership checks.
+  try { await checkSelection(job); }
+  catch (error) {
+    if (error.retryAfter) retryAt = Date.now() + error.retryAfter * 1000;
+    throw error;
+  }
+  checkRevision();
+  draft.review = review;
+  return { revision: review.sequence };
+}
+
+async function prepareNativePreview(job) {
+  const { draft, from, to, check } = job;
+  const { source, target } = await checkSelection(job);
   draft.name = target.name;
   draft.sourceName = source.name;
   draft.sourceExpected = source.count;
@@ -1191,6 +1232,7 @@ const server = createServer(async (request, response) => {
       preview.check();
       if (preview.failure) throw preview.failure;
       const snapshot = visibleDraft(preview.draft);
+      snapshot.revision = preview.draft.review?.sequence ?? 0;
       snapshot.targetExpected = preview.targetExpected;
       snapshot.targetReceived = preview.targetReceived;
       snapshot.rows?.forEach((row, index) => { row.position = index + 1; });
@@ -1242,6 +1284,7 @@ const server = createServer(async (request, response) => {
       reject(request.headers.origin && request.headers.origin !== origin || request.headers['sec-fetch-site'] === 'cross-site', 'Запрос с другого сайта заблокирован.', 403);
       const body = await readJson(request);
       if (native && path === '/api/preview') return json(startNativePreview(body), 202);
+      if (native && path.startsWith('/api/preview/')) return json(await reviewNativePreview(path.split('/')[3], body));
       const [, , section, id, action] = path.split('/');
       if (section === 'diagnostics' && !id) {
         const checks = {};

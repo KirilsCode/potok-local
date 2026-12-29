@@ -26,14 +26,16 @@ test('native account owner pipe, private profile, loopback and OAuth boundaries'
   });
   const origin = 'http://127.0.0.1:' + port;
   await writeFile(join(root, 'official-stub.mjs'), `
+    import { existsSync } from 'node:fs';
     globalThis.fetch = async (url, options) => {
       const path = new URL(url);
       if (options.method !== 'GET') throw Error('Unexpected write');
       if (path.origin === 'https://api.spotify.com' && ['Bearer fixture', 'Bearer free'].includes(options.headers.Authorization)) {
-        if (path.pathname === '/v1/me') return Response.json({ id: 'synthetic', product: options.headers.Authorization === 'Bearer fixture' ? 'premium' : undefined });
+        if (path.pathname === '/v1/me') return Response.json({ id: existsSync('changed') ? 'other' : 'synthetic', product: options.headers.Authorization === 'Bearer fixture' ? 'premium' : undefined });
         if (path.pathname === '/v1/playlists/' + 'A'.repeat(22) + '/items') {
           const item = { id: 'track', type: 'track', name: 'Fixture', artists: [{ name: 'Artist' }], duration_ms: 180000 };
-          return Response.json({ items: [{ item }, { item: null }, { item }] });
+          const middle = process.env.TEST_PREVIEW ? { ...item, id: 'different', name: 'Second' } : null;
+          return Response.json({ items: [{ item }, { item: middle }, { item }] });
         }
         if (path.pathname === '/v1/me/playlists') return Response.json({ items: [
           { id: 'A'.repeat(22), name: 'Fixture', owner: { id: 'synthetic' }, items: { total: 3 } },
@@ -44,15 +46,17 @@ test('native account owner pipe, private profile, loopback and OAuth boundaries'
         const page = items => Response.json({ items });
         switch (path.pathname) {
           case '/youtube/v3/channels': return page([{ id: 'synthetic', snippet: { title: 'Owner' } }]);
-          case '/youtube/v3/playlists': return page(['PL_ok', 'PL_limit', 'PL_short'].map(id =>
+          case '/youtube/v3/playlists': return existsSync('revoked') ? page([]) : page(['PL_ok', 'PL_limit', 'PL_short'].map(id =>
             ({ id, snippet: { title: id }, contentDetails: { itemCount: id === 'PL_short' ? 2 : 0 } })));
           case '/youtube/v3/playlistItems':
             if (path.searchParams.get('playlistId') === 'PL_limit')
               return Response.json({}, { status: 429, headers: { 'Retry-After': '60' } });
             return page(path.searchParams.get('playlistId') === 'PL_short' ? [{ snippet: { title: 'Unavailable' } }] : []);
-          case '/youtube/v3/search': return page([{ id: { videoId: 'abcdefghijk' } }]);
-          case '/youtube/v3/videos': return page([{ id: 'abcdefghijk', contentDetails: { duration: 'PT3M' },
-            snippet: { categoryId: '10', title: 'Fixture', channelTitle: 'Artist' } }]);
+          case '/youtube/v3/search': return page([{ id: {
+            videoId: path.searchParams.get('q').startsWith('Second') ? 'secondvideo' : 'abcdefghijk'
+          } }]);
+          case '/youtube/v3/videos': return page([{ id: path.searchParams.get('id'), contentDetails: { duration: 'PT3M' },
+            snippet: { categoryId: '10', title: path.searchParams.get('id') === 'secondvideo' ? 'Second' : 'Fixture', channelTitle: 'Artist' } }]);
         }
       }
       if (path.href.startsWith('https://www.googleapis.com/youtube/v3/channels?'))
@@ -170,6 +174,8 @@ test('native account owner pipe, private profile, loopback and OAuth boundaries'
   assert.equal(partial.data.sourceReceived, 3);
   assert.equal(partial.data.targetExpected, 2);
   assert.equal(partial.data.targetReceived, 1);
+  assert.equal((await call(previewPath + '/' + partial.data.id + '/review', previewOwner.auth,
+    { position: 1, revision: 0, candidateId: null })).status, 409);
   async function pipeCommand(command, expected) {
     previewOwner.child.stdin.write(command + '\n');
     let line = '';
@@ -184,9 +190,35 @@ test('native account owner pipe, private profile, loopback and OAuth boundaries'
   assert.equal(data.status, 'ready');
   assert.deepEqual(await pipeCommand(previewPath + '/' + id, 200), data);
   assert.deepEqual(data.rows.map(row => [row.position, row.source.id, row.status]),
-    [[1, 'track', 'matched'], [2, null, 'unavailable'], [3, 'track', 'matched']]);
+    [[1, 'track', 'matched'], [2, 'different', 'matched'], [3, 'track', 'matched']]);
+  const reviewPath = previewPath + '/' + id + '/review';
+  const decide = (body, auth = previewOwner.auth) => call(reviewPath, auth, body);
+  const choice = { revision: data.revision, position: 1, candidateId: 'abcdefghijk' };
+  assert.equal(data.revision, 0);
+  assert.equal((await decide(choice, next.auth)).status, 403);
+  assert.equal((await decide({ ...choice, position: 0 })).status, 400);
+  assert.equal((await decide({ ...choice, position: 2 })).status, 409);
+  assert.equal((await decide({ ...choice, targetId: 'PL_other' })).status, 400);
+  for (const flag of ['changed', 'revoked']) {
+    await writeFile(join(root, flag), '');
+    assert.equal((await decide(choice)).status, 403);
+    await unlink(join(root, flag));
+  }
+  assert.deepEqual(await pipeCommand(reviewPath + '	' + JSON.stringify(choice), 200), { revision: 1 });
+  const skip = { revision: 1, position: 3, candidateId: null };
+  assert.equal((await decide({ ...skip, revision: 0 })).status, 409);
+  const refreshed = (await poll(id)).data;
+  assert.equal(refreshed.revision, 1);
+  assert.deepEqual(refreshed.review.choices, { 0: 'abcdefghijk' });
+  const race = await Promise.all([decide(skip), decide(skip)]);
+  assert.deepEqual(race.map(r => r.status).sort(), [200, 409]);
+  const edited = (await poll(id)).data;
+  assert.equal(edited.revision, 2);
+  assert.deepEqual(edited.review.choices, { 0: 'abcdefghijk', 2: null });
+  assert.deepEqual(edited.rows, data.rows);
   assert.equal((await call('/api/drafts/' + id + '/apply', previewOwner.auth, true)).status, 403);
   const limit = await poll(await start({ ...selection, targetId: 'PL_limit' }));
+  assert.equal((await decide(choice)).status, 404);
   assert.equal(limit.response.status, 429);
   assert.equal(limit.response.headers.get('retry-after'), '60');
   assert.equal(limit.data.retryAfter, 60);
