@@ -327,16 +327,27 @@ private struct ChromePairing: View {
     @State private var failed = false
 
     private func imported(_ list: AccountProcess.ChromePlaylist) -> some View {
+        let canAppend = list.partial && (1...10000).contains(list.total) && list.tracks.count < list.total
         let total = list.total > 0 ? String(list.total) : "?"
         return VStack(alignment: .leading) {
             Text(list.name.isEmpty ? list.id : list.name).font(.headline).lineLimit(1)
-            Text("\(list.tracks.count) / \(total)")
+            HStack {
+                Text("\(list.tracks.count) / \(total)").monospacedDigit()
+                if canAppend {
+                    Button(ru ? "Добавить видимые строки…" : "Add visible rows…") {
+                        Task { await update(.appendRows) }
+                    }
+                }
+            }
             if let id = list.importId, let api = panel.api {
                 ImportTarget(api: api, status: panel.status, ru: ru, source: "chrome", id: id, partial: list.partial)
             }
-            if list.partial {
-                Text(ru ? "Неполный список или метаданные. Для полного импорта используйте CSV."
-                        : "Partial list or metadata. Use CSV for a full import.")
+            if canAppend {
+                Text(ru ? "Для записи нужны все позиции. Прокрутите тот же плейлист без смены сортировки и добавьте строки."
+                        : "All positions required. Scroll the same playlist without changing sort order and add rows.")
+            } else if list.partial {
+                Text(ru ? "Полнота не подтверждена. Запись заблокирована. Используйте CSV."
+                        : "Coverage unverified. Writing blocked. Use CSV.")
             }
             List(list.tracks, id: \.position) { track in
                 VStack(alignment: .leading) {
@@ -349,7 +360,7 @@ private struct ChromePairing: View {
                         if track.unavailable { Text(ru ? "Недоступно" : "Unavailable") }
                     }.font(.caption).foregroundStyle(.secondary)
                 }
-            }.frame(height: 180)
+            }.frame(height: 140)
         }
     }
 
@@ -370,10 +381,15 @@ private struct ChromePairing: View {
                 Text(ru ? "Не удалось проверить связь." : "Unable to check link.")
             } else if let id = link?.linked {
                 Text((ru ? "Связано: " : "Linked: ") + id)
-                Button(ru ? "Импорт из активной вкладки Spotify…" : "Import from active Spotify tab…") {
-                    Task { await update(.importRows) }
+                if link?.playlist == nil {
+                    Button(ru ? "Импорт из активной вкладки Spotify…" : "Import from active Spotify tab…") {
+                        Task { await update(.importRows) }
+                    }
                 }
-                if link?.issue == "timeout" {
+                if link?.issue == "conflict" {
+                    Text(ru ? "Плейлист или позиции изменились. Строки не добавлены."
+                            : "Playlist or positions changed. No rows added.")
+                } else if link?.issue == "timeout" {
                     Text(ru ? "Код истёк. Повторите импорт или выберите CSV." : "Code expired. Retry or choose CSV.")
                 } else if link?.issue != nil {
                     Text(ru ? "Строки недоступны. Закройте окно и выберите импорт CSV."
@@ -396,6 +412,9 @@ private struct ChromePairing: View {
                 }
             }
             HStack {
+                if link?.playlist != nil || link?.code?.hasPrefix("snapshot:") == true {
+                    Button(ru ? "Сбросить импорт" : "Clear import") { Task { await update(.cancelImport) } }
+                }
                 if link?.linked != nil || link?.code != nil {
                     Button(ru ? "Отключить" : "Disconnect") { Task { await update(.disconnect) } }
                 }

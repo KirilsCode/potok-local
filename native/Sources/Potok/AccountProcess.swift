@@ -163,12 +163,14 @@ final class AccountProcess {
         return id
     }
 
-    enum ChromeAction { case status, start(String), importRows, disconnect }
+    enum ChromeAction { case status, start(String), importRows, appendRows, cancelImport, disconnect }
 
     func chrome(_ action: ChromeAction) async throws -> ChromeLink {
         let command: String
         switch action {
         case .status: command = "chrome/status"
+        case .appendRows: command = "chrome/append"
+        case .cancelImport: command = "chrome/cancel"
         case .importRows: command = "chrome/import"
         case .disconnect: command = "chrome/disconnect"
         case .start(let id):

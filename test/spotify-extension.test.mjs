@@ -329,7 +329,15 @@ test('Preview popup confirms the local challenge and imports metadata, independe
   assert.equal(tracks[1].unavailable, true);
   assert.equal(tracks[2].duration, 123000);
   assert.equal((await send(code)).ok, false);
-  const cancelled = request();
+  const append = () => link.command('append', undefined, origin);
+  const late = append();
+  now = late.until;
+  assert.equal((await send(late.code)).ok, false);
+  assert.equal(link.command('status').playlist.tracks.length, 3);
+  page.rows = [2, 3].map(position => ({ ...track, position }));
+  assert.equal((await send(append().code)).ok, true);
+  assert.deepEqual(link.command('status').playlist.tracks.map(t => t.position), [2, 3, 4, 5]);
+  const cancelled = append();
   link.command('disconnect');
   assert.equal((await send(cancelled.code)).ok, false);
   assert.equal(request().issue, 'unlinked');

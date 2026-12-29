@@ -317,6 +317,49 @@ test('native account owner pipe, private profile, loopback and OAuth boundaries'
   const chromeDraft = await checkImport('chrome', imported.importId, [1, 2]);
   assert.deepEqual(await pipeCommand('chrome/disconnect', 200), {});
   await pipeCommand(chromeDraft, 409);
+  const again = await pipeCommand('chrome/start\t' + extension, 200);
+  assert.equal((await hello(extension, again.code.split('#')[1])).status, 200);
+  // Each visible page requires a fresh code. One bad row rejects the entire page.
+  const page = (first, last) => Array.from({ length: last - first + 1 }, (_, i) => ({
+    ...entry, position: first + i, unavailable: first + i === 501,
+  }));
+  const sendPage = async (rows, overrides = {}, status = 200, action = 'append') => {
+    const code = await pipeCommand('chrome/' + action, 200);
+    const data = { id: 'P'.repeat(22), name: 'Stub', total: 632, rows, ...overrides };
+    assert.equal((await upload(extension, seal(code, data))).status, status);
+    return (await pipeCommand('chrome/status', 200)).playlist;
+  };
+  const tail = await sendPage(page(401, 632), {}, 200, 'import');
+  assert.equal(tail.partial, true);
+  for (const change of [{ id: 'X'.repeat(22) }, { total: 631 }, { name: 'Changed' }])
+    assert.equal((await sendPage(page(1, 2), change, 409)).importId, tail.importId);
+  for (const invalid of [[...page(1, 2), ...page(2, 2)], page(633, 633),
+    [...page(1, 2), { ...entry, position: 401, title: 'Changed' }]])
+    assert.equal((await sendPage(invalid, {}, 409)).tracks.length, 232);
+  assert.equal((await sendPage(page(0, 1))).importId, tail.importId);
+  assert.equal((await pipeCommand('chrome/status', 200)).issue, 'unavailable');
+  const gap = await sendPage(page(1, 399));
+  assert.equal(gap.partial, true);
+  assert.equal(gap.tracks.length, 631);
+  const complete = await sendPage(page(399, 402));
+  assert.equal(complete.partial, false);
+  assert.deepEqual(complete.tracks.map(t => t.position), page(1, 632).map(t => t.position));
+  assert.ok(complete.tracks.every(t => t.id === entry.id));
+  assert.equal(complete.tracks[500].unavailable, true);
+  const chromeId = await start({ source: 'chrome', sourceId: complete.importId, dest: 'youtube', targetId: 'PL_ok' });
+  const { data: review } = await poll(chromeId);
+  assert.equal(review.status, 'ready');
+  assert.equal(review.sourceExpected, 632);
+  assert.equal(review.sourceUnavailable, 1);
+  assert.deepEqual(review.rows.map(r => r.originalPosition), complete.tracks.map(t => t.position));
+  await sendPage(page(1, 2), {}, 200, 'import');
+  const cancelled = await pipeCommand('chrome/append', 200);
+  assert.deepEqual(await pipeCommand('chrome/cancel', 200), { linked: extension });
+  assert.equal((await upload(extension, seal(cancelled, { error: true }))).status, 403);
+  const unknown = await sendPage(page(1, 2), { total: 0 }, 200, 'import');
+  assert.equal(unknown.partial, true);
+  assert.equal((await pipeCommand('chrome/append', 200)).issue, 'unavailable');
+  assert.deepEqual(await pipeCommand('chrome/disconnect', 200), {});
   assert.equal((await hello(extension, challenge)).status, 403);
   await pipeCommand('chrome/start\t' + extension, 200);
   const csv = (text, count) => 'csv\t' + (count ? count + ':' : '') + Buffer.from(text).toString('base64');
