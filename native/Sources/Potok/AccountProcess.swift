@@ -154,6 +154,7 @@ final class AccountProcess {
         struct Row: Decodable {
             let row, position: Int
             let title, artist, status: String
+            let spotifyID, youtubeID: String?
             let candidate: ChromePlaylist.Track?
         }
         let source, sourceId, name, targetId: String

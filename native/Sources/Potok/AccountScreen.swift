@@ -343,6 +343,9 @@ private struct ChromePairing: View {
                 ImportTarget(api: api, status: panel.status, ru: ru, source: "chrome", id: id, partial: list.partial)
             }
             if youtube {
+                ManualSpotifyButton(ru: ru, items: list.tracks.map {
+                    .init(id: $0.position, title: $0.title, artist: $0.artist, spotifyID: nil, youtubeID: $0.id, unavailable: $0.unavailable)
+                })
                 Text(ru ? "Источник YouTube Music · Отображённые строки"
                         : "YouTube Music source · Displayed rows")
             } else if canAppend {
@@ -377,6 +380,11 @@ private struct ChromePairing: View {
             if data.sourcePartial || data.partial {
                 Text(ru ? "Неполные данные" : "Incomplete coverage").bold()
             }
+            ManualSpotifyButton(ru: ru, items: data.rows.map {
+                .init(id: $0.row, title: $0.title, artist: $0.artist, spotifyID: $0.spotifyID,
+                      youtubeID: $0.youtubeID, unavailable: $0.status == "unavailable",
+                      candidateID: $0.candidate?.id, present: $0.status == "present")
+            }, targetID: data.targetId)
             List(data.rows, id: \.row) { row in
                 VStack(alignment: .leading) {
                     Text("\(row.position). \(row.title) — \(row.artist)")
@@ -541,7 +549,15 @@ private struct CSVImport: View {
             if failed {
                 Text(ru ? "Проверьте файл, заголовки CSV и запуск движка." : "Check the file, CSV headers and engine startup.")
             }
-            Text(ru ? "Позиций: \(rows.count)" : "Rows: \(rows.count)")
+            HStack {
+                Text(ru ? "Позиций: \(rows.count)" : "Rows: \(rows.count)")
+                if !rows.isEmpty {
+                    ManualSpotifyButton(ru: ru, items: rows.map {
+                        .init(id: $0.row - 1, title: $0.title, artist: $0.artist, spotifyID: $0.ids["spotify"],
+                              youtubeID: $0.ids["youtube"], unavailable: $0.unavailable)
+                    })
+                }
+            }
             if let id = rows.first?.importId, let api = panel.api {
                 let partial = rows.first?.partial != false
                 if partial {

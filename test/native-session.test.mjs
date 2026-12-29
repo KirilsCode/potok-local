@@ -375,6 +375,8 @@ test('native account owner pipe, private profile, loopback and OAuth boundaries'
   assert.equal(compared.playlist, undefined);
   assert.equal(compared.comparison.targetId, target.id);
   assert.equal(compared.comparison.partial, true);
+  assert.equal(compared.comparison.rows[0].youtubeID, yt.id);
+  assert.equal(compared.comparison.rows[0].spotifyID, undefined);
   assert.deepEqual(compared.comparison.rows.map(r => [r.position, r.status, r.candidate?.position]),
     [[1, 'candidate', 3], [2, 'unknown', undefined], [3, 'candidate', 3], [4, 'unavailable', undefined]]);
   const change = await targetCode(source);
@@ -388,7 +390,9 @@ test('native account owner pipe, private profile, loopback and OAuth boundaries'
   const [csvInput] = await pipeCommand(fileInput, 200);
   const csvKey = await targetCode(csvInput.importId);
   assert.equal((await upload(extension, seal(csvKey, target))).status, 200);
-  assert.equal((await pipeCommand('chrome/status', 200)).comparison.rows[0].status, 'present');
+  const exactRow = (await pipeCommand('chrome/status', 200)).comparison.rows[0];
+  assert.equal(exactRow.status, 'present');
+  assert.equal(exactRow.spotifyID, entry.id);
   const oldKey = await targetCode(csvInput.importId);
   await pipeCommand(fileInput, 200);
   assert.equal((await upload(extension, seal(oldKey, target))).status, 403);
