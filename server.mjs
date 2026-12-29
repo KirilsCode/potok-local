@@ -1006,7 +1006,7 @@ function submitNativePreview(id, body) {
   const job = preview;
   reject(!job || job.draft.id !== id, 'Unknown preview', 404);
   const { draft } = job;
-  reject(draft.dest !== 'youtube', 'Unsupported native target', 403);
+  reject(!['spotify', 'youtube'].includes(draft.dest) || draft.source !== other(draft.dest), 'Unsupported native target', 403);
   checkPreviewLimit();
   native.bindNativeWrite(job, body, () => {
     job.check();

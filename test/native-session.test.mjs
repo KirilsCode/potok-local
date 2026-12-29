@@ -31,6 +31,21 @@ test('native account owner pipe, private profile, loopback and OAuth boundaries'
     const accepted = () => existsSync('accepted') ? JSON.parse(readFileSync('accepted')) : [];
     globalThis.fetch = async (url, options) => {
       const path = new URL(url);
+      if (process.env.TEST_APPLY === 'reverse' && path.origin === 'https://api.spotify.com') {
+        const target = 'A'.repeat(22);
+        const track = { id: 'C'.repeat(22), type: 'track', name: 'Fixture', artists: [{ name: 'Artist' }], duration_ms: 180000 };
+        const sent = readFileSync('sent', 'utf8');
+        if (path.pathname === '/v1/search') return Response.json({ tracks: { items: [track] } });
+        if (path.pathname === '/v1/me/playlists') return Response.json({ items: [
+          { id: target, name: 'Destination', owner: { id: 'synthetic' }, items: { total: sent ? 1 : 0 } }
+        ] });
+        if (path.pathname === '/v1/playlists/' + target + '/items') {
+          if (options.method === 'GET') return Response.json({ items: sent ? [{ item: track }] : [] });
+          if (options.method !== 'POST') throw Error('Unexpected method');
+          appendFileSync('sent', JSON.parse(options.body).uris.join(','));
+          throw Error('Lost reply');
+        }
+      }
       if (process.env.TEST_APPLY && options.method === 'POST' &&
           path.origin + path.pathname === 'https://www.googleapis.com/youtube/v3/playlistItems') {
         const { playlistId, resourceId } = JSON.parse(options.body).snippet;
@@ -375,6 +390,33 @@ test('native account owner pipe, private profile, loopback and OAuth boundaries'
     previewOwner.child.stdin.end();
     await previewOwner.closed;
   }
+  // Reuse the actual Personal grant request and exercise the owner pipe in reverse.
+  const targetId = selection.sourceId;
+  const reverseSelection = { source: 'youtube', sourceId: 'PL_ok', dest: 'spotify', targetId };
+  await writeFile(join(root, 'accepted'), JSON.stringify(['abcdefghijk']));
+  await writeFile(join(root, 'sent'), '');
+  const spotify = { ...db.accounts.spotify, grantedScope: url.searchParams.get('scope') };
+  await writeFile(file, JSON.stringify({ ...db, accounts: { ...db.accounts, spotify } }));
+  await openPipe('reverse');
+  const reverseId = (await postPipe(previewPath, reverseSelection, 202)).id;
+  const reversePath = previewPath + '/' + reverseId;
+  assert.equal((await poll(reverseId)).data.status, 'ready');
+  await postPipe(reversePath + '/review', { revision: 0, position: 1, candidateId: 'C'.repeat(22) }, 200);
+  const approved = { confirmed: true, targetId, revision: 1 };
+  await postPipe(reversePath + '/preflight', approved, 200);
+  await postPipe(reversePath + '/apply', approved, 202);
+  await until(async () => (await pipeCommand(reversePath, 200)).transfer.status === 'done');
+  await postPipe(reversePath + '/apply', approved, 409);
+  previewOwner.child.stdin.end();
+  await previewOwner.closed;
+  await openPipe('reverse');
+  const verified = await postPipe(reversePath + '/verify', { targetId }, 200);
+  assert.equal(verified.saved.added, 1);
+  assert.deepEqual(verified.missing, []);
+  assert.equal(await readFile(join(root, 'sent'), 'utf8'), 'spotify:track:' + 'C'.repeat(22));
+  previewOwner.child.stdin.end();
+  await previewOwner.closed;
+  await writeFile(file, JSON.stringify(db));
   const reopened = launch();
   await once(reopened.child.stdout, 'data');
   assert.equal((await call(previewPath + '/' + id, reopened.auth)).status, 404);
