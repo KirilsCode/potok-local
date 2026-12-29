@@ -30,6 +30,11 @@ enum PreviewEntry {
         let rows = try await owner.importCSV(csv)
         guard rows.map(\.position) == [7, 3, 7], rows.map(\.title) == ["А", "B", "А"],
               rows[1].unavailable, Set(rows.map(\.id)).count == 3 else { throw AccountProcess.Failure.protocolError }
+        let lines = (1...632).map { "\($0),Fixture,Artist,\($0 == 501 ? 1 : 0)" }
+        try Data(("position,title,artist,unavailable\n" + lines.joined(separator: "\n")).utf8).write(to: csv)
+        let full = try await owner.importCSV(csv, expected: 632)
+        guard rows[0].partial, full.map(\.position) == Array(1...632), !full[0].partial,
+              full[500].unavailable else { throw AccountProcess.Failure.protocolError }
         print("Local CSV import passed")
         let conflict = AccountProcess(port: port)
         do {

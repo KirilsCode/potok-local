@@ -297,7 +297,7 @@ test('native account owner pipe, private profile, loopback and OAuth boundaries'
     const path = previewPath + '/' + id;
     const { data } = await poll(id);
     assert.equal(data.status, 'ready');
-    assert.equal(data.importPartial, source === 'chrome');
+    assert.equal(data.importPartial, true);
     assert.deepEqual(data.rows.map(row => row.originalPosition), positions);
     assert.deepEqual(data.rows.map(row => row.position), positions.map((_, i) => i + 1));
     assert.ok(data.rows[0].options.some(track => track.id === 'abcdefghijk'));
@@ -311,7 +311,7 @@ test('native account owner pipe, private profile, loopback and OAuth boundaries'
     const current = await pipeCommand(path, 200);
     assert.deepEqual(current.review.choices, { 0: 'secondvideo', [positions.length - 1]: null });
     for (const action of ['preflight', 'apply'])
-      await command(action, { confirmed: true, targetId: 'PL_ok', revision: 2 }, source === 'chrome' ? 403 : 409);
+      await command(action, { confirmed: true, targetId: 'PL_ok', revision: 2 }, 403);
     return path;
   }
   const chromeDraft = await checkImport('chrome', imported.importId, [1, 2]);
@@ -319,10 +319,30 @@ test('native account owner pipe, private profile, loopback and OAuth boundaries'
   await pipeCommand(chromeDraft, 409);
   assert.equal((await hello(extension, challenge)).status, 403);
   await pipeCommand('chrome/start\t' + extension, 200);
-  const csv = text => 'csv\t' + Buffer.from(text).toString('base64');
+  const csv = (text, count) => 'csv\t' + (count ? count + ':' : '') + Buffer.from(text).toString('base64');
+  for (const positions of [[1, 3], [1, 1, 3], [2, 1, 3], [1, 2]]) {
+    const [row] = await pipeCommand(csv('title,position\n' + positions.map(n => 'Fixture,' + n).join('\n'), 3), 200);
+    assert.equal(row.partial, true);
+  }
+  await pipeCommand(csv('title,position\nFixture,0', 1), 400);
+  const ids = Array.from({ length: 632 }, (_, i) => (i % 2 ? 'B' : 'A').repeat(22));
+  const longCSV = 'position,title,artist,spotify_id,unavailable\n' + ids.map((id, i) =>
+    [i + 1, i % 2 ? 'Second' : 'Fixture', 'Artist', id, Number(i === 500)].join(',')).join('\n');
+  const [full] = await pipeCommand(csv(longCSV, 632), 200);
+  assert.equal(full.partial, false);
+  const longId = await start({ source: 'csv', sourceId: full.importId, dest: 'youtube', targetId: 'PL_ok' });
+  const { data: matched } = await poll(longId);
+  assert.equal(matched.status, 'ready');
+  assert.equal(matched.importPartial, false);
+  assert.equal(matched.sourceExpected, 632);
+  assert.equal(matched.sourceUnavailable, 1);
+  assert.deepEqual(matched.rows.map(r => r.originalPosition), ids.map((_, i) => i + 1));
+  assert.deepEqual(matched.rows.map(r => r.source.ids.spotify), ids);
+  assert.ok(matched.rows.at(-1).options.some(t => t.id === 'secondvideo'));
   const csvRows = await pipeCommand(csv('title,artist,position,unavailable\nА,X,7,0\n"B,C",Y,3,1\nА,X,7,0'), 200);
   assert.deepEqual(csvRows.map(r => [r.row, r.position, r.title, r.unavailable]),
     [[2, 7, 'А', false], [3, 3, 'B,C', true], [4, 7, 'А', false]]);
+  await pipeCommand(previewPath + '/' + longId, 409);
   const csvDraft = await checkImport('csv', csvRows[0].importId, [7, 3, 7]);
   await pipeCommand(csv('title\n"broken'), 400);
   await pipeCommand(csvDraft, 409);
@@ -416,7 +436,7 @@ test('native account owner pipe, private profile, loopback and OAuth boundaries'
     await writeFile(join(root, 'sent'), '');
     let input = selection;
     if (mode.startsWith('csv')) {
-      const [first] = await pipeCommand(csv('position,title,artist\n7,Fixture,Artist\n3,Second,Artist\n7,Fixture,Artist'), 200);
+      const [first] = await pipeCommand(csv('position,title,artist\n1,Fixture,Artist\n2,Second,Artist\n3,Fixture,Artist', 3), 200);
       input = { ...selection, source: 'csv', sourceId: first.importId };
     } else if (mode === 'chrome') {
       const code = await pipeCommand('chrome/start\t' + extension, 200);
@@ -525,7 +545,7 @@ test('native account owner pipe, private profile, loopback and OAuth boundaries'
       assert.deepEqual(result.saved.rows.map(row => row.position), [1, 2, 3]);
       assert.deepEqual(result.saved.rows.map(row => row.candidateId), choices);
       if (local) assert.deepEqual(result.saved.rows.map(row => row.originalPosition),
-        mode === 'chrome' ? [1, 2, 3] : [7, 3, 7]);
+        [1, 2, 3]);
       assert.deepEqual(result.saved.rows.map(row => row.outcome),
         stopped ? ['unverified', 'notSent', 'skipped'] : ['added', 'added', mode === 'chrome' ? 'duplicate' : 'skipped']);
       assert.equal(result.saved.skipped, mode === 'chrome' ? 0 : 1);

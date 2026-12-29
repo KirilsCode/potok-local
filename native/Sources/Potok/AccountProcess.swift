@@ -182,6 +182,7 @@ final class AccountProcess {
 
     struct CSVRow: Decodable, Identifiable {
         let importId: String
+        let partial: Bool
         let row, position: Int
         let title, artist: String
         let ids: [String: String]
@@ -189,7 +190,7 @@ final class AccountProcess {
         var id: Int { row }
     }
 
-    func importCSV(_ file: URL) async throws -> [CSVRow] {
+    func importCSV(_ file: URL, expected: Int? = nil) async throws -> [CSVRow] {
         guard try file.resourceValues(forKeys: [.isRegularFileKey]).isRegularFile == true else {
             throw Failure.unavailable
         }
@@ -198,7 +199,8 @@ final class AccountProcess {
         guard let data = try handle.read(upToCount: 262145), data.count <= 262144 else {
             throw Failure.protocolError
         }
-        let (body, status) = try await exchange(Data("csv\t".utf8) + data.base64EncodedData())
+        let prefix = expected.map { "\($0):" } ?? ""
+        let (body, status) = try await exchange(Data("csv\t\(prefix)".utf8) + data.base64EncodedData())
         guard status == 200 else { throw Failure.protocolError }
         return try JSONDecoder().decode([CSVRow].self, from: body)
     }

@@ -100,13 +100,13 @@ final class AccountPanel: ObservableObject {
         return try await owner.chrome(action)
     }
 
-    func importCSV(_ file: URL) async throws -> [AccountProcess.CSVRow] {
+    func importCSV(_ file: URL, expected: Int?) async throws -> [AccountProcess.CSVRow] {
         guard !busy else { throw AccountProcess.Failure.busy }
         if owner == nil { await perform(.refresh) }
         guard let owner else { throw AccountProcess.Failure.unavailable }
         busy = true
         defer { busy = false }
-        return try await owner.importCSV(file)
+        return try await owner.importCSV(file, expected: expected)
     }
 
     func stop() async {
@@ -444,6 +444,7 @@ private struct CSVImport: View {
     @ObservedObject var panel: AccountPanel
     let ru: Bool
     @Environment(\.dismiss) private var dismiss
+    @State private var count = ""
     @State private var rows: [AccountProcess.CSVRow] = []
     @State private var failed = false
 
@@ -451,6 +452,8 @@ private struct CSVImport: View {
         VStack(alignment: .leading) {
             Text(ru ? "Локальная проверка CSV · UTF-8 до 256 КиБ" : "Local CSV review · UTF-8 up to 256 KiB")
             HStack {
+                TextField(ru ? "Всего в источнике" : "Source track count", text: $count)
+                    .frame(width: 155).onChange(of: count) { _ in rows = [] }
                 Button(ru ? "Выбрать файл…" : "Choose file…") {
                     let picker = NSOpenPanel()
                     picker.allowedContentTypes = [.commaSeparatedText]
@@ -458,10 +461,11 @@ private struct CSVImport: View {
                     failed = false
                     rows = []
                     Task {
-                        do { rows = try await panel.importCSV(file) }
+                        do { rows = try await panel.importCSV(file, expected: Int(count)) }
                         catch { failed = true }
                     }
                 }
+                .disabled(!count.isEmpty && !(1...10000).contains(Int(count) ?? 0))
                 if panel.busy { ProgressView().controlSize(.small) }
                 Spacer()
                 Button(ru ? "Закрыть" : "Close") { dismiss() }.keyboardShortcut(.cancelAction)
@@ -471,7 +475,12 @@ private struct CSVImport: View {
             }
             Text(ru ? "Позиций: \(rows.count)" : "Rows: \(rows.count)")
             if let id = rows.first?.importId, let api = panel.api {
-                ImportTarget(api: api, status: panel.status, ru: ru, source: "csv", id: id, partial: false)
+                let partial = rows.first?.partial != false
+                if partial {
+                    Text(ru ? "Только просмотр. Укажите размер источника и проверьте позиции 1…N и данные строк."
+                            : "Review only. Enter the source count and check positions 1…N and row data.")
+                }
+                ImportTarget(api: api, status: panel.status, ru: ru, source: "csv", id: id, partial: partial)
             }
             List(rows) { track in
                 HStack {
