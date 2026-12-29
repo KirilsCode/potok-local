@@ -4,6 +4,39 @@ import XCTest
 
 final class DemoProcessTests: XCTestCase {
     @MainActor
+    func testReadinessWhileAnotherChildIsSilent() async throws {
+        let silentInput = Pipe()
+        let activeInput = Pipe()
+        let config = DemoLaunch(profile: FileManager.default.temporaryDirectory, port: 4578)
+        let silent = try DemoProcess(config: config, fixtureInput: silentInput) { true }
+        defer {
+            try? silentInput.fileHandleForWriting.close()
+            _ = silent.stopIfIdle()
+        }
+        // Let the first child's readers wait on empty pipes before starting the second.
+        try await Task.sleep(for: .milliseconds(100))
+        let active = try DemoProcess(config: config, fixtureInput: activeInput) { true }
+        defer {
+            try? activeInput.fileHandleForWriting.close()
+            _ = active.stopIfIdle()
+        }
+        let line = "Поток · \(config.origin)"
+        let bytes = Data((line + "\n").utf8)
+        try activeInput.fileHandleForWriting.write(contentsOf: bytes.prefix(1))
+        try await Task.sleep(for: .milliseconds(50))
+        XCTAssertNil(active.readyLine)
+        try activeInput.fileHandleForWriting.write(contentsOf: bytes.dropFirst())
+        let deadline = ContinuousClock.now + .seconds(3)
+        while active.readyLine == nil && ContinuousClock.now < deadline {
+            try await Task.sleep(for: .milliseconds(25))
+        }
+        XCTAssertFalse(active.exited)
+        XCTAssertFalse(silent.exited)
+        XCTAssertNil(silent.readyLine)
+        XCTAssertEqual(active.readyLine, line)
+    }
+
+    @MainActor
     func testFixtureReadinessTimeoutAndIdleStop() async throws {
         for ready in [true, false] {
             let input = Pipe()

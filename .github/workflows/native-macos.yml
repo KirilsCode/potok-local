@@ -32,6 +32,8 @@ jobs:
           package-manager-cache: false
       - name: Verify native account session isolation
         run: node --test ../test/native-session.test.mjs
+      - name: Check readiness with a silent sibling
+        run: swift test --arch arm64 --filter DemoProcessTests.testReadinessWhileAnotherChildIsSilent
       - name: Test native demo with the checkout engine
         env:
           POTOK_TEST_NODE: '1'
