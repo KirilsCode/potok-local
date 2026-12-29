@@ -336,7 +336,11 @@ test('native account owner pipe, private profile, loopback and OAuth boundaries'
     const verify = path + '/verify';
     await postPipe(verify, { targetId:'PL_other' }, 409);
     const result = await postPipe(verify, { targetId:'PL_ok' }, mode === 'limited' ? 429 : 200);
-    if (mode !== 'limited') assert.deepEqual(result.missing, mode === 'stop' ? ['secondvideo'] : []);
+    if (mode !== 'limited') {
+      assert.equal(result.saved.status, mode === 'stop' ? 'unverified' : 'done');
+      assert.equal(result.selected, 2);
+      assert.deepEqual(result.missing, mode === 'stop' ? ['secondvideo'] : []);
+    }
     await postPipe(apply, confirm, 404);
     assert.equal(await sent(), mode === 'stop' ? 'abcdefghijk,' : 'abcdefghijk,secondvideo,');
     previewOwner.child.stdin.end();

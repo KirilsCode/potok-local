@@ -18,6 +18,7 @@ struct AccountPreview: View {
 
     @State private var confirmation: AccountConnection.Confirmation?
     @State private var submitted = false
+    @State private var verifying = false
     @State private var conflict = false
 
     var body: some View {
@@ -45,6 +46,14 @@ struct AccountPreview: View {
                 .disabled(running || loading || submitted)
                 .onChange(of: [sp, yt, String(reverse)]) { _ in draft = nil; failure = nil; conflict = false }
                 if submitted {
+                    if let draft {
+                        Text(draft.id.uuidString + " · " + draft.targetId).font(.caption).textSelection(.enabled)
+                        Button(ru ? "Сверить без записи…" : "Verify without writing…") { verifying = true }
+                            .disabled(loading || running)
+                            .sheet(isPresented: $verifying) {
+                                AccountVerification(api: api, ru: ru, draftID: draft.id.uuidString, target: draft.targetId)
+                            }
+                    }
                     Button(ru ? "Обновить статус" : "Refresh status") { running = true }
                         .disabled(loading || running)
                 } else if let draft, draft.status == "ready" {

@@ -223,6 +223,7 @@ test('closing owner pipe drains one batch, restart verifies without resending', 
   owner = 'owner';
   await assert.rejects(verify('target'), /Denied/);
   failed = false;
-  assert.deepEqual(await verify('target'), { missing:['B'], unverified:[] });
+  assert.deepEqual(await verify('target'), { id, targetId: 'target', saved: { status: 'unverified' },
+    selected: 2, missing: ['B'], unverified: [] });
   assert.deepEqual(journal.readNative(id), saved);
 });

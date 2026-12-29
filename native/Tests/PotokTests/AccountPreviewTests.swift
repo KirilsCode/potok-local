@@ -180,3 +180,39 @@ extension AccountPreviewTests {
         XCTAssertEqual(calls.suffix(2), ["preflight", "apply"])
     }
 }
+
+extension AccountPreviewTests {
+    @MainActor
+    func testReadOnlyVerificationAfterRestart() async throws {
+        let id = UUID()
+        var calls = 0
+        var status = 409
+        var target = "PL_other"
+        let api = try AccountConnection(port: 4317, transport: { request in
+            calls += 1
+            XCTAssertEqual(request.httpMethod, "POST")
+            XCTAssertEqual(request.url?.path, "/api/preview/" + id.uuidString.lowercased() + "/verify")
+            let body = try XCTUnwrap(request.httpBody)
+            XCTAssertEqual(try JSONDecoder().decode([String: String].self, from: body), ["targetId": "PL_fixture"])
+            if status == 0 { throw URLError(.timedOut) }
+            let result: [String: Any] = ["id": id.uuidString, "targetId": target, "selected": 3,
+                "saved": ["status": "partial", "added": 1] as [String: Any],
+                "missing": ["B", "C"], "unverified": ["B"]]
+            return (try JSONSerialization.data(withJSONObject: result), status)
+        }, open: { _ in XCTFail(); return false })
+        let cases: [(Int, AccountConnection.Failure)] = [(409, .busy), (0, .offline), (403, .forbidden), (200, .malformed)]
+        for (index, item) in cases.enumerated() {
+            status = item.0
+            do { _ = try await api.verify(id: id, target: "PL_fixture"); XCTFail() }
+            catch { XCTAssertEqual(error as? AccountConnection.Failure, item.1) }
+            XCTAssertEqual(calls, index + 1)
+        }
+        target = "PL_fixture"
+        let report = try await api.verify(id: id, target: target)
+        XCTAssertEqual(report.saved.status, .partial)
+        XCTAssertEqual(report.saved.added, 1)
+        XCTAssertEqual(report.missing, ["B", "C"])
+        XCTAssertEqual(report.unverified, ["B"])
+        XCTAssertEqual(calls, 5)
+    }
+}

@@ -271,3 +271,27 @@ extension AccountConnection {
         }
     }
 }
+
+extension AccountConnection {
+    struct Verification: Decodable {
+        struct Saved: Decodable {
+            enum Status: String, Decodable { case done, partial, unverified }
+            let status: Status
+            let added: Int?
+        }
+        let id: UUID
+        let targetId: String
+        let saved: Saved
+        let selected: Int
+        let missing, unverified: [String]
+    }
+
+    func verify(id: UUID, target: String) async throws -> Verification {
+        guard Self.validTrackPath("/api/tracks?provider=youtube&id=" + target) else { throw Failure.malformed }
+        let result: Verification = try await request("preview/" + id.uuidString.lowercased() + "/verify",
+            post: true, body: JSONEncoder().encode(["targetId": target]))
+        guard result.id == id, result.targetId == target, result.selected >= result.missing.count,
+              Set(result.unverified).isSubset(of: Set(result.missing)) else { throw Failure.malformed }
+        return result
+    }
+}

@@ -92,6 +92,7 @@ struct AccountScreen: View {
     @StateObject private var panel = AccountPanel()
     @Environment(\.locale) private var locale
     @State private var preview = false
+    @State private var verify = false
     @State private var pending: AccountConnection.Service?
     private var ru: Bool { locale.language.languageCode?.identifier == "ru" }
 
@@ -111,6 +112,8 @@ struct AccountScreen: View {
                 if let api = panel.api, panel.account(.spotify) != nil, panel.account(.youtube) != nil {
                     Button(ru ? "Предпросмотр…" : "Preview…") { preview = true }
                         .sheet(isPresented: $preview) { AccountPreview(api: api, ru: ru) }
+                    Button(ru ? "Сверить по ID…" : "Verify by ID…") { verify = true }
+                        .sheet(isPresented: $verify) { AccountVerification(api: api, ru: ru) }
                 }
             }
             switch panel.notice {
