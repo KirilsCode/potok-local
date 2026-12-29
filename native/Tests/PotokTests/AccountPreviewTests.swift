@@ -115,18 +115,31 @@ extension AccountPreviewTests {
 extension AccountPreviewTests {
     @MainActor
     func testConfirmedTransferNeverReplaysAfterTimeout() async throws {
+        try await checkTransfer(reverse: false)
+    }
+
+    @MainActor
+    func testSpotifyTargetRequiresPremiumAndNeverReplays() async throws {
+        try await checkTransfer(reverse: true)
+    }
+
+    @MainActor
+    private func checkTransfer(reverse: Bool) async throws {
         let id = UUID()
         let sp = String(repeating: "A", count: 22)
-        let track = ["id": "candidate", "title": "Fixture", "artist": "Artist"]
+        let source: AccountConnection.Service = reverse ? .youtube : .spotify
+        let target = reverse ? sp : "PL_fixture"
+        let candidate = reverse ? String(repeating: "C", count: 22) : "candidate"
+        let track = ["id": candidate, "title": "Fixture", "artist": "Artist"]
         let rows = (1...3).map { i -> [String: Any] in
             ["position": i, "source": track, "status": "review", "options": [track]]
         }
-        let choices: [String: Any] = ["0": "candidate", "1": NSNull(), "2": "candidate"]
+        let choices: [String: Any] = ["0": candidate, "1": NSNull(), "2": candidate]
         let review: [String: Any] = ["generation": 0, "sequence": 3, "choices": choices, "reviewed": [], "bulk": []]
-        var snapshot: [String: Any] = ["id": id.uuidString, "source": "spotify", "dest": "youtube",
-            "sourceId": sp, "targetId": "PL_fixture", "processed": 3, "total": 3, "status": "ready",
+        var snapshot: [String: Any] = ["id": id.uuidString, "source": source.rawValue, "dest": reverse ? "spotify" : "youtube",
+            "sourceId": reverse ? "PL_fixture" : sp, "targetId": target, "processed": 3, "total": 3, "status": "ready",
             "revision": 3, "review": review, "rows": rows]
-        var code = 409
+        var code = 403
         var calls: [String] = []
         let api = try AccountConnection(port: 4317, transport: { request in
             let action = try XCTUnwrap(request.url?.lastPathComponent)
@@ -134,7 +147,7 @@ extension AccountPreviewTests {
             calls.append(action)
             let body = try XCTUnwrap(request.httpBody)
             let data = try XCTUnwrap(JSONSerialization.jsonObject(with: body) as? [String: Any])
-            XCTAssertEqual(data["targetId"] as? String, "PL_fixture")
+            XCTAssertEqual(data["targetId"] as? String, target)
             XCTAssertEqual(data["revision"] as? Int, 3)
             if action == "stop" {
                 XCTAssertEqual(data.count, 2)
@@ -145,11 +158,17 @@ extension AccountPreviewTests {
                 if code == 200 { throw URLError(.timedOut) }
                 return (try JSONSerialization.data(withJSONObject: ["id": snapshot["id"]!, "revision": 3]), 202)
             }
+            if code == 403 { return (Data(#"{"error":"Spotify Premium не подтверждён."}"#.utf8), code) }
             if code != 200 { return (Data(#"{"error":"Rejected","retryAfter":60}"#.utf8), code) }
             let counts = ["revision": 3, "selected": 2, "unique": 1, "skipped": 1]
             return (try JSONEncoder().encode(counts), code)
         }, open: { _ in XCTFail(); return false })
-        let draft = try await api.preview(source: .spotify, spotify: sp, youtube: "PL_fixture", id: id)
+        let draft = try await api.preview(source: source, spotify: sp, youtube: "PL_fixture", id: id)
+        do { _ = try await api.preflight(draft); XCTFail() }
+        catch { XCTAssertEqual(error as? AccountConnection.Failure, .premiumUnverified) }
+        XCTAssertEqual(calls, ["preflight"])
+        calls.removeAll()
+        code = 409
         for failure in [AccountConnection.Failure.busy, .retryAfter(60)] {
             do { _ = try await api.preflight(draft); XCTFail() }
             catch { XCTAssertEqual(error as? AccountConnection.Failure, failure) }
@@ -158,6 +177,8 @@ extension AccountPreviewTests {
         code = 200
         let plan = try await api.preflight(draft)
         XCTAssertEqual(plan.unique, 1)
+        XCTAssertEqual(plan.target, target)
+        XCTAssertEqual(plan.destination, reverse ? "spotify" : "youtube")
         for failure in [AccountConnection.Failure.offline, .busy] {
             do { try await plan.submit(); XCTFail() }
             catch { XCTAssertEqual(error as? AccountConnection.Failure, failure) }
@@ -166,7 +187,7 @@ extension AccountPreviewTests {
         // A separate draft receives a valid 202 receipt.
         let second = UUID()
         snapshot["id"] = second.uuidString
-        let fresh = try await api.preview(source: .spotify, spotify: sp, youtube: "PL_fixture", id: second)
+        let fresh = try await api.preview(source: source, spotify: sp, youtube: "PL_fixture", id: second)
         let confirmed = try await api.preflight(fresh)
         code = 202
         try await confirmed.submit()
@@ -174,18 +195,18 @@ extension AccountPreviewTests {
         snapshot["status"] = "applying"
         snapshot["transfer"] = ["status": "applying"]
         snapshot["writeProgress"] = ["attempted": 1, "responded": 0]
-        let active = try await api.preview(source: .spotify, spotify: sp, youtube: "PL_fixture", id: id)
+        let active = try await api.preview(source: source, spotify: sp, youtube: "PL_fixture", id: id)
         XCTAssertEqual(active.transfer?.active, true)
         XCTAssertNil(active.selectedIDs)
         try await api.stopTransfer(active)
         snapshot["stopRequested"] = true
-        let draining = try await api.preview(source: .spotify, spotify: sp, youtube: "PL_fixture", id: id)
+        let draining = try await api.preview(source: source, spotify: sp, youtube: "PL_fixture", id: id)
         do { try await api.stopTransfer(draining); XCTFail() }
         catch { XCTAssertEqual(error as? AccountConnection.Failure, .busy) }
         snapshot["stopRequested"] = false
         snapshot["status"] = "done"
         snapshot["transfer"] = ["status": "done", "added": 1] as [String: Any]
-        let done = try await api.preview(source: .spotify, spotify: sp, youtube: "PL_fixture", id: id)
+        let done = try await api.preview(source: source, spotify: sp, youtube: "PL_fixture", id: id)
         XCTAssertEqual(done.transfer?.added, 1)
         XCTAssertEqual(calls.suffix(3), ["preflight", "apply", "stop"])
     }
@@ -194,6 +215,12 @@ extension AccountPreviewTests {
 extension AccountPreviewTests {
     @MainActor
     func testReadOnlyVerificationAfterRestart() async throws {
+        try await checkReport("PL_fixture")
+        try await checkReport(String(repeating: "A", count: 22))
+    }
+
+    @MainActor
+    private func checkReport(_ playlist: String) async throws {
         let id = UUID()
         var calls = 0
         var status = 409
@@ -203,7 +230,7 @@ extension AccountPreviewTests {
             XCTAssertEqual(request.httpMethod, "POST")
             XCTAssertEqual(request.url?.path, "/api/preview/" + id.uuidString.lowercased() + "/verify")
             let body = try XCTUnwrap(request.httpBody)
-            XCTAssertEqual(try JSONDecoder().decode([String: String].self, from: body), ["targetId": "PL_fixture"])
+            XCTAssertEqual(try JSONDecoder().decode([String: String].self, from: body), ["targetId": playlist])
             if status == 0 { throw URLError(.timedOut) }
             let rows: [[String: Any]] = [
                 ["position": 1, "candidateId": "A", "outcome": "added"],
@@ -222,11 +249,11 @@ extension AccountPreviewTests {
         let cases: [(Int, AccountConnection.Failure)] = [(409, .busy), (0, .offline), (403, .forbidden), (200, .malformed)]
         for (index, item) in cases.enumerated() {
             status = item.0
-            do { _ = try await api.verify(id: id, target: "PL_fixture"); XCTFail() }
+            do { _ = try await api.verify(id: id, target: playlist); XCTFail() }
             catch { XCTAssertEqual(error as? AccountConnection.Failure, item.1) }
             XCTAssertEqual(calls, index + 1)
         }
-        target = "PL_fixture"
+        target = playlist
         let report = try await api.verify(id: id, target: target)
         XCTAssertEqual(report.saved.status, .partial)
         XCTAssertEqual(report.saved.added, 1)

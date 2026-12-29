@@ -96,8 +96,8 @@ struct AccountPlaylists: View {
     static func message(_ error: AccountConnection.Failure, ru: Bool) -> String {
         switch error {
         case .http(401): return ru ? "401 · Войдите в аккаунт заново." : "401 · Sign in again."
-        case .premiumUnverified: return ru ? "403 · Spotify не подтвердил Premium. Без подтверждения список недоступен."
-                                           : "403 · Spotify Premium could not be verified. Playlist access requires confirmation."
+        case .premiumUnverified: return ru ? "403 · Spotify Personal требует Premium. Spotify не подтвердил статус подписки (product). Чтение и запись недоступны."
+                                           : "403 · Spotify Personal requires Premium. Spotify did not confirm the subscription (product). Reading and writing are disabled."
         case .forbidden: return ru ? "403 · Доступ запрещён. Проверьте аккаунт и разрешения."
                                    : "403 · Access denied. Check the account and permissions."
         case .retryAfter(let seconds): return ru ? "429 · Повторите через \(seconds) с." : "429 · Retry after \(seconds) s."

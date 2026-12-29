@@ -60,8 +60,11 @@ struct AccountPreview: View {
                         .disabled(loading || running)
                 } else if let draft, draft.status == "ready" {
                     if reverse {
-                        Text(ru ? "Запись в Spotify недоступна." : "Writing to Spotify is unavailable.")
-                    } else if draft.selectedIDs != nil {
+                        Text(ru ? "Spotify Personal требует подтверждённого Premium и прав на запись."
+                                : "Spotify Personal requires verified Premium and write permissions.")
+                            .font(.caption)
+                    }
+                    if draft.selectedIDs != nil {
                         Button(ru ? "Проверить перенос…" : "Check transfer…") { prepare(draft) }
                             .disabled(loading || running || failure != nil)
                     } else {
@@ -102,10 +105,11 @@ struct AccountPreview: View {
         .padding().frame(width: 540, height: 490)
         .interactiveDismissDisabled(loading || (submitted && running))
         .alert(item: $confirmation) { plan in
-            let name = youtube.first { $0.id == plan.target }?.name ?? ""
+            let service = plan.destination == "spotify" ? "Spotify" : "YouTube"
+            let name = (plan.destination == "spotify" ? spotify : youtube).first { $0.id == plan.target }?.name ?? ""
             let counts = ru ? "Выбрано \(plan.selected), уникальных \(plan.unique), пропущено \(plan.skipped)."
                             : "Selected \(plan.selected), unique \(plan.unique), skipped \(plan.skipped)."
-            return Alert(title: Text(ru ? "Добавить треки в YouTube?" : "Add tracks to YouTube?"),
+            return Alert(title: Text(ru ? "Добавить треки в \(service)?" : "Add tracks to \(service)?"),
                          message: Text("\(name) · \(plan.target)\n\(counts)"),
                          primaryButton: .default(Text(ru ? "Добавить" : "Add")) { submit(plan) },
                          secondaryButton: .cancel(Text(ru ? "Отмена" : "Cancel")))
@@ -202,7 +206,9 @@ struct AccountPreview: View {
     }
 
     private func submit(_ plan: AccountConnection.Confirmation) {
-        guard !submitted, !loading, !running, draft?.id == plan.id, yt == plan.target else { return }
+        guard !submitted, !loading, !running, draft?.id == plan.id,
+              draft?.revision == plan.revision, draft?.dest == plan.destination,
+              (reverse ? sp : yt) == plan.target else { return }
         submitted = true
         loading = true
         Task {
@@ -247,6 +253,10 @@ struct AccountPreview: View {
                     : "Responses \(progress.responded) of \(progress.attempted) sent")
         }
         if let seconds = state.retryAfter { Text(AccountPlaylists.message(.retryAfter(seconds), ru: ru)) }
+        else if state.code == 403 {
+            Text(ru ? "403 · Проверьте Premium, права доступа и владельца плейлиста."
+                    : "403 · Check Premium, permissions and playlist ownership.")
+        }
         else if let code = state.code { Text("HTTP " + String(code)) }
     }
 

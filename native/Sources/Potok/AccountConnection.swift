@@ -85,8 +85,12 @@ struct AccountConnection {
         let stopRequested: Bool?
         let writeProgress: Progress?
 
+        var supportedDirection: Bool {
+            (source == "spotify" && dest == "youtube") || (source == "youtube" && dest == "spotify")
+        }
+
         var selectedIDs: [String]? {
-            guard source == "spotify", dest == "youtube", status == "ready", transfer == nil,
+            guard supportedDirection, status == "ready", transfer == nil,
                   let revision, review?.sequence == revision, let rows else { return nil }
             var ids: [String] = []
             for row in rows {
@@ -246,7 +250,8 @@ struct AccountConnection {
 extension AccountConnection {
     struct Confirmation: Identifiable {
         let id: UUID
-        let target: String
+        let target, destination: String
+        let revision: Int
         let selected, unique, skipped: Int
         let submit: @MainActor () async throws -> Void
     }
@@ -263,7 +268,8 @@ extension AccountConnection {
         guard counts.revision == revision, counts.selected == ids.count, counts.unique == Set(ids).count,
               counts.skipped == (draft.total ?? 0) - ids.count else { throw Failure.malformed }
         var used = false
-        return Confirmation(id: draft.id, target: draft.targetId, selected: counts.selected,
+        return Confirmation(id: draft.id, target: draft.targetId, destination: draft.dest,
+                            revision: revision, selected: counts.selected,
                             unique: counts.unique, skipped: counts.skipped) {
             guard !used else { throw Failure.busy }
             used = true
@@ -298,7 +304,7 @@ extension AccountConnection {
 
     func stopTransfer(_ draft: Preview) async throws {
         struct Receipt: Decodable { let id: UUID; let stopRequested: Bool }
-        guard draft.source == "spotify", draft.dest == "youtube", draft.status == "applying",
+        guard draft.supportedDirection, draft.status == "applying",
               draft.transfer?.status == .applying, draft.stopRequested != true,
               let revision = draft.revision else { throw Failure.busy }
         let body = try JSONSerialization.data(withJSONObject: ["targetId": draft.targetId, "revision": revision] as [String: Any])
@@ -308,7 +314,8 @@ extension AccountConnection {
     }
 
     func verify(id: UUID, target: String) async throws -> Verification {
-        guard Self.validTrackPath("/api/tracks?provider=youtube&id=" + target) else { throw Failure.malformed }
+        // The authenticated journal resolves the provider. Playlist ID formats overlap.
+        guard target.range(of: #"^[A-Za-z0-9_-]{2,100}\z"#, options: .regularExpression) != nil else { throw Failure.malformed }
         let result: Verification = try await request("preview/" + id.uuidString.lowercased() + "/verify",
             post: true, body: JSONEncoder().encode(["targetId": target]))
         guard result.id == id, result.targetId == target, result.selected >= result.missing.count,

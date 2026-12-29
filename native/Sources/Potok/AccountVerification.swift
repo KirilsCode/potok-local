@@ -53,12 +53,12 @@ struct AccountVerification: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: 12) {
-            Text(ru ? "Сверка YouTube без записи" : "Read-only YouTube verification").font(.headline)
+            Text(ru ? "Сверка без записи" : "Read-only verification").font(.headline)
             Text(ru ? "Нужны оба исходных аккаунта. Перенос не возобновится."
                     : "Both original accounts are required. Transfer will not resume.")
             Group {
                 TextField(ru ? "UUID задания" : "Transfer UUID", text: $draftID)
-                TextField(ru ? "ID плейлиста YouTube" : "YouTube playlist ID", text: $target)
+                TextField(ru ? "ID целевого плейлиста" : "Target playlist ID", text: $target)
             }
             .disabled(busy)
             .onChange(of: [draftID, target]) { _ in report = nil; failure = nil }
