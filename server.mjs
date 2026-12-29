@@ -11,7 +11,7 @@ import { mkdirSync, readFileSync, renameSync, writeFileSync } from 'node:fs';
 import { resolve, dirname } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { AppError, youtubePlaylistId, spotifyId, youtubeId, encodeCsv, matchReason, other, parseCsv, providers, rankCandidates, serviceNames, trackUrl } from './lib/tracks.mjs';
-import { spotifyErrorEnglish, authorize, configured, exchange, makeProvider } from './lib/providers.mjs';
+import { spotifyErrorEnglish, authorize, cancelAuthorization, configured, exchange, makeProvider } from './lib/providers.mjs';
 import { defaultDemo, demoProvider } from './lib/demo.mjs';
 import { readWithRetry, appendTracks, indexDestination, primeSearches, resolveTrack, summarize, validateName } from './lib/operations.mjs';
 import { spotifyBrowser } from './lib/spotify-browser.mjs';
@@ -996,6 +996,12 @@ function startExport(provider, playlistId, demo) {
 
 let requests = 0;
 export const isBusy = () => active.size > 0 || requests > 0;
+let spotifyGeneration = 0;
+function invalidateSpotifyLogin() {
+  spotifyGeneration++;
+  cancelAuthorization('spotify');
+}
+
 const server = createServer(async (request, response) => {
   requests++;
   try {
@@ -1020,7 +1026,9 @@ const server = createServer(async (request, response) => {
       let message;
       try {
         reject(active.has(false), 'Дождитесь текущей операции и подключите аккаунт повторно.', 409);
+        const generation = spotifyGeneration;
         const account = await exchange(provider, origin, url.searchParams);
+        reject(native && provider === 'spotify' && generation !== spotifyGeneration, 'Authorization expired', 409);
         reject(active.has(false), 'Дождитесь текущей операции и подключите аккаунт повторно.', 409);
         if (accountFor(provider) && accountFor(provider).userId !== account.userId) {
           throw new AppError('Сначала отключите прежний аккаунт в настройках.');
@@ -1061,7 +1069,8 @@ const server = createServer(async (request, response) => {
     }
     if (method === 'GET' && path === '/api/status') return json({
       version,
-      configured: Object.fromEntries(providers.map(provider => [provider, configured(provider)])),
+      configured: Object.fromEntries(providers.map(provider => [provider,
+        configured(provider) || Boolean(native && provider === 'spotify' && db.nativeSpotifyClientId)])),
       accounts: Object.fromEntries(providers.map(provider => {
         const account = accountFor(provider);
         return [provider, demo ? { name: 'Демо-библиотека' }
@@ -1182,10 +1191,25 @@ const server = createServer(async (request, response) => {
         }
         throw new AppError('Маршрут не найден.', 404);
       }
+      if (native && path === '/api/config/spotify') {
+        reject(!body || typeof body.clientId !== 'string' || !/^[a-zA-Z0-9]{32}$/.test(body.clientId) ||
+          Object.keys(body).some(key => !['clientId', 'confirmReplace'].includes(key)), 'Invalid Spotify Client ID');
+        if (body.clientId === db.nativeSpotifyClientId) return json({ ok: true });
+        reject(accountFor('spotify') || active.has(false), 'Disconnect Spotify first', 409);
+        reject((db.nativeSpotifyClientId || configured('spotify')) && body.confirmReplace !== true,
+          'Confirm replacement', 409);
+        const previous = db.nativeSpotifyClientId;
+        db.nativeSpotifyClientId = body.clientId;
+        try { save(); } catch (error) { db.nativeSpotifyClientId = previous; throw error; }
+        invalidateSpotifyLogin();
+        return json({ ok: true });
+      }
       if (native) reject(body.clientId !== undefined, 'Forbidden', 403);
-      if (section === 'connect' && !demo) return json({ url: authorize(providerKey(id), origin, body.clientId) });
+      if (section === 'connect' && !demo) return json({ url: authorize(providerKey(id), origin,
+        native && id === 'spotify' ? db.nativeSpotifyClientId : body.clientId) });
       if (section === 'disconnect' && !demo) {
         reject(active.has(false), 'Дождитесь завершения текущей операции.', 409);
+        if (native && id === 'spotify') invalidateSpotifyLogin();
         delete db.accounts[providerKey(id)];
         if (id === 'spotify') { webSpotify.cancel(); delete db.spotifyBrowser; }
         if (id === 'youtube') { webYoutube.close(); delete db.youtubeMusic; }

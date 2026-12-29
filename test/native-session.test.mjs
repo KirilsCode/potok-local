@@ -4,7 +4,7 @@ import { randomBytes } from 'node:crypto';
 import { once } from 'node:events';
 import { spawn } from 'node:child_process';
 import { createServer } from 'node:net';
-import { mkdtemp, readdir, rm, stat, symlink, writeFile, readFile } from 'node:fs/promises';
+import { mkdtemp, readdir, rm, stat, symlink, unlink, writeFile, readFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -28,7 +28,7 @@ test('native account owner pipe, private profile, loopback and OAuth boundaries'
   function launch(extra = {}) {
     const key = randomBytes(32);
     const child = spawn(process.execPath, [fileURLToPath(new URL('../server.mjs', import.meta.url)), '--native-accounts'], {
-      cwd: root, env: { PORT: String(port), POTOK_NATIVE_ROOT: root, SPOTIFY_CLIENT_ID: 'x'.repeat(32), ...extra },
+      cwd: root, env: { PORT: String(port), POTOK_NATIVE_ROOT: root, ...extra },
     });
     const closed = once(child, 'close');
     children.push({ child, closed });
@@ -45,7 +45,7 @@ test('native account owner pipe, private profile, loopback and OAuth boundaries'
   assert.ok(foreign.listening && !conflict.ready());
   foreign.close();
   await once(foreign, 'close');
-  const owner = launch();
+  const owner = launch({ SPOTIFY_CLIENT_ID: 'x'.repeat(32) });
   await once(owner.child.stdout, 'data');
   assert.ok(owner.ready());
   assert.equal((await stat(profile)).mode & 0o777, 0o700);
@@ -53,7 +53,7 @@ test('native account owner pipe, private profile, loopback and OAuth boundaries'
   assert.notEqual((await second.closed)[0], 0);
   const call = (path, headers = {}, post = false) => fetch(origin + path, {
     headers: { 'Content-Type': 'application/json', ...headers }, redirect: 'manual',
-    method: post ? 'POST' : 'GET', body: post ? '{}' : undefined,
+    method: post ? 'POST' : 'GET', body: post ? JSON.stringify(post === true ? {} : post) : undefined,
   });
   for (const headers of [{}, second.auth, { ...owner.auth, Origin: 'https://invalid.example' }]) {
     assert.equal((await call('/api/status', headers)).status, 403);
@@ -79,8 +79,43 @@ test('native account owner pipe, private profile, loopback and OAuth boundaries'
   await once(next.child.stdout, 'data');
   assert.equal((await call('/api/status', owner.auth)).status, 403);
   assert.equal((await call('/api/status', next.auth)).status, 200);
+  const config = '/api/config/spotify';
+  const first = 'a'.repeat(32);
+  const secondId = 'b'.repeat(32);
+  assert.equal((await call(config, owner.auth, { clientId: first })).status, 403);
+  for (const body of [{ clientId: 'bad' }, { clientId: first, clientSecret: 'invalid' }]) {
+    assert.equal((await call(config, next.auth, body)).status, 400);
+  }
+  assert.equal((await call(config, next.auth, { clientId: first })).status, 200);
+  const configured = await (await call('/api/status', next.auth)).json();
+  assert.equal(configured.configured.spotify, true);
+  assert.ok(!JSON.stringify(configured).includes(first));
+  assert.equal((await call(config, next.auth, { clientId: secondId })).status, 409);
   next.child.stdin.end();
   await next.closed;
+  const file = join(profile, 'state.json');
+  assert.equal((await stat(file)).mode & 0o777, 0o600);
+  const db = JSON.parse(await readFile(file, 'utf8'));
+  assert.equal(db.nativeSpotifyClientId, first);
+  db.accounts.spotify = { name: 'Fixture', clientId: first, userId: 'synthetic' };
+  await writeFile(file, JSON.stringify(db));
+  const reopened = launch();
+  await once(reopened.child.stdout, 'data');
+  const replace = { clientId: secondId, confirmReplace: true };
+  assert.equal((await call(config, reopened.auth, replace)).status, 409);
+  assert.equal((await call('/api/disconnect/spotify', reopened.auth, true)).status, 200);
+  assert.equal((await call(config, reopened.auth, replace)).status, 200);
+  const result = await (await call('/api/connect/spotify', reopened.auth, true)).json();
+  const query = new URL(result.url).searchParams;
+  assert.equal(query.get('client_id'), secondId);
+  assert.equal(query.get('code_challenge_method'), 'S256');
+  assert.ok(!query.has('client_secret'));
+  reopened.child.stdin.end();
+  await reopened.closed;
+  const updated = JSON.parse(await readFile(file, 'utf8'));
+  assert.equal(updated.nativeSpotifyClientId, secondId);
+  assert.equal(updated.accounts.spotify, undefined);
+  await unlink(file);
   const sentinel = join(root, 'foreign');
   await writeFile(sentinel, 'keep');
   await symlink(sentinel, join(profile, 'state.json'));
