@@ -25,9 +25,25 @@ test('native account owner pipe, private profile, loopback and OAuth boundaries'
     await rm(root, { recursive: true, force: true });
   });
   const origin = 'http://127.0.0.1:' + port;
+  await writeFile(join(root, 'official-stub.mjs'), `
+    globalThis.fetch = async (url, options) => {
+      const path = new URL(url);
+      if (options.method !== 'GET') throw Error('Unexpected write');
+      if (path.origin === 'https://api.spotify.com' && ['Bearer fixture', 'Bearer free'].includes(options.headers.Authorization)) {
+        if (path.pathname === '/v1/me') return Response.json({ id: 'synthetic', product: options.headers.Authorization === 'Bearer fixture' ? 'premium' : undefined });
+        if (path.pathname === '/v1/me/playlists') return Response.json({ items: [
+          { id: 'mine', name: 'Fixture', owner: { id: 'synthetic' }, items: { total: 3 } },
+          { id: 'other', owner: { id: 'other' } }
+        ] });
+      }
+      if (path.href.startsWith('https://www.googleapis.com/youtube/v3/channels?'))
+        return Response.json({ error: {} }, { status: 403 });
+      throw Error('Unexpected provider');
+    };
+  `);
   function launch(extra = {}) {
     const key = randomBytes(32);
-    const child = spawn(process.execPath, [fileURLToPath(new URL('../server.mjs', import.meta.url)), '--native-accounts'], {
+    const child = spawn(process.execPath, ['--import', './official-stub.mjs', fileURLToPath(new URL('../server.mjs', import.meta.url)), '--native-accounts'], {
       cwd: root, env: { PORT: String(port), POTOK_NATIVE_ROOT: root, ...extra },
     });
     const closed = once(child, 'close');
@@ -61,6 +77,11 @@ test('native account owner pipe, private profile, loopback and OAuth boundaries'
   for (const path of ['/api/status?demo=1', '/api/drafts', '/']) {
     assert.equal((await call(path, owner.auth)).status, 403);
   }
+  const playlists = '/api/playlists?provider=spotify';
+  for (const headers of [{}, second.auth]) assert.equal((await call(playlists, headers)).status, 403);
+  assert.equal((await call(playlists, owner.auth)).status, 401);
+  assert.equal((await call(playlists + '&demo=1', owner.auth)).status, 403);
+  assert.equal((await call(playlists, owner.auth, true)).status, 403);
   const status = await (await call('/api/status', owner.auth)).json();
   assert.deepEqual(status.accounts, { spotify: null, youtube: null });
   assert.equal((await call('/api/connect/spotify', {}, true)).status, 403);
@@ -97,10 +118,14 @@ test('native account owner pipe, private profile, loopback and OAuth boundaries'
   assert.equal((await stat(file)).mode & 0o777, 0o600);
   const db = JSON.parse(await readFile(file, 'utf8'));
   assert.equal(db.nativeSpotifyClientId, first);
-  db.accounts.spotify = { name: 'Fixture', clientId: first, userId: 'synthetic' };
+  const grant = { accessToken: 'fixture', expiresAt: Date.now() + 600000, userId: 'synthetic' };
+  db.accounts.spotify = { ...grant, name: 'Fixture', clientId: first, grantedScope: 'playlist-read-private' };
+  db.accounts.youtube = { ...grant, grantedScope: 'https://www.googleapis.com/auth/youtube.force-ssl' };
   await writeFile(file, JSON.stringify(db));
   const reopened = launch();
   await once(reopened.child.stdout, 'data');
+  assert.deepEqual(await (await call(playlists, reopened.auth)).json(), [{ id: 'mine', name: 'Fixture', count: 3 }]);
+  assert.equal((await call('/api/playlists?provider=youtube', reopened.auth)).status, 403);
   const replace = { clientId: secondId, confirmReplace: true };
   assert.equal((await call(config, reopened.auth, replace)).status, 409);
   assert.equal((await call('/api/disconnect/spotify', reopened.auth, true)).status, 200);
@@ -115,6 +140,14 @@ test('native account owner pipe, private profile, loopback and OAuth boundaries'
   const updated = JSON.parse(await readFile(file, 'utf8'));
   assert.equal(updated.nativeSpotifyClientId, secondId);
   assert.equal(updated.accounts.spotify, undefined);
+  for (const patch of [{ accessToken: 'free' }, { grantedScope: '' }, { userId: 'different' }, { clientId: secondId }]) {
+    await writeFile(file, JSON.stringify({ ...db, accounts: { spotify: { ...db.accounts.spotify, ...patch } } }));
+    const denied = launch();
+    await once(denied.child.stdout, 'data');
+    assert.equal((await call(playlists, denied.auth)).status, 403);
+    denied.child.stdin.end();
+    await denied.closed;
+  }
   await unlink(file);
   const sentinel = join(root, 'foreign');
   await writeFile(sentinel, 'keep');

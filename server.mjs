@@ -910,6 +910,30 @@ function backupYouTube(demo) {
   const id = db.youtubeMusic?.userId;
   return !demo && id && configured('youtube') && db.accounts.youtube?.userId === id ? clients.youtube.live : null;
 }
+async function nativePlaylists(provider) {
+  const account = db.accounts[providerKey(provider)];
+  reject(!account?.userId || account.kind || !account.accessToken ||
+    !(account.expiresAt > Date.now() + 30_000), 'Reconnect account', 401);
+  const permission = provider === 'spotify' ? 'playlist-read-private' : 'https://www.googleapis.com/auth/youtube.force-ssl';
+  reject(!account.grantedScope?.split(' ').includes(permission), 'Missing playlist permission', 403);
+  if (provider === 'spotify') {
+    reject(!account.clientId || account.clientId !== (db.nativeSpotifyClientId || process.env.SPOTIFY_CLIENT_ID),
+      'Spotify client changed', 403);
+  }
+  // Pin this read to one grant. No refresh, browser provider or fallback.
+  const grant = { ...account, refreshToken: undefined };
+  const current = () => {
+    reject(db.accounts[provider] !== account, 'Account changed', 409);
+    return grant;
+  };
+  const official = makeProvider(provider, current);
+  const identity = await official.profile({ requirePremium: true });
+  reject(identity.userId !== account.userId, 'Account mismatch', 403);
+  const lists = await official.playlists();
+  current();
+  return lists.map(({ id, name, count }) => ({ id, name, count }));
+}
+
 async function playlistsFor(provider,demo) {
   const primary = api(provider,demo);
   const fallback = provider==='youtube' && backupYouTube(demo);
@@ -1027,7 +1051,7 @@ const server = createServer(async (request, response) => {
       try {
         reject(active.has(false), 'Дождитесь текущей операции и подключите аккаунт повторно.', 409);
         const generation = spotifyGeneration;
-        const account = await exchange(provider, origin, url.searchParams);
+        const account = await exchange(provider, origin, url.searchParams, Boolean(native));
         reject(native && provider === 'spotify' && generation !== spotifyGeneration, 'Authorization expired', 409);
         reject(active.has(false), 'Дождитесь текущей операции и подключите аккаунт повторно.', 409);
         if (accountFor(provider) && accountFor(provider).userId !== account.userId) {
@@ -1083,6 +1107,7 @@ const server = createServer(async (request, response) => {
     });
     if (method === 'GET' && path === '/api/playlists') {
       const language = url.searchParams.get('lang');
+      if (native) return json(await nativePlaylists(url.searchParams.get('provider')));
       const lists = await playlistsFor(url.searchParams.get('provider'), demo);
       return json(lists.map(item => ({ ...item, name: localizedName(item.name, language) })));
     }
