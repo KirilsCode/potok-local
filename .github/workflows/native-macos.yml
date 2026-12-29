@@ -81,7 +81,7 @@ jobs:
           stat -f "ZIP bytes: %z" Potok-Demo-arm64.zip
           du -sk "$contents/.."
           python3 smoke_demo.py "$contents"
-      - name: Smoke protected Preview engine only (no distribution)
+      - name: Verify extracted Preview and smoke protected engine
         run: |
           swift build -c release --arch arm64 -Xswiftc -DPOTOK_PREVIEW
           bin="$(swift build -c release --arch arm64 --show-bin-path)"
@@ -89,7 +89,9 @@ jobs:
           python3 package_demo.py --preview-engine "$bin/Potok" . "$(command -v node)"
           codesign --force --sign - --timestamp=none "$app/Contents/Helpers/node"
           codesign --force --sign - --timestamp=none "$app"
+          test ! -e Potok-Preview-arm64.zip
           zip -qr Potok-Preview-arm64.zip "$app"
+          shasum -a 256 Potok-Preview-arm64.zip
           smoke="$RUNNER_TEMP/preview"
           unzip -q Potok-Preview-arm64.zip -d "$smoke"
           codesign --verify --deep --strict "$smoke/$app"
@@ -110,5 +112,13 @@ jobs:
         with:
           name: Potok-Demo-arm64-artifact
           path: native/Potok-Demo-arm64.zip
+          if-no-files-found: error
+          retention-days: 7
+      - name: Upload verified Preview for testing
+        if: success() && github.ref == 'refs/heads/native-macos-preview'
+        uses: actions/upload-artifact@v4
+        with:
+          name: Potok-Preview-arm64-test
+          path: native/Potok-Preview-arm64.zip
           if-no-files-found: error
           retention-days: 7
