@@ -157,6 +157,12 @@ final class AccountProcess {
         let until: Double?
     }
 
+    static func chromeID(_ value: String) -> String? {
+        let id = value.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard id.range(of: #"^[a-p]{32}\z"#, options: .regularExpression) != nil else { return nil }
+        return id
+    }
+
     enum ChromeAction { case status, start(String), importRows, disconnect }
 
     func chrome(_ action: ChromeAction) async throws -> ChromeLink {
@@ -166,7 +172,7 @@ final class AccountProcess {
         case .importRows: command = "chrome/import"
         case .disconnect: command = "chrome/disconnect"
         case .start(let id):
-            guard id.range(of: #"^[a-p]{32}\z"#, options: .regularExpression) != nil else { throw Failure.protocolError }
+            guard Self.chromeID(id) == id else { throw Failure.protocolError }
             command = "chrome/start\t" + id
         }
         let (body, status) = try await exchange(Data(command.utf8))

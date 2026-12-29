@@ -1,4 +1,5 @@
 import XCTest
+import SwiftUI
 @testable import Potok
 
 final class AccountConnectionTests: XCTestCase {
@@ -78,6 +79,48 @@ extension AccountConnectionTests {
     }
 
     @MainActor
+    func testChromeIDValidation() {
+        let id = "abcdefghijklmnopabcdefghijklmnop"
+        for value in [id, id + "\n", id + "\r\n", "  " + id + " \t"] {
+            XCTAssertEqual(value.range(of: #"^[a-p]{32}\z"#, options: .regularExpression) != nil, value == id)
+            XCTAssertEqual(AccountProcess.chromeID(value), id)
+        }
+        for value in ["", String(id.dropLast()), id + "a", id.uppercased(), "q" + String(id.dropFirst()),
+                      "a b" + String(id.dropFirst(2)), "a\nb" + String(id.dropFirst(2)), "а" + String(id.dropFirst())] {
+            XCTAssertNil(AccountProcess.chromeID(String(value)))
+        }
+    }
+
+    @MainActor
+    func testChromeIDFieldPaste() async throws {
+        _ = NSApplication.shared
+        var value = ""
+        let entry = ChromeIDEntry(ru: true, value: Binding(get: { value }, set: { value = $0 })) { _ in }
+        let host = NSHostingView(rootView: VStack { entry }.frame(width: 470, height: 180))
+        let window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 470, height: 180),
+                              styleMask: [.titled], backing: .buffered, defer: false)
+        window.contentView = host
+        window.makeKeyAndOrderFront(nil)
+        defer { window.orderOut(nil) }
+        await Task.yield()
+        host.layoutSubtreeIfNeeded()
+        func find(_ view: NSView) -> NSTextField? {
+            if let field = view as? NSTextField, field.isEditable { return field }
+            return view.subviews.lazy.compactMap { find($0) }.first
+        }
+        let field = try XCTUnwrap(find(host))
+        XCTAssertTrue(window.makeFirstResponder(field))
+        let editor = try XCTUnwrap(field.currentEditor() as? NSTextView)
+        let board = NSPasteboard.withUniqueName()
+        defer { board.releaseGlobally() }
+        let id = "abcdefghijklmnopabcdefghijklmnop"
+        board.setString(id + "\r\n", forType: .string)
+        XCTAssertTrue(editor.readSelection(from: board, type: .string))
+        await Task.yield()
+        XCTAssertEqual(AccountProcess.chromeID(value), id)
+    }
+
+    @MainActor
     func testOwnedAccountProcess() async throws {
         try XCTSkipUnless(ProcessInfo.processInfo.environment["POTOK_TEST_NODE"] == "1")
         let files = FileManager.default
@@ -90,6 +133,10 @@ extension AccountConnectionTests {
         let port = UInt16.random(in: 49152...65535)
         let owner = AccountProcess(port: port)
         let api = try await owner.start(testRoot: root)
+        let extensionID = try XCTUnwrap(AccountProcess.chromeID(" abcdefghijklmnopabcdefghijklmnop\n"))
+        let link = try await owner.chrome(.start(extensionID))
+        XCTAssertNotNil(link.code)
+        _ = try await owner.chrome(.disconnect)
         do { _ = try await api.playlists(.spotify); XCTFail() }
         catch { XCTAssertEqual(error as? AccountConnection.Failure, .http(401)) }
         let conflict = AccountProcess(port: port)

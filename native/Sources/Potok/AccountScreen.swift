@@ -296,6 +296,28 @@ private struct SpotifyConfig: View {
     }
 }
 
+@MainActor
+struct ChromeIDEntry: View {
+    let ru: Bool
+    @Binding var value: String
+    let start: (String) -> Void
+
+    var body: some View {
+        let id = AccountProcess.chromeID(value)
+        TextField(ru ? "ID расширения" : "Extension ID", text: $value)
+            .textFieldStyle(.roundedBorder)
+            .onSubmit { if let id { start(id) } }
+        if id == nil {
+            Text(ru ? "Нужны 32 строчные латинские буквы от a до p без пробелов внутри."
+                    : "Enter 32 lowercase letters a–p with no spaces inside.")
+                .font(.caption)
+        }
+        Button(ru ? "Получить код на 2 минуты" : "Get a two-minute code") {
+            if let id { start(id) }
+        }.disabled(id == nil)
+    }
+}
+
 private struct ChromePairing: View {
     @ObservedObject var panel: AccountPanel
     let ru: Bool
@@ -341,6 +363,9 @@ private struct ChromePairing: View {
             Text(ru ? "Расширение Chrome · Preview" : "Chrome extension · Preview").font(.headline)
             Text(ru ? "Связь с расширением не подтверждает аккаунт Spotify. Источник только для чтения."
                     : "Extension pairing does not verify a Spotify account. Read-only source.")
+            if panel.busy {
+                ProgressView(ru ? "Ожидание движка…" : "Waiting for engine…").controlSize(.small)
+            }
             if failed {
                 Text(ru ? "Не удалось проверить связь." : "Unable to check link.")
             } else if let id = link?.linked {
@@ -366,10 +391,9 @@ private struct ChromePairing: View {
                 Text(Date(timeIntervalSince1970: until / 1000), style: .timer)
             } else if link != nil {
                 Text(ru ? "Нет связи. Скопируйте ID Потока из chrome://extensions." : "Not linked. Copy Potok’s ID from chrome://extensions.")
-                TextField(ru ? "ID расширения" : "Extension ID", text: $extensionID)
-                Button(ru ? "Получить код на 2 минуты" : "Get a two-minute code") {
-                    Task { await update(.start(extensionID)) }
-                }.disabled(extensionID.range(of: #"^[a-p]{32}\z"#, options: .regularExpression) == nil)
+                ChromeIDEntry(ru: ru, value: $extensionID) { id in
+                    Task { await update(.start(id)) }
+                }
             }
             HStack {
                 if link?.linked != nil || link?.code != nil {
