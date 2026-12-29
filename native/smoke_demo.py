@@ -47,19 +47,38 @@ with TemporaryDirectory() as profile:
         request("drafts?demo=1", {"source": "apple"}, 403)
         for provider, playlist in [("youtube", "yt-night"), ("spotify", "sp-city")]:
             assert playlist in [p["id"] for p in request("playlists?demo=1&provider=" + provider)]
-        start = request("drafts?demo=1", dict(source="youtube", sourceId="yt-night",
-                                              dest="spotify", targetId="sp-city"), 202)
-        path = "drafts/" + start["id"]
-        ready = snapshot("ready")
-        assert len(ready["rows"]) == 7
-        review = dict(sequence=1, generation=ready["reviewGeneration"], choices={"1": None},
-                      reviewed=[], bulk=[], position=1)
-        assert request(path + "/review?demo=1", review)["sequence"] == 1
-        request(path + "/apply?demo=1", {"choices": {"1": None}}, 202)
-        done = snapshot("done")
-        assert done["added"] == 6 and done["outcomes"] == ["added", "skipped"] + ["added"] * 5
-        assert request("drafts?demo=1")[0]["id"] == done["id"]
-        print("Packaged demo passed: 6 added, 1 skipped, history available")
+        for source, source_id, dest, target_id, size in [
+            ("youtube", "yt-night", "spotify", "sp-city", 7),
+            ("spotify", "sp-slow", "youtube", "yt-city", 8),
+        ]:
+            def target():
+                db = json.loads((Path(profile) / "state.json").read_text())
+                return next(item["ids"] for item in db["demo"][dest] if item["id"] == target_id)
+
+            for attempt in range(2):
+                start = request("drafts?demo=1", dict(source=source, sourceId=source_id,
+                                                      dest=dest, targetId=target_id), 202)
+                path = "drafts/" + start["id"]
+                ready = snapshot("ready")
+                assert len(ready["rows"]) == size
+                before = target()
+                choices = {"1": None}
+                review = dict(sequence=1, generation=ready["reviewGeneration"], choices=choices,
+                              reviewed=[], bulk=[], position=1)
+                assert request(path + "/review?demo=1", review)["sequence"] == 1
+                request(path + "/apply?demo=1", {"choices": choices}, 202)
+                done = snapshot("done")
+                result = "existing" if attempt else "added"
+                outcomes = ([result, "skipped"] + [result] * 5 if source == "youtube" else
+                            ["existing", "skipped"] + [result] * 5 + ["missing"])
+                assert done["outcomes"] == outcomes and done["added"] == outcomes.count("added")
+                assert request(path + "?demo=1")["outcomes"] == outcomes
+                assert request("drafts?demo=1")[0]["id"] == done["id"]
+                expected = [row["match"]["id"] for i, row in enumerate(ready["rows"]) if outcomes[i] == "added"]
+                assert target() == before + expected
+                assert len(set(target())) == len(target())
+                assert not attempt or target() == before
+            print(f"Packaged demo passed: {source} to {dest}, ordered report, zero repeat additions")
     finally:
         child.terminate()
         child.wait(timeout=5)
