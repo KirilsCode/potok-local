@@ -1002,7 +1002,33 @@ async function checkSelection({ draft, from, to, check }) {
   return { source, target };
 }
 
-async function reviewNativePreview(id, body) {
+function preflightNativePreview({ draft, to }, body) {
+  const { revision } = body;
+  reject(Object.keys(body).length !== 3 || body.confirmed !== true || body.targetId !== draft.targetId,
+    'Confirm the selected target');
+  // Spotify playlist summaries do not expose visibility. Require both write grants.
+  const scopes = to.current().grantedScope.split(' ');
+  if (draft.dest === 'spotify') {
+    reject(!['playlist-modify-private', 'playlist-modify-public'].every(scope => scopes.includes(scope)),
+      'Missing playlist permission', 403);
+  }
+  // YouTube force-ssl was required by nativeGrant. Never infer approval from an automatic match.
+  const choices = draft.review?.choices ?? {};
+  const ids = new Set();
+  let skipped = 0;
+  draft.rows.forEach((row, index) => {
+    reject(!Object.hasOwn(choices, index), 'Review every position', 409);
+    const selected = choices[index];
+    if (selected === null) { skipped++; return; }
+    reject(row.track.unavailable || !row.options.some(option => option.id === selected && !option.unavailable),
+      'Review unavailable position', 409);
+    ids.add(selected);
+  });
+  reject(!ids.size, 'No selected tracks', 409);
+  return { revision, selected: draft.rows.length - skipped, unique: ids.size, skipped };
+}
+
+async function reviewNativePreview(id, body, preflight) {
   const job = preview;
   reject(!job || job.draft.id !== id, 'Unknown preview', 404);
   const { draft } = job;
@@ -1013,22 +1039,28 @@ async function reviewNativePreview(id, body) {
       revision !== (draft.review?.sequence ?? 0), 'Refresh preview', 409);
   };
   checkRevision();
-  reject(Object.keys(body).length !== 3 || !Number.isSafeInteger(position) ||
-    position < 1 || position > draft.rows.length || !Number.isSafeInteger(revision) ||
-    (candidateId !== null && (typeof candidateId !== 'string' || !candidateId)), 'Invalid decision');
+  let result, review;
+  if (preflight) {
+    result = preflightNativePreview(job, body);
+  } else {
+    reject(Object.keys(body).length !== 3 || !Number.isSafeInteger(position) ||
+      position < 1 || position > draft.rows.length || !Number.isSafeInteger(revision) ||
+      (candidateId !== null && (typeof candidateId !== 'string' || !candidateId)), 'Invalid decision');
+    const index = position - 1;
+    review = validateReview(draft, {
+      generation: draft.reviewGeneration ?? 0, sequence: revision + 1, position: index,
+      choices: { ...draft.review?.choices, [index]: candidateId }, reviewed: [], bulk: [],
+    });
+  }
+  // Another edit may win during the ownership checks.
   checkPreviewLimit();
-  const index = position - 1;
-  const review = validateReview(draft, {
-    generation: draft.reviewGeneration ?? 0, sequence: revision + 1, position: index,
-    choices: { ...draft.review?.choices, [index]: candidateId }, reviewed: [], bulk: [],
-  });
-  // Only ready drafts have stable candidates. Another edit may win during the ownership checks.
   try { await checkSelection(job); }
   catch (error) {
     if (error.retryAfter) retryAt = Date.now() + error.retryAfter * 1000;
     throw error;
   }
   checkRevision();
+  if (preflight) return result;
   draft.review = review;
   return { revision: review.sequence };
 }
@@ -1284,7 +1316,7 @@ const server = createServer(async (request, response) => {
       reject(request.headers.origin && request.headers.origin !== origin || request.headers['sec-fetch-site'] === 'cross-site', 'Запрос с другого сайта заблокирован.', 403);
       const body = await readJson(request);
       if (native && path === '/api/preview') return json(startNativePreview(body), 202);
-      if (native && path.startsWith('/api/preview/')) return json(await reviewNativePreview(path.split('/')[3], body));
+      if (native && path.startsWith('/api/preview/')) return json(await reviewNativePreview(path.split('/')[3], body, path.endsWith('/preflight')));
       const [, , section, id, action] = path.split('/');
       if (section === 'diagnostics' && !id) {
         const checks = {};

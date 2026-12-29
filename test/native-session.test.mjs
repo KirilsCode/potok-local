@@ -216,7 +216,31 @@ test('native account owner pipe, private profile, loopback and OAuth boundaries'
   assert.equal(edited.revision, 2);
   assert.deepEqual(edited.review.choices, { 0: 'abcdefghijk', 2: null });
   assert.deepEqual(edited.rows, data.rows);
+  const preflightPath = previewPath + '/' + id + '/preflight';
+  const confirm = { revision: 3, targetId: selection.targetId, confirmed: true };
+  const check = (patch, auth = previewOwner.auth) => call(preflightPath, auth, { ...confirm, ...patch });
+  assert.equal((await check({ revision: 2 })).status, 409); // middle position undecided
+  assert.equal((await decide({ revision: 2, position: 2, candidateId: 'secondvideo' })).status, 200);
+  assert.equal((await check({}, next.auth)).status, 403);
+  assert.equal((await check({ revision: 2 })).status, 409);
+  assert.equal((await check({ confirmed: false })).status, 400);
+  assert.equal((await check({ targetId: 'PL_other' })).status, 400);
+  assert.equal((await check({ choices: {} })).status, 400);
+  for (const flag of ['changed', 'revoked']) {
+    await writeFile(join(root, flag), '');
+    assert.equal((await check({})).status, 403);
+    await unlink(join(root, flag));
+  }
+  const counts = { revision: 3, selected: 2, unique: 2, skipped: 1 };
+  assert.deepEqual(await pipeCommand(preflightPath + '\t' + JSON.stringify(confirm), 200), counts);
+  assert.deepEqual(await (await check({})).json(), counts);
+  assert.equal((await poll(id)).data.revision, 3);
   assert.equal((await call('/api/drafts/' + id + '/apply', previewOwner.auth, true)).status, 403);
+  const reverse = await start({ source: 'youtube', sourceId: selection.targetId,
+    dest: 'spotify', targetId: selection.sourceId });
+  assert.equal((await poll(reverse)).data.status, 'ready');
+  assert.equal((await call(previewPath + '/' + reverse + '/preflight', previewOwner.auth,
+    { revision: 0, confirmed: true, targetId: selection.sourceId })).status, 403); // read-only Spotify
   const limit = await poll(await start({ ...selection, targetId: 'PL_limit' }));
   assert.equal((await decide(choice)).status, 404);
   assert.equal(limit.response.status, 429);
