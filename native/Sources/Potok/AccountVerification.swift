@@ -54,8 +54,8 @@ struct AccountVerification: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 12) {
             Text(ru ? "Сверка без записи" : "Read-only verification").font(.headline)
-            Text(ru ? "Нужны оба исходных аккаунта. Перенос не возобновится."
-                    : "Both original accounts are required. Transfer will not resume.")
+            Text(ru ? "Нужны те же аккаунты сервисов. Перенос не возобновится."
+                    : "Use the same connected accounts. Transfer will not resume.")
             Group {
                 TextField(ru ? "UUID задания" : "Transfer UUID", text: $draftID)
                 TextField(ru ? "ID целевого плейлиста" : "Target playlist ID", text: $target)
@@ -103,6 +103,68 @@ struct AccountVerification: View {
             }.disabled(busy)
         }
         .padding().frame(width: 470).interactiveDismissDisabled(busy)
+    }
+}
+
+@MainActor
+struct AccountHistory: View {
+    let panel: AccountPanel
+    let api: AccountConnection
+    let ru: Bool
+    @Environment(\.dismiss) private var dismiss
+    @State private var history: AccountProcess.History?
+    @State private var selected: AccountProcess.History.Entry?
+    @State private var failed = false
+
+    private func label(_ status: AccountConnection.Verification.Saved.Status) -> String {
+        switch status {
+        case .done: return ru ? "Завершено" : "Complete"
+        case .partial: return ru ? "Частично" : "Partial"
+        case .unverified: return ru ? "Не подтверждено" : "Unverified"
+        }
+    }
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 10) {
+            Text(ru ? "История переносов" : "Transfer history").font(.headline)
+            Text(ru ? "Последние 30 журналов · Только подключённые аккаунты. Сверка не возобновляет перенос."
+                    : "Latest 30 journals · Connected accounts only. Verification never resumes a transfer.")
+            if let history {
+                if history.incomplete {
+                    Text(ru ? "Некоторые журналы не удалось прочитать." : "Some journals could not be read.")
+                }
+                if history.entries.isEmpty {
+                    Text(ru ? "Нет доступных переносов." : "No available transfers.")
+                } else {
+                    List(history.entries) { entry in
+                        VStack(alignment: .leading) {
+                            HStack {
+                                Text(Date(timeIntervalSince1970: entry.at / 1000), format: .dateTime.day().month().year().hour().minute())
+                                Text(label(entry.status)).bold()
+                                Spacer()
+                                Button(ru ? "Сверка и отчёт…" : "Verify and report…") { selected = entry }
+                            }
+                            Text("\(entry.source) → \(entry.dest) · \(entry.targetId)").textSelection(.enabled)
+                            let added = entry.added.map { String($0) } ?? "—"
+                            Text(ru ? "Добавлено \(added) · Было \(entry.already) · Пропуск \(entry.skipped) · Не подтверждено \(entry.unverified) · Не отправлено \(entry.notSent)"
+                                    : "Added \(added) · Existing \(entry.already) · Skipped \(entry.skipped) · Unverified \(entry.unverified) · Not sent \(entry.notSent)")
+                                .font(.caption)
+                        }.padding(.vertical, 4)
+                    }.frame(height: 280)
+                }
+            } else if failed {
+                Text(ru ? "История недоступна. Дождитесь завершения операции и повторите." : "History unavailable. Wait for the operation to finish and retry.")
+            } else { ProgressView() }
+            Button(ru ? "Закрыть" : "Close") { dismiss() }.keyboardShortcut(.cancelAction)
+        }
+        .padding().frame(width: 540)
+        .task {
+            do { history = try await panel.history() }
+            catch { failed = true }
+        }
+        .sheet(item: $selected) { entry in
+            AccountVerification(api: api, ru: ru, draftID: entry.id.uuidString, target: entry.targetId)
+        }
     }
 }
 #endif

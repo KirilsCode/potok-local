@@ -109,6 +109,11 @@ final class AccountPanel: ObservableObject {
         return try await owner.importCSV(file, expected: expected)
     }
 
+    func history() async throws -> AccountProcess.History {
+        guard !busy, let owner else { throw AccountProcess.Failure.busy }
+        return try await owner.history()
+    }
+
     func resetProfile() async {
         guard !busy, let owner else { return }
         busy = true
@@ -139,6 +144,7 @@ struct AccountScreen: View {
     @State private var csv = false
     @State private var preview = false
     @State private var verify = false
+    @State private var history = false
     @State private var confirmingReset = false
     @State private var pending: AccountConnection.Service?
     private var ru: Bool { locale.language.languageCode?.identifier == "ru" }
@@ -184,8 +190,12 @@ struct AccountScreen: View {
                         Button(ru ? "Предпросмотр…" : "Preview…") { preview = true }
                             .sheet(isPresented: $preview) { AccountPreview(api: api, ru: ru) }
                     }
-                    Button(ru ? "Сверить по ID…" : "Verify by ID…") { verify = true }
-                        .sheet(isPresented: $verify) { AccountVerification(api: api, ru: ru) }
+                    HStack {
+                        Button(ru ? "История…" : "History…") { history = true }
+                            .sheet(isPresented: $history) { AccountHistory(panel: panel, api: api, ru: ru) }
+                        Button(ru ? "Сверить по ID…" : "Verify by ID…") { verify = true }
+                            .sheet(isPresented: $verify) { AccountVerification(api: api, ru: ru) }
+                    }
                 }
             }
             #if POTOK_PREVIEW

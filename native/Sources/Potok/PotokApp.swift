@@ -48,6 +48,8 @@ enum PreviewEntry {
         let fresh = AccountProcess(port: port)
         let freshAPI = try await fresh.start(testRoot: root)
         let status = try await freshAPI.status()
+        let history = try await fresh.history()
+        guard history.entries.isEmpty, !history.incomplete else { throw AccountProcess.Failure.protocolError }
         let link = try await fresh.chrome(.status)
         guard link.code == nil, link.linked == nil, link.csvId == nil,
               files.fileExists(atPath: csv.path) else { throw AccountProcess.Failure.protocolError }

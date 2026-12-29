@@ -567,6 +567,7 @@ test('native account owner pipe, private profile, loopback and OAuth boundaries'
     await until(async () => (await sent()).length > 0);
     await postPipe(apply, confirm, 409);
     await pipeCommand('reset-profile\tconfirm', 409);
+    await pipeCommand('history', 409);
     await postPipe(previewPath, selection, 409);
     await postPipe('/api/config/spotify', { clientId: first }, 409);
     await pipeCommand('/api/disconnect/spotify', 409);
@@ -613,6 +614,14 @@ test('native account owner pipe, private profile, loopback and OAuth boundaries'
     }
     await previewOwner.closed;
     await openPipe(mode);
+    const history = await pipeCommand('history', 200);
+    const summary = history.entries.find(item => item.id === current);
+    assert.equal(summary.targetId, 'PL_ok');
+    assert.equal(summary.status, stopped || mode === 'limited' ? 'unverified' : 'done');
+    assert.equal(summary.added, summary.status === 'done' ? 2 : undefined);
+    assert.ok(summary.at > 0 && history.entries.length <= 30);
+    assert.ok(!JSON.stringify(history).includes('synthetic'));
+    if (local) assert.ok(history.entries.every(entry => entry.source !== 'spotify'));
     const verify = path + '/verify';
     if (local) {
       await writeFile(join(root, 'other-channel'), '');
@@ -725,6 +734,9 @@ test('native account owner pipe, private profile, loopback and OAuth boundaries'
   await writeFile(file, JSON.stringify(db), { mode: 0o600 });
   await openPipe('reset');
   await pipeCommand('reset-profile\tcancel', 400);
+  await writeFile(log, '{broken', { mode: 0o600 });
+  assert.equal((await pipeCommand('history', 200)).incomplete, true);
+  await unlink(log);
   assert.deepEqual(JSON.parse(await readFile(file, 'utf8')), db);
   await symlink(sentinel, log);
   await pipeCommand('reset-profile\tconfirm', 500);
@@ -739,6 +751,7 @@ test('native account owner pipe, private profile, loopback and OAuth boundaries'
   assert.deepEqual(await readdir(profile), ['.native-accounts-v1']);
   await openPipe('reset');
   assert.deepEqual(await pipeCommand('chrome/status', 200), {});
+  assert.deepEqual(await pipeCommand('history', 200), { entries: [], incomplete: false });
   const empty = await pipeCommand('/api/status', 200);
   assert.ok(!empty.accounts.spotify && !empty.accounts.youtube && !empty.configured.spotify);
   previewOwner.child.stdin.end();

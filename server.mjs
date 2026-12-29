@@ -1642,7 +1642,7 @@ export const ready = new Promise((resolve, reject) => {
     server.off('error', reject);
     resolve();
     console.log(`Поток · ${origin}`);
-    if (native) return native.start(server, origin, configureNativeGoogle, () => preview?.draft.status === 'preparing');
+    if (native) return native.start(server, origin, configureNativeGoogle, () => preview?.draft.status === 'preparing', writes, nativeGrant);
     resumeInterruptedWrite();
     if (upgradedDrafts) save();
     runScheduled();

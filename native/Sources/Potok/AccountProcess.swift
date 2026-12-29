@@ -205,6 +205,26 @@ final class AccountProcess {
         return try JSONDecoder().decode(ChromeLink.self, from: body)
     }
 
+    struct History: Decodable {
+        struct Entry: Decodable, Identifiable {
+            let id: UUID
+            let at: Double
+            let source, dest, targetId: String
+            let status: AccountConnection.Verification.Saved.Status
+            let added: Int?
+            let already, skipped, unverified, notSent: Int
+        }
+        let entries: [Entry]
+        let incomplete: Bool
+    }
+
+    func history() async throws -> History {
+        let (body, status) = try await exchange(Data("history".utf8))
+        if status == 409 { throw Failure.busy }
+        guard status == 200 else { throw Failure.protocolError }
+        return try JSONDecoder().decode(History.self, from: body)
+    }
+
     struct CSVRow: Decodable, Identifiable {
         let importId: String
         let partial: Bool
