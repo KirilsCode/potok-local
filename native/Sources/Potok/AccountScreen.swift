@@ -267,6 +267,9 @@ private struct ChromePairing: View {
         return VStack(alignment: .leading) {
             Text(list.name.isEmpty ? list.id : list.name).font(.headline).lineLimit(1)
             Text("\(list.tracks.count) / \(total)")
+            if let id = list.importId, let api = panel.api {
+                ImportTarget(api: api, status: panel.status, ru: ru, source: "chrome", id: id, partial: list.partial)
+            }
             if list.partial {
                 Text(ru ? "Неполный список или метаданные. Для полного импорта используйте CSV."
                         : "Partial list or metadata. Use CSV for a full import.")
@@ -346,6 +349,31 @@ private struct ChromePairing: View {
     }
 }
 
+private struct ImportTarget: View {
+    let api: AccountConnection
+    let status: AccountConnection.Status?
+    let ru: Bool
+    let source, id: String
+    let partial: Bool
+    @State private var selected: AccountConnection.LocalSource?
+
+    var body: some View {
+        if status?.configured.youtube == false && status?.accounts.youtube == nil {
+            Text(ru ? "Цель YouTube недоступна. Google OAuth не настроен."
+                    : "YouTube target unavailable. Google OAuth is not configured.").font(.caption)
+        }
+        Menu(ru ? "Сопоставить без записи…" : "Match without writing…") {
+            Button("→ YouTube") { selected = .init(kind: source, id: id, dest: .youtube, partial: partial) }
+                .disabled(status?.accounts.youtube == nil)
+            if source == "csv" {
+                Button("→ Spotify (Premium)") { selected = .init(kind: source, id: id, dest: .spotify, partial: partial) }
+                    .disabled(status?.accounts.spotify == nil)
+            }
+        }
+        .sheet(item: $selected) { input in AccountPreview(api: api, ru: ru, imported: input) }
+    }
+}
+
 private struct CSVImport: View {
     @ObservedObject var panel: AccountPanel
     let ru: Bool
@@ -376,6 +404,9 @@ private struct CSVImport: View {
                 Text(ru ? "Проверьте файл, заголовки CSV и запуск движка." : "Check the file, CSV headers and engine startup.")
             }
             Text(ru ? "Позиций: \(rows.count)" : "Rows: \(rows.count)")
+            if let id = rows.first?.importId, let api = panel.api {
+                ImportTarget(api: api, status: panel.status, ru: ru, source: "csv", id: id, partial: false)
+            }
             List(rows) { track in
                 HStack {
                     Text(String(track.position)).monospacedDigit()

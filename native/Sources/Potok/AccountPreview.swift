@@ -5,6 +5,13 @@ import SwiftUI
 struct AccountPreview: View {
     let api: AccountConnection
     let ru: Bool
+    var imported: AccountConnection.LocalSource? = nil
+    @State private var targets: [AccountConnection.Playlist] = []
+    @State private var target = ""
+    @State private var searching: Int?
+    @State private var query = ""
+    @State private var hits: [String]?
+    private var missing: Bool { imported == nil ? spotify.isEmpty || youtube.isEmpty : targets.isEmpty }
     @Environment(\.dismiss) private var dismiss
     @State private var spotify: [AccountConnection.Playlist] = []
     @State private var youtube: [AccountConnection.Playlist] = []
@@ -31,22 +38,34 @@ struct AccountPreview: View {
                 Button(ru ? "Закрыть" : "Close") { dismiss() }.keyboardShortcut(.cancelAction)
                     .disabled(loading || (submitted && running))
             }
-            if spotify.isEmpty || youtube.isEmpty {
+            if imported?.partial == true || draft?.importPartial == true {
+                Text(ru ? "Неполный импорт. Проверяются только полученные строки."
+                        : "Partial import. Reviewing received rows only.")
+            }
+            if missing {
                 if !loading {
-                    if failure == nil { Text(ru ? "Нужны плейлисты обоих сервисов." : "Both services need accessible playlists.") }
+                    if failure == nil && imported != nil {
+                        Text(ru ? "Нет доступных плейлистов цели." : "No accessible target playlists.")
+                    } else if failure == nil { Text(ru ? "Нужны плейлисты обоих сервисов." : "Both services need accessible playlists.") }
                     Button(ru ? "Обновить" : "Refresh") { Task { await load() } }
                 }
             } else {
                 VStack {
-                    Picker(ru ? "Направление" : "Direction", selection: $reverse) {
-                        Text("Spotify → YouTube").tag(false)
-                        Text("YouTube → Spotify").tag(true)
-                    }.pickerStyle(.segmented)
-                    picker("Spotify", spotify, $sp)
-                    picker("YouTube", youtube, $yt)
+                    if let imported {
+                        picker(imported.kind.uppercased() + " → " + imported.dest.rawValue, targets, $target)
+                        Text(ru ? "Поиск в выбранном сервисе без записи." : "Search the selected service without writing.")
+                            .font(.caption)
+                    } else {
+                        Picker(ru ? "Направление" : "Direction", selection: $reverse) {
+                            Text("Spotify → YouTube").tag(false)
+                            Text("YouTube → Spotify").tag(true)
+                        }.pickerStyle(.segmented)
+                        picker("Spotify", spotify, $sp)
+                        picker("YouTube", youtube, $yt)
+                    }
                 }
                 .disabled(running || loading || submitted)
-                .onChange(of: [sp, yt, String(reverse)]) { _ in draft = nil; failure = nil; conflict = false }
+                .onChange(of: [sp, yt, target, String(reverse)]) { _ in searching = nil; draft = nil; failure = nil; conflict = false }
                 if submitted {
                     if let draft {
                         Text(draft.id.uuidString + " · " + draft.targetId).font(.caption).textSelection(.enabled)
@@ -64,10 +83,10 @@ struct AccountPreview: View {
                                 : "Spotify Personal requires verified Premium and write permissions.")
                             .font(.caption)
                     }
-                    if draft.selectedIDs != nil {
+                    if imported == nil && draft.selectedIDs != nil {
                         Button(ru ? "Проверить перенос…" : "Check transfer…") { prepare(draft) }
                             .disabled(loading || running || failure != nil)
-                    } else {
+                    } else if imported == nil {
                         Text(ru ? "Выберите или пропустите каждый трек. Нужен хотя бы один выбор."
                                 : "Choose or skip every track. Select at least one.")
                     }
@@ -75,7 +94,7 @@ struct AccountPreview: View {
                         .disabled(loading || running)
                 } else if !running {
                     Button(ru ? "Проверить совпадения" : "Preview matches") { running = true }
-                        .disabled(sp.isEmpty || yt.isEmpty)
+                        .disabled(imported == nil ? sp.isEmpty || yt.isEmpty : target.isEmpty)
                 }
             }
             if loading { ProgressView().controlSize(.small) }
@@ -139,7 +158,7 @@ struct AccountPreview: View {
             if rows.isEmpty { Text(ru ? "Нет треков" : "No tracks") }
             List(rows, id: \.position) { row in
                 VStack(alignment: .leading) {
-                    Text("\(row.position ?? 0). \(label(row.source))").bold()
+                    Text("\(row.originalPosition ?? row.position ?? 0). \(label(row.source))").bold()
                     Text(DemoReviewView.status(row.status, russian: ru)).foregroundStyle(.secondary)
                     if let position = row.position {
                         switch draft.decision(at: position) {
@@ -151,7 +170,17 @@ struct AccountPreview: View {
                         case nil:
                             if let match = row.match { Text("→ " + label(match)) }
                         }
+                        if imported != nil && searching == position {
+                            searchControls(draft, row, position)
+                        }
                         Menu(ru ? "Изменить" : "Edit") {
+                            if imported != nil {
+                                Button(ru ? "Поиск…" : "Search…") {
+                                    query = label(row.source)
+                                    hits = nil
+                                    searching = position
+                                }
+                            }
                             ForEach(row.options.indices, id: \.self) { index in
                                 let option = row.options[index]
                                 if let id = option.id, option.unavailable != true {
@@ -167,6 +196,33 @@ struct AccountPreview: View {
         }
     }
 
+    @ViewBuilder private func searchControls(_ snapshot: AccountConnection.Preview,
+                                              _ row: DemoDraft.Row, _ position: Int) -> some View {
+        HStack {
+            TextField(ru ? "Запрос" : "Query", text: $query).onChange(of: query) { _ in hits = nil }
+            Button(ru ? "Найти" : "Find") {
+                loading = true
+                hits = nil
+                Task {
+                    defer { loading = false }
+                    do {
+                        let result = try await api.searchImport(snapshot, position: position, query: query)
+                        draft = result.0
+                        hits = result.1
+                    } catch { failure = error as? AccountConnection.Failure ?? .offline }
+                }
+            }.disabled(query.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty || query.utf8.count > 180)
+        }.disabled(loading || running)
+        if let hits {
+            if hits.isEmpty { Text(ru ? "Ничего не найдено" : "No results") }
+            ForEach(hits, id: \.self) { id in
+                if let option = row.options.first(where: { $0.id == id }) {
+                    Button(label(option)) { decide(snapshot, position, id) }.disabled(loading || running)
+                }
+            }
+        }
+    }
+
     private func label(_ track: DemoDraft.Track) -> String {
         [track.artist, track.title].filter { !$0.isEmpty }.joined(separator: " — ")
     }
@@ -176,6 +232,10 @@ struct AccountPreview: View {
         failure = nil
         defer { loading = false }
         do {
+            if let imported {
+                targets = try await api.playlists(imported.dest)
+                return
+            }
             spotify = try await api.playlists(.spotify)
             youtube = try await api.playlists(.youtube)
         } catch { failure = error as? AccountConnection.Failure ?? .offline }
@@ -269,8 +329,12 @@ struct AccountPreview: View {
             repeat {
                 try Task.checkCancellation()
                 loading = true
-                draft = try await api.preview(source: reverse ? .youtube : .spotify,
-                                              spotify: sp, youtube: yt, id: draft?.id)
+                if let imported {
+                    draft = try await api.preview(imported: imported, target: target, id: draft?.id)
+                } else {
+                    draft = try await api.preview(source: reverse ? .youtube : .spotify,
+                                                  spotify: sp, youtube: yt, id: draft?.id)
+                }
                 loading = false
                 if draft?.status != "preparing" && draft?.transfer?.active != true { return }
                 try await Task.sleep(for: .seconds(1))

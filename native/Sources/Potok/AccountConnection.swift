@@ -65,7 +65,14 @@ struct AccountConnection {
         return tracks
     }
 
+    struct LocalSource: Identifiable {
+        let kind, id: String
+        let dest: Service
+        let partial: Bool
+    }
+
     struct Preview: Decodable {
+        let importPartial: Bool?
         let id: UUID
         let source, dest, sourceId, targetId, status: String
         let processed: Int
@@ -118,6 +125,18 @@ struct AccountConnection {
         let selection = ["source": source.rawValue, "dest": dest.rawValue,
                          "sourceId": source == .spotify ? spotify : youtube,
                          "targetId": source == .spotify ? youtube : spotify]
+        return try await snapshot(selection, id)
+    }
+
+    func preview(imported: LocalSource, target: String, id: UUID?) async throws -> Preview {
+        guard ["chrome", "csv"].contains(imported.kind), UUID(uuidString: imported.id) != nil,
+              Self.validTrackPath("/api/tracks?provider=" + imported.dest.rawValue + "&id=" + target)
+        else { throw Failure.malformed }
+        return try await snapshot(["source": imported.kind, "sourceId": imported.id,
+                                   "dest": imported.dest.rawValue, "targetId": target], id)
+    }
+
+    private func snapshot(_ selection: [String: String], _ id: UUID?) async throws -> Preview {
         let draft: Preview
         if let id {
             draft = try await request("preview/" + id.uuidString.lowercased())
@@ -125,7 +144,7 @@ struct AccountConnection {
         } else {
             draft = try await request("preview", post: true, body: JSONEncoder().encode(selection))
         }
-        guard draft.source == source.rawValue, draft.dest == dest.rawValue,
+        guard draft.source == selection["source"], draft.dest == selection["dest"],
               draft.sourceId == selection["sourceId"], draft.targetId == selection["targetId"],
               ["preparing", "partial", "ready", "applying", "done"].contains(draft.status) else { throw Failure.malformed }
         if draft.status == "ready" || draft.transfer != nil {
@@ -135,10 +154,29 @@ struct AccountConnection {
         return draft
     }
 
+    private func refresh(_ draft: Preview) async throws -> Preview {
+        try await snapshot(["source": draft.source, "sourceId": draft.sourceId,
+                            "dest": draft.dest, "targetId": draft.targetId], draft.id)
+    }
+
+    func searchImport(_ draft: Preview, position: Int, query: String) async throws -> (Preview, [String]) {
+        struct Results: Decodable { let ids: [String] }
+        guard draft.importPartial != nil, draft.status == "ready", let revision = draft.revision,
+              query.utf8.count <= 180, draft.rows?.contains(where: { $0.position == position }) == true
+        else { throw Failure.malformed }
+        let body = try JSONSerialization.data(withJSONObject: [
+            "position": position, "revision": revision, "query": query
+        ] as [String: Any], options: .withoutEscapingSlashes)
+        guard body.count <= 280 else { throw Failure.malformed }
+        let result: Results = try await request("preview/" + draft.id.uuidString.lowercased() + "/search",
+                                                post: true, body: body)
+        return (try await refresh(draft), result.ids)
+    }
+
     func decide(_ draft: Preview, position: Int, candidateID: String?) async throws -> (Preview, Bool) {
         struct Receipt: Decodable { let revision: Int }
         guard draft.transfer == nil, draft.status == "ready", let revision = draft.revision,
-              let source = Service(rawValue: draft.source),
+              draft.supportedDirection || draft.importPartial != nil,
               let row = draft.rows?.first(where: { $0.position == position }),
               candidateID == nil || row.options.contains(where: { $0.id == candidateID && $0.unavailable != true })
         else { throw Failure.malformed }
@@ -151,9 +189,7 @@ struct AccountConnection {
         } catch Failure.busy {
             receipt = nil // Conflict: read the winning snapshot, never replay a decision.
         }
-        let current = try await preview(source: source,
-            spotify: source == .spotify ? draft.sourceId : draft.targetId,
-            youtube: source == .youtube ? draft.sourceId : draft.targetId, id: draft.id)
+        let current = try await refresh(draft)
         guard current.status == "ready", let version = current.revision,
               version >= (receipt?.revision ?? revision) else { throw Failure.malformed }
         return (current, receipt == nil)

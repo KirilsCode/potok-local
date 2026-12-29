@@ -961,16 +961,24 @@ function startNativePreview(body) {
   const { source, dest, sourceId, targetId } = body;
   const valid = (provider, id) => typeof id === 'string' && (provider === 'spotify'
     ? /^[a-zA-Z0-9]{22}$/.test(id) : /^[a-zA-Z0-9_-]{2,100}$/.test(id));
-  reject(Object.keys(body).length !== 4 || !providers.includes(source) || dest !== other(source) ||
-    !valid(source, sourceId) || !valid(dest, targetId), 'Invalid selection');
+  const local = source === 'csv' || source === 'chrome';
+  reject(Object.keys(body).length !== 4 || !providers.includes(dest) || !valid(dest, targetId) ||
+    (local ? source === 'chrome' && dest !== 'youtube' :
+      !providers.includes(source) || dest !== other(source) || !valid(source, sourceId)), 'Invalid selection');
+  const imported = local && native.imported(source);
+  reject(local && (!imported || imported.importId !== sourceId), 'Refresh import', 409);
   reject(preview?.draft.status === 'preparing', 'Preview in progress', 409);
-  const from = nativeGrant(source);
+  const from = local ? null : nativeGrant(source);
   const to = nativeGrant(dest);
   checkPreviewLimit();
   const draft = { id: randomUUID(), source, dest, sourceId, targetId, rows: [], added: 0,
     status: 'preparing', expiresAt: Date.now() + draftLifetime };
-  const check = () => { from.current(); to.current(); };
-  const job = { draft, check, from, to, profile: native.profile };
+  const check = () => {
+    if (local) reject(native.imported(source) !== imported || preview !== job, 'Refresh import', 409);
+    else from.current();
+    to.current();
+  };
+  const job = { draft, check, from, to, imported, profile: native.profile };
   preview = job;
   prepareNativePreview(job).catch(error => {
     draft.status = error.partial ? 'partial' : 'failed';
@@ -990,14 +998,14 @@ function startNativePreview(body) {
   return visibleDraft(draft);
 }
 
-async function checkSelection({ draft, from, to, check }) {
+async function checkSelection({ draft, from, to, imported, check }) {
   const select = async (grant, id) => {
     const list = (await grant.playlists()).find(item => item.id === id);
     check();
     reject(!list, 'Playlist not available', 403);
     return list;
   };
-  const source = await select(from, draft.sourceId);
+  const source = imported ? { name: imported.name, count: imported.total } : await select(from, draft.sourceId);
   const target = await select(to, draft.targetId);
   return { source, target };
 }
@@ -1040,6 +1048,7 @@ async function reviewNativePreview(id, body, preflight) {
   checkRevision();
   let binding, review;
   if (preflight) {
+    reject(job.imported, 'Read-only import', 403);
     binding = native.bindNativeWrite(job, body, checkRevision);
   } else {
     reject(Object.keys(body).length !== 3 || !Number.isSafeInteger(position) ||
@@ -1067,13 +1076,52 @@ async function reviewNativePreview(id, body, preflight) {
   return { revision: review.sequence };
 }
 
+async function searchOptions(client, draft, row, query, check = () => {}) {
+  const link = /^(?:https?:|spotify:)/i.test(query);
+  const direct = link && (draft.dest === 'youtube' ? youtubeId(query) : spotifyId(query));
+  reject(link && !direct, 'Вставьте ссылку на трек из ' + serviceNames[draft.dest] + '.');
+  const tracks = direct ? [await client.lookup(direct)] : await manualSearch(client, row.track, query, draft.dest);
+  const results = tracks.filter(t => t?.id && !t.unavailable && (!direct || t.id === direct)).slice(0,10);
+  const options = new Map(row.options.map(t=>[t.id,t]));
+  for (const t of results) options.set(t.id,t);
+  reject(options.size > 200, 'Слишком много вариантов для одного трека.');
+  check();
+  row.options = [...options.values()];
+  return results;
+}
+
+async function searchImportedPreview(id, { position, revision, query }) {
+  const job = preview;
+  reject(!job?.imported || job.draft.id !== id, 'Unknown import', 404);
+  const { draft } = job;
+  const row = draft.rows[position - 1];
+  reject(!Number.isSafeInteger(position) || !row || typeof query !== 'string' ||
+    !query.trim() || Buffer.byteLength(query) > 180, 'Invalid search');
+  const check = () => {
+    native.assertMutable();
+    job.check();
+    reject(draft.status !== 'ready' || draft.expiresAt <= Date.now() ||
+      revision !== (draft.review?.sequence ?? 0), 'Refresh preview', 409);
+  };
+  check();
+  checkPreviewLimit();
+  try {
+    await checkSelection(job);
+    const results = await searchOptions(job.to.official, draft, row, query.trim(), check);
+    return { ids: results.map(item => item.id) };
+  } catch (error) {
+    if (error.retryAfter) retryAt = Date.now() + error.retryAfter * 1000;
+    throw error;
+  }
+}
+
 async function prepareNativePreview(job) {
   const { draft, from, to, check } = job;
   const { source, target } = await checkSelection(job);
   draft.name = target.name;
   draft.sourceName = source.name;
   draft.sourceExpected = source.count;
-  draft.tracks = await readPlaylist(from.official, source);
+  draft.tracks = job.imported ? job.imported.tracks : await readPlaylist(from.official, source);
   check();
   draft.total = draft.tracks.length;
   const existing = await readPlaylist(to.official, target);
@@ -1272,6 +1320,13 @@ const server = createServer(async (request, response) => {
         snapshot.transfer = preview.draft.status === 'applying' ? { status: 'applying' } : preview.transfer;
         snapshot.canResume = false;
       }
+      if (preview.imported) {
+        snapshot.importPartial = !!preview.imported.partial;
+        snapshot.rows?.forEach((row, i) => {
+          row.originalPosition = preview.imported.tracks[i].position;
+          row.source.ids = preview.imported.tracks[i].ids;
+        });
+      }
       snapshot.revision = preview.draft.review?.sequence ?? 0;
       snapshot.targetExpected = preview.targetExpected;
       snapshot.targetReceived = preview.targetReceived;
@@ -1326,6 +1381,7 @@ const server = createServer(async (request, response) => {
       if (native && path.endsWith('/stop')) return json(native.stop(preview, path.split('/')[3], body), 202);
       native?.assertMutable();
       if (native && path === '/api/preview') return json(startNativePreview(body), 202);
+      if (native && path.endsWith('/search')) return json(await searchImportedPreview(path.split('/')[3], body));
       if (native && path.endsWith('/apply')) return json(submitNativePreview(path.split('/')[3], body), 202);
       if (native && path.endsWith('/verify')) {
         checkPreviewLimit();
@@ -1466,17 +1522,9 @@ const server = createServer(async (request, response) => {
         const query = typeof body.query === 'string' ? body.query.trim() : '';
         reject(!Number.isInteger(body.index) || !row || !query || query.length > 500, 'Проверьте трек и запрос.');
         const client = api(draft.dest, demo);
-        const link = /^(?:https?:|spotify:)/i.test(query);
-        const direct = link && (draft.dest === 'youtube' ? youtubeId(query) : spotifyId(query));
-        reject(link && !direct, 'Вставьте ссылку на трек из ' + serviceNames[draft.dest] + '.');
         active.add(demo);
         try {
-          const tracks = direct ? [await client.lookup(direct)] : await manualSearch(client, row.track, query, draft.dest);
-          const results = tracks.filter(t => t?.id && !t.unavailable && (!direct || t.id === direct)).slice(0,10);
-          const options = new Map(row.options.map(t=>[t.id,t]));
-          for (const t of results) options.set(t.id,t);
-          reject(options.size > 200, 'Слишком много вариантов для одного трека.');
-          row.options = [...options.values()];
+          const results = await searchOptions(client, draft, row, query);
           saveDraft(draft);
           return json(results.map(t=>publicTrack(t,draft.dest,demo)));
         } finally { active.delete(demo); }

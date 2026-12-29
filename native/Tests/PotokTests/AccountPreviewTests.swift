@@ -3,6 +3,35 @@ import XCTest
 
 final class AccountPreviewTests: XCTestCase {
     @MainActor
+    func testImportedReview() async throws {
+        let id = UUID(), sourceID = UUID().uuidString
+        let input = AccountConnection.LocalSource(kind: "chrome", id: sourceID, dest: .youtube, partial: true)
+        let track = ["id": "A", "title": "Fixture", "artist": "Artist"]
+        let rows = [1, 2].map { index -> [String: Any] in
+            ["position": index, "originalPosition": index + 5, "status": "review", "source": track, "options": [track]]
+        }
+        let snapshot: [String: Any] = ["id": id.uuidString, "sourceId": sourceID, "source": "chrome",
+            "targetId": "PL_fixture", "dest": "youtube", "importPartial": true, "revision": 0,
+            "processed": 2, "total": 2, "rows": rows, "status": "ready"]
+        let api = try AccountConnection(port: 4317, transport: { req in
+            if req.url?.path.hasSuffix("/search") == true {
+                let body = try JSONSerialization.jsonObject(with: XCTUnwrap(req.httpBody)) as? [String: Any]
+                XCTAssertEqual(body?["query"] as? String, "Тест")
+                XCTAssertEqual(body?["position"] as? Int, 2)
+                return (Data(#"{"ids":["A"]}"#.utf8), 200)
+            }
+            XCTAssertEqual(req.httpMethod, "GET")
+            return (try JSONSerialization.data(withJSONObject: snapshot), 200)
+        })
+        let draft = try await api.preview(imported: input, target: "PL_fixture", id: id)
+        XCTAssertEqual(draft.importPartial, true)
+        XCTAssertEqual(draft.rows?.compactMap(\.originalPosition), [6, 7])
+        XCTAssertFalse(draft.supportedDirection)
+        let result = try await api.searchImport(draft, position: 2, query: "Тест")
+        XCTAssertEqual(result.1, ["A"])
+    }
+
+    @MainActor
     func testReadOnlyPreview() async throws {
         let id = UUID()
         let sp = String(repeating: "A", count: 22)

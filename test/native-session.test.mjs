@@ -235,7 +235,7 @@ test('native account owner pipe, private profile, loopback and OAuth boundaries'
   const iv = randomBytes(12);
   const cipher = createCipheriv('aes-192-gcm', Buffer.from(snapshot.code.split('#')[1], 'hex'), iv);
   const entry = { id: 'A'.repeat(22), title: 'One', artist: 'Synthetic', duration: 1000 };
-  const message = JSON.stringify({ id: 'P'.repeat(22), name: 'Stub', total: 2,
+  const message = JSON.stringify({ id: 'P'.repeat(22), name: 'Stub', total: 4,
     rows: [1, 2].map(position => ({ ...entry, position })) });
   const packet = Buffer.concat([iv, cipher.update(message), cipher.final(), cipher.getAuthTag()]).toString('base64');
   const upload = (id, value) => call('/bridge/preview/snapshot', { Origin: 'chrome-extension://' + id }, { packet: value });
@@ -243,17 +243,46 @@ test('native account owner pipe, private profile, loopback and OAuth boundaries'
   assert.equal((await upload(extension, 'broken')).status, 400);
   assert.equal((await upload(extension, packet)).status, 200);
   const imported = (await pipeCommand('chrome/status', 200)).playlist;
-  assert.equal(imported.partial, false);
+  assert.equal(imported.partial, true);
   assert.deepEqual(imported.tracks.map(t => t.id), [entry.id, entry.id]);
   assert.equal((await upload(extension, packet)).status, 403);
+  async function checkImport(source, sourceId, positions) {
+    const selected = { source, sourceId, dest: 'youtube', targetId: 'PL_ok' };
+    assert.equal((await submit({ ...selected, sourceId: 'stale' })).status, 409);
+    assert.equal((await poll(await start({ ...selected, targetId: 'PL_other' }))).response.status, 403);
+    const { id } = await pipeCommand(previewPath + '\t' + JSON.stringify(selected), 202);
+    const path = previewPath + '/' + id;
+    const { data } = await poll(id);
+    assert.equal(data.status, 'ready');
+    assert.equal(data.importPartial, source === 'chrome');
+    assert.deepEqual(data.rows.map(row => row.originalPosition), positions);
+    assert.deepEqual(data.rows.map(row => row.position), positions.map((_, i) => i + 1));
+    assert.ok(data.rows[0].options.some(track => track.id === 'abcdefghijk'));
+    const command = (action, body, status = 200) => pipeCommand(path + '/' + action + '\t' + JSON.stringify(body), status);
+    const search = { position: 1, revision: 0, query: 'Second' };
+    assert.deepEqual((await command('search', search)).ids, ['secondvideo']);
+    await command('review', { position: 1, revision: 0, candidateId: 'secondvideo' });
+    await command('search', search, 409);
+    await command('review', { position: positions.length, revision: 1, candidateId: 'secondvideo' }, 409);
+    await command('review', { position: positions.length, revision: 1, candidateId: null });
+    const current = await pipeCommand(path, 200);
+    assert.deepEqual(current.review.choices, { 0: 'secondvideo', [positions.length - 1]: null });
+    for (const action of ['preflight', 'apply'])
+      await command(action, { confirmed: true, targetId: 'PL_ok', revision: 2 }, 403);
+    return path;
+  }
+  const chromeDraft = await checkImport('chrome', imported.importId, [1, 2]);
   assert.deepEqual(await pipeCommand('chrome/disconnect', 200), {});
+  await pipeCommand(chromeDraft, 409);
   assert.equal((await hello(extension, challenge)).status, 403);
   await pipeCommand('chrome/start\t' + extension, 200);
   const csv = text => 'csv\t' + Buffer.from(text).toString('base64');
   const csvRows = await pipeCommand(csv('title,artist,position,unavailable\nА,X,7,0\n"B,C",Y,3,1\nА,X,7,0'), 200);
   assert.deepEqual(csvRows.map(r => [r.row, r.position, r.title, r.unavailable]),
     [[2, 7, 'А', false], [3, 3, 'B,C', true], [4, 7, 'А', false]]);
+  const csvDraft = await checkImport('csv', csvRows[0].importId, [7, 3, 7]);
   await pipeCommand(csv('title\n"broken'), 400);
+  await pipeCommand(csvDraft, 409);
   assert.equal((await call('/api/csv', previewOwner.auth)).status, 403);
   const { id } = await pipeCommand(previewPath + '\t' + JSON.stringify(selection), 202);
   assert.equal((await call(previewPath + '/' + id, next.auth)).status, 403);
@@ -312,7 +341,8 @@ test('native account owner pipe, private profile, loopback and OAuth boundaries'
   assert.equal((await poll(reverse)).data.status, 'ready');
   assert.equal((await call(previewPath + '/' + reverse + '/preflight', previewOwner.auth,
     { revision: 0, confirmed: true, targetId: selection.sourceId })).status, 403); // read-only Spotify
-  const limit = await poll(await start({ ...selection, targetId: 'PL_limit' }));
+  const [local] = await pipeCommand(csv('title,artist\nFixture,Artist'), 200);
+  const limit = await poll(await start({ source: 'csv', sourceId: local.importId, dest: 'youtube', targetId: 'PL_limit' }));
   assert.equal((await decide(choice)).status, 404);
   assert.equal(limit.response.status, 429);
   assert.equal(limit.response.headers.get('retry-after'), '60');
