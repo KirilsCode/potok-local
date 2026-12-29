@@ -93,6 +93,8 @@ struct AccountConnection {
         guard receipt.ok else { throw Failure.malformed }
     }
 
+    private struct Reason: Decodable { let error: String }
+
     private func request<T: Decodable>(_ path: String, post: Bool = false, body: Data? = nil) async throws -> T {
         guard let url = URL(string: "\(origin)/api/\(path)") else { throw Failure.malformed }
         var req = URLRequest(url: url, cachePolicy: .reloadIgnoringLocalCacheData, timeoutInterval: 10)
@@ -109,7 +111,6 @@ struct AccountConnection {
         switch result.1 {
         case 200: break
         case 403:
-            struct Reason: Decodable { let error: String }
             if path == "playlists?provider=spotify",
                let reason = try? JSONDecoder().decode(Reason.self, from: result.0),
                reason.error == "Spotify Premium не подтверждён." { throw Failure.premiumUnverified }
