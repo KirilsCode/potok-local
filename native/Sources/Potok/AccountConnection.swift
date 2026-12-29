@@ -274,9 +274,18 @@ extension AccountConnection {
 }
 
 extension AccountConnection {
-    struct Verification: Decodable {
-        struct Saved: Decodable {
-            enum Status: String, Decodable { case done, partial, unverified }
+    struct Verification: Codable {
+        struct Saved: Codable {
+            struct Row: Codable {
+                enum Outcome: String, Codable { case added, already, skipped, duplicate, notSent, unverified }
+                let position: Int
+                let candidateId: String?
+                let outcome: Outcome
+            }
+            let rows: [Row]
+            let already, skipped, duplicate, notSent, unverified: Int
+            let failed: Int?
+            enum Status: String, Codable { case done, partial, unverified }
             let status: Status
             let added: Int?
         }
@@ -303,6 +312,8 @@ extension AccountConnection {
         let result: Verification = try await request("preview/" + id.uuidString.lowercased() + "/verify",
             post: true, body: JSONEncoder().encode(["targetId": target]))
         guard result.id == id, result.targetId == target, result.selected >= result.missing.count,
+              result.saved.rows.enumerated().allSatisfy({ $0.element.position == $0.offset + 1 }),
+              Set(result.saved.rows.compactMap(\.candidateId)).count == result.selected,
               Set(result.unverified).isSubset(of: Set(result.missing)) else { throw Failure.malformed }
         return result
     }

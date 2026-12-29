@@ -1,5 +1,6 @@
 #if DEBUG
 import SwiftUI
+import UniformTypeIdentifiers
 
 @MainActor
 struct AccountVerification: View {
@@ -11,6 +12,44 @@ struct AccountVerification: View {
     @State private var busy = false
     @State private var report: AccountConnection.Verification?
     @State private var failure: AccountConnection.Failure?
+
+    @State private var exporting = false
+    @State private var exportFailed = false
+
+    private func label(_ outcome: AccountConnection.Verification.Saved.Row.Outcome) -> String {
+        switch outcome {
+        case .added: return ru ? "Добавлено" : "Added"
+        case .already: return ru ? "Уже было" : "Already present"
+        case .skipped: return ru ? "Пропущено" : "Skipped"
+        case .duplicate: return ru ? "Повтор" : "Duplicate"
+        case .notSent: return ru ? "Не отправлено" : "Not sent"
+        case .unverified: return ru ? "Не подтверждено" : "Unverified"
+        }
+    }
+
+    @ViewBuilder private func history(_ report: AccountConnection.Verification) -> some View {
+        let saved = report.saved
+        let failed = saved.failed.map { String($0) } ?? "—"
+        let added = saved.added.map { String($0) } ?? "—"
+        Text(ru ? "Добавлено \(added) · Уже было \(saved.already) · Пропущено \(saved.skipped) · Ошибки \(failed)"
+                : "Added \(added) · Already present \(saved.already) · Skipped \(saved.skipped) · Failed \(failed)")
+        Text(ru ? "Повторы \(saved.duplicate) · Не отправлено \(saved.notSent) · Не подтверждено \(saved.unverified)"
+                : "Duplicates \(saved.duplicate) · Not sent \(saved.notSent) · Unverified \(saved.unverified)")
+        List(saved.rows, id: \.position) { row in
+            HStack {
+                Text(String(row.position))
+                Text(row.candidateId ?? "—").textSelection(.enabled)
+                Spacer()
+                Text(label(row.outcome))
+            }
+        }.frame(height: 155)
+        Button(ru ? "Экспорт JSON…" : "Export JSON…") { exportFailed = false; exporting = true }
+            .fileExporter(isPresented: $exporting, document: ReportFile(report),
+                          contentType: .json, defaultFilename: "Potok-\(report.id)") { result in
+                if case .failure = result { exportFailed = true }
+            }
+        if exportFailed { Text(ru ? "Не удалось сохранить отчёт." : "Could not save report.") }
+    }
 
     var body: some View {
         VStack(alignment: .leading, spacing: 12) {
@@ -29,9 +68,7 @@ struct AccountVerification: View {
                 case .partial: Text(ru ? "В журнале · частично" : "Journal · partial")
                 case .unverified: Text(ru ? "В журнале · не подтверждено" : "Journal · unverified")
                 }
-                if let added = report.saved.added {
-                    Text((ru ? "Добавлено тогда · " : "Added at transfer · ") + String(added))
-                }
+                history(report)
                 let present = report.selected - report.missing.count
                 Text(ru ? "Сейчас в цели · \(present) из \(report.selected) уникальных треков"
                         : "Now in target · \(present) of \(report.selected) unique tracks")

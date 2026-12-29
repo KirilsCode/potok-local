@@ -205,8 +205,17 @@ extension AccountPreviewTests {
             let body = try XCTUnwrap(request.httpBody)
             XCTAssertEqual(try JSONDecoder().decode([String: String].self, from: body), ["targetId": "PL_fixture"])
             if status == 0 { throw URLError(.timedOut) }
+            let rows: [[String: Any]] = [
+                ["position": 1, "candidateId": "A", "outcome": "added"],
+                ["position": 2, "candidateId": "B", "outcome": "unverified"],
+                ["position": 3, "candidateId": "A", "outcome": "duplicate"],
+                ["position": 4, "candidateId": NSNull(), "outcome": "skipped"],
+                ["position": 5, "candidateId": "C", "outcome": "notSent"]
+            ]
             let result: [String: Any] = ["id": id.uuidString, "targetId": target, "selected": 3,
-                "saved": ["status": "partial", "added": 1] as [String: Any],
+                "saved": ["status": "partial", "added": 1, "already": 0, "skipped": 1, "duplicate": 1,
+                          "unverified": 1, "notSent": 1, "rows": rows] as [String: Any],
+                "accounts": "must not export",
                 "missing": ["B", "C"], "unverified": ["B"]]
             return (try JSONSerialization.data(withJSONObject: result), status)
         }, open: { _ in XCTFail(); return false })
@@ -221,6 +230,12 @@ extension AccountPreviewTests {
         let report = try await api.verify(id: id, target: target)
         XCTAssertEqual(report.saved.status, .partial)
         XCTAssertEqual(report.saved.added, 1)
+        XCTAssertNil(report.saved.failed)
+        let exported = try JSONEncoder().encode(report)
+        let copy = try JSONDecoder().decode(AccountConnection.Verification.self, from: exported)
+        XCTAssertEqual(copy.saved.rows.map(\.candidateId), ["A", "B", "A", nil, "C"])
+        XCTAssertEqual(copy.saved.rows.map(\.outcome), [.added, .unverified, .duplicate, .skipped, .notSent])
+        XCTAssertFalse(String(decoding: exported, as: UTF8.self).contains("accounts"))
         XCTAssertEqual(report.missing, ["B", "C"])
         XCTAssertEqual(report.unverified, ["B"])
         XCTAssertEqual(calls, 5)

@@ -360,6 +360,14 @@ test('native account owner pipe, private profile, loopback and OAuth boundaries'
     if (mode !== 'limited') {
       assert.equal(result.saved.status, stopped ? 'unverified' : 'done');
       assert.equal(result.selected, 2);
+      assert.deepEqual(result.saved.rows.map(row => row.position), [1, 2, 3]);
+      assert.deepEqual(result.saved.rows.map(row => row.candidateId), ['abcdefghijk', 'secondvideo', null]);
+      assert.deepEqual(result.saved.rows.map(row => row.outcome),
+        stopped ? ['unverified', 'notSent', 'skipped'] : ['added', 'added', 'skipped']);
+      assert.equal(result.saved.skipped, 1);
+      assert.equal(result.saved.failed, stopped ? undefined : 0);
+      assert.equal(result.saved.added, stopped ? undefined : 2);
+      assert.ok(!JSON.stringify(result).includes('synthetic'));
       assert.deepEqual(result.missing, stopped ? ['secondvideo'] : []);
     }
     await postPipe(apply, confirm, 404);

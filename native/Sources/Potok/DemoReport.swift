@@ -37,10 +37,10 @@ struct DemoReport: Encodable {
     }
 }
 
-private struct ReportFile: FileDocument {
-    static let readableContentTypes: [UTType] = [.json]
-    let report: DemoReport
-    init(_ report: DemoReport) { self.report = report }
+struct ReportFile<Report: Encodable>: FileDocument {
+    static var readableContentTypes: [UTType] { [.json] }
+    let report: Report
+    init(_ report: Report) { self.report = report }
     init(configuration: ReadConfiguration) throws { throw CocoaError(.fileReadUnsupportedScheme) }
     func fileWrapper(configuration: WriteConfiguration) throws -> FileWrapper {
         FileWrapper(regularFileWithContents: try JSONEncoder().encode(report))
