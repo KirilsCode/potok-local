@@ -1020,7 +1020,8 @@ function submitNativePreview(id, body) {
   }, error => {
     if (error.retryAfter) retryAt = Date.now() + error.retryAfter * 1000;
     job.transfer = { status: draft.status === 'partial' ? 'unverified' : 'failed',
-      code: error.status || 500, retryAfter: error.retryAfter, unverified: draft.pendingIds };
+      code: draft.stopRequested && error.status === 409 ? undefined : error.status || 500,
+      retryAfter: error.retryAfter, unverified: draft.pendingIds };
   });
   return { id, revision: body.revision };
 }
@@ -1321,6 +1322,7 @@ const server = createServer(async (request, response) => {
     if (method === 'POST' && path.startsWith('/api/')) {
       reject(request.headers.origin && request.headers.origin !== origin || request.headers['sec-fetch-site'] === 'cross-site', 'Запрос с другого сайта заблокирован.', 403);
       const body = await readJson(request);
+      if (native && path.endsWith('/stop')) return json(native.stop(preview, path.split('/')[3], body), 202);
       native?.assertMutable();
       if (native && path === '/api/preview') return json(startNativePreview(body), 202);
       if (native && path.endsWith('/apply')) return json(submitNativePreview(path.split('/')[3], body), 202);

@@ -18,6 +18,8 @@ struct AccountPreview: View {
 
     @State private var confirmation: AccountConnection.Confirmation?
     @State private var submitted = false
+    @State private var stopTask: Task<Void, Never>?
+    @State private var stopFailed = false
     @State private var verifying = false
     @State private var conflict = false
 
@@ -89,6 +91,7 @@ struct AccountPreview: View {
                             : "Conflict. Showing current decisions. Your change was not applied.")
                 }
                 if let transfer = draft.transfer {
+                    stopControls(draft, transfer)
                     transferStatus(transfer, draft.writeProgress)
                 } else if submitted {
                     Text(ru ? "Статус переноса не подтверждён." : "Transfer status is unknown.")
@@ -209,6 +212,25 @@ struct AccountPreview: View {
         }
     }
 
+    @ViewBuilder private func stopControls(_ draft: AccountConnection.Preview,
+                                           _ transfer: AccountConnection.Preview.Transfer) -> some View {
+        if transfer.status == .applying && draft.stopRequested != true {
+            Button(ru ? "Остановить после текущего пакета" : "Stop after current batch") {
+                guard stopTask == nil, !loading else { return }
+                stopFailed = false
+                stopTask = Task {
+                    do { try await api.stopTransfer(draft) }
+                    catch { stopFailed = true }
+                }
+            }.disabled(loading || stopTask != nil)
+            if stopFailed { Text(ru ? "Остановка не подтверждена." : "Stop not confirmed.") }
+        }
+        if draft.stopRequested == true {
+            Text(transfer.active ? (ru ? "Остановка…" : "Stopping…")
+                 : (ru ? "Остановлено. Сверьте цель." : "Stopped. Verify the target."))
+        }
+    }
+
     @ViewBuilder private func transferStatus(_ state: AccountConnection.Preview.Transfer,
                                              _ progress: AccountConnection.Preview.Progress?) -> some View {
         switch state.status {
@@ -242,6 +264,9 @@ struct AccountPreview: View {
                 loading = false
                 if draft?.status != "preparing" && draft?.transfer?.active != true { return }
                 try await Task.sleep(for: .seconds(1))
+                // Serialize the next poll behind a user-initiated stop on the same pipe.
+                await stopTask?.value
+                if stopFailed { stopTask = nil }
             } while true
         } catch { failure = error as? AccountConnection.Failure ?? .offline }
     }

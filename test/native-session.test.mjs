@@ -282,7 +282,7 @@ test('native account owner pipe, private profile, loopback and OAuth boundaries'
     }
     assert.fail('Timed out waiting for native transfer');
   }
-  for (const mode of ['changed', 'revoked', 'stop', 'limited', 'success']) {
+  for (const mode of ['changed', 'revoked', 'stop', 'cancel', 'limited', 'success']) {
     await openPipe(mode);
     await writeFile(join(root, 'accepted'), '[]');
     await writeFile(join(root, 'sent'), '');
@@ -318,15 +318,36 @@ test('native account owner pipe, private profile, loopback and OAuth boundaries'
     await pipeCommand('/api/disconnect/spotify', 409);
     await postPipe(path + '/review', choice, 409);
     assert.equal((await pipeCommand(path, 200)).transfer.status, 'applying');
+    const stopped = mode === 'stop' || mode === 'cancel';
+    const stop = path + '/stop';
+    const context = { targetId: selection.targetId, revision: 3 };
+    if (mode === 'cancel') {
+      assert.equal((await call(stop, next.auth, context)).status, 403);
+      await postPipe(reviewPath.replace('/review', '/stop'), context, 409);
+      await postPipe(stop, { ...context, targetId: 'PL_other' }, 409);
+      await postPipe(stop, { ...context, revision: 2 }, 409);
+      assert.deepEqual(await postPipe(stop, context, 202), { id: current, stopRequested: true });
+      await postPipe(stop, context, 409);
+      await postPipe(apply, confirm, 409);
+      await pipeCommand('/api/disconnect/spotify', 409);
+      assert.equal((await pipeCommand(path, 200)).stopRequested, true);
+    }
     if (mode === 'stop') previewOwner.child.stdin.end();
     await unlink(join(root, 'hold'));
     if (mode !== 'stop') {
       const limited = mode === 'limited';
-      await until(async () => (await pipeCommand(path, 200)).transfer.status === (limited ? 'unverified' : 'done'));
+      await until(async () => (await pipeCommand(path, 200)).transfer.status === (limited || stopped ? 'unverified' : 'done'));
       const { transfer } = await pipeCommand(path, 200);
       if (limited) {
         assert.equal(transfer.code, 429);
         assert.equal(transfer.retryAfter, 60);
+      } else if (stopped) {
+        await postPipe(stop, context, 409);
+        const report = await postPipe(path + '/verify', { targetId: selection.targetId }, 200);
+        assert.equal(report.saved.status, 'unverified');
+        assert.deepEqual(report.missing, ['secondvideo']);
+        assert.deepEqual(report.unverified, []);
+        await pipeCommand('/api/status', 200);
       } else assert.equal(transfer.added, 2);
       await postPipe(apply, confirm, limited ? 429 : 409);
       previewOwner.child.stdin.end();
@@ -337,12 +358,12 @@ test('native account owner pipe, private profile, loopback and OAuth boundaries'
     await postPipe(verify, { targetId:'PL_other' }, 409);
     const result = await postPipe(verify, { targetId:'PL_ok' }, mode === 'limited' ? 429 : 200);
     if (mode !== 'limited') {
-      assert.equal(result.saved.status, mode === 'stop' ? 'unverified' : 'done');
+      assert.equal(result.saved.status, stopped ? 'unverified' : 'done');
       assert.equal(result.selected, 2);
-      assert.deepEqual(result.missing, mode === 'stop' ? ['secondvideo'] : []);
+      assert.deepEqual(result.missing, stopped ? ['secondvideo'] : []);
     }
     await postPipe(apply, confirm, 404);
-    assert.equal(await sent(), mode === 'stop' ? 'abcdefghijk,' : 'abcdefghijk,secondvideo,');
+    assert.equal(await sent(), stopped ? 'abcdefghijk,' : 'abcdefghijk,secondvideo,');
     previewOwner.child.stdin.end();
     await previewOwner.closed;
   }

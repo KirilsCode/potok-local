@@ -82,6 +82,7 @@ struct AccountConnection {
         }
         struct Progress: Decodable { let attempted, responded: Int }
         let transfer: Transfer?
+        let stopRequested: Bool?
         let writeProgress: Progress?
 
         var selectedIDs: [String]? {
@@ -220,7 +221,7 @@ struct AccountConnection {
         let result: (Data, Int)
         do { result = try await transport(req) }
         catch { throw Failure.offline }
-        let accepted = path == "preview" || path.hasSuffix("/apply")
+        let accepted = path == "preview" || path.hasSuffix("/apply") || path.hasSuffix("/stop")
         switch result.1 {
         case 202 where accepted, 200 where !accepted: break
         case 429:
@@ -284,6 +285,17 @@ extension AccountConnection {
         let saved: Saved
         let selected: Int
         let missing, unverified: [String]
+    }
+
+    func stopTransfer(_ draft: Preview) async throws {
+        struct Receipt: Decodable { let id: UUID; let stopRequested: Bool }
+        guard draft.source == "spotify", draft.dest == "youtube", draft.status == "applying",
+              draft.transfer?.status == .applying, draft.stopRequested != true,
+              let revision = draft.revision else { throw Failure.busy }
+        let body = try JSONSerialization.data(withJSONObject: ["targetId": draft.targetId, "revision": revision] as [String: Any])
+        let receipt: Receipt = try await request("preview/" + draft.id.uuidString.lowercased() + "/stop",
+                                                 post: true, body: body)
+        guard receipt.id == draft.id, receipt.stopRequested else { throw Failure.malformed }
     }
 
     func verify(id: UUID, target: String) async throws -> Verification {

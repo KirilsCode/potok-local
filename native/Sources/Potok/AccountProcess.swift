@@ -85,7 +85,7 @@ final class AccountProcess {
         let read = path.range(of: #"^/api/preview/[a-f0-9-]{36}\z"#, options: .regularExpression) != nil
             || reads.contains(path) || AccountConnection.validTrackPath(path)
         guard url.absoluteString == "http://127.0.0.1:\(port)" + path,
-              read || path.range(of: #"^/api/(preview|preview/[a-f0-9-]{36}/(review|preflight|apply|verify)|config/spotify|(connect|disconnect)/(youtube|spotify))$"#,
+              read || path.range(of: #"^/api/(preview|preview/[a-f0-9-]{36}/(review|preflight|apply|verify|stop)|config/spotify|(connect|disconnect)/(youtube|spotify))$"#,
                          options: .regularExpression) != nil,
               request.httpMethod == (read ? "GET" : "POST") else { throw Failure.unavailable }
         waiting = true

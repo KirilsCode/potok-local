@@ -136,6 +136,10 @@ extension AccountPreviewTests {
             let data = try XCTUnwrap(JSONSerialization.jsonObject(with: body) as? [String: Any])
             XCTAssertEqual(data["targetId"] as? String, "PL_fixture")
             XCTAssertEqual(data["revision"] as? Int, 3)
+            if action == "stop" {
+                XCTAssertEqual(data.count, 2)
+                return (try JSONSerialization.data(withJSONObject: ["id": id.uuidString, "stopRequested": true] as [String: Any]), 202)
+            }
             XCTAssertEqual(data["confirmed"] as? Bool, true)
             if action == "apply" {
                 if code == 200 { throw URLError(.timedOut) }
@@ -173,11 +177,17 @@ extension AccountPreviewTests {
         let active = try await api.preview(source: .spotify, spotify: sp, youtube: "PL_fixture", id: id)
         XCTAssertEqual(active.transfer?.active, true)
         XCTAssertNil(active.selectedIDs)
+        try await api.stopTransfer(active)
+        snapshot["stopRequested"] = true
+        let draining = try await api.preview(source: .spotify, spotify: sp, youtube: "PL_fixture", id: id)
+        do { try await api.stopTransfer(draining); XCTFail() }
+        catch { XCTAssertEqual(error as? AccountConnection.Failure, .busy) }
+        snapshot["stopRequested"] = false
         snapshot["status"] = "done"
         snapshot["transfer"] = ["status": "done", "added": 1] as [String: Any]
         let done = try await api.preview(source: .spotify, spotify: sp, youtube: "PL_fixture", id: id)
         XCTAssertEqual(done.transfer?.added, 1)
-        XCTAssertEqual(calls.suffix(2), ["preflight", "apply"])
+        XCTAssertEqual(calls.suffix(3), ["preflight", "apply", "stop"])
     }
 }
 
