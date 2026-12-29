@@ -172,3 +172,20 @@ extension AccountConnectionTests {
         }
     }
 }
+
+extension AccountConnectionTests {
+    @MainActor
+    func testSelectedPlaylistPositions() async throws {
+        let client = try AccountConnection(port: 4317, transport: { req in
+            XCTAssertEqual(req.httpMethod, "GET")
+            XCTAssertEqual(req.url?.query, "provider=youtube&id=PL_fixture")
+            let rows = #"[{"position":1,"title":"A","artist":"","unavailable":false},{"position":2,"title":"","artist":"","unavailable":true},{"position":3,"title":"A","artist":"","unavailable":false}]"#
+            return (Data(rows.utf8), 200)
+        }, open: { _ in XCTFail(); return false })
+        let list = AccountConnection.Playlist(id: "PL_fixture", name: "Fixture", count: 3)
+        let rows = try await client.tracks(.youtube, playlist: list)
+        XCTAssertEqual(rows.map(\.id), [1, 2, 3])
+        XCTAssertTrue(rows[1].unavailable)
+        XCTAssertFalse(AccountConnection.validTrackPath("/api/tracks?provider=youtube&id=PL_fixture&demo=1"))
+    }
+}

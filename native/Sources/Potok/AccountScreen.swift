@@ -28,6 +28,11 @@ final class AccountPanel: ObservableObject {
         return try await api.playlists(service)
     }
 
+    func tracks(_ service: Service, playlist: AccountConnection.Playlist) async throws -> [AccountConnection.Track] {
+        guard !busy, let api, account(service) != nil else { throw AccountConnection.Failure.http(401) }
+        return try await api.tracks(service, playlist: playlist)
+    }
+
     func perform(_ action: Action) async {
         guard !busy else { return }
         busy = true

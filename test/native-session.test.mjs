@@ -31,9 +31,13 @@ test('native account owner pipe, private profile, loopback and OAuth boundaries'
       if (options.method !== 'GET') throw Error('Unexpected write');
       if (path.origin === 'https://api.spotify.com' && ['Bearer fixture', 'Bearer free'].includes(options.headers.Authorization)) {
         if (path.pathname === '/v1/me') return Response.json({ id: 'synthetic', product: options.headers.Authorization === 'Bearer fixture' ? 'premium' : undefined });
+        if (path.pathname === '/v1/playlists/' + 'A'.repeat(22) + '/items') {
+          const item = { id: 'track', type: 'track', name: 'Fixture', artists: [{ name: 'Artist' }] };
+          return Response.json({ items: [{ item }, { item: null }, { item }] });
+        }
         if (path.pathname === '/v1/me/playlists') return Response.json({ items: [
-          { id: 'mine', name: 'Fixture', owner: { id: 'synthetic' }, items: { total: 3 } },
-          { id: 'other', owner: { id: 'other' } }
+          { id: 'A'.repeat(22), name: 'Fixture', owner: { id: 'synthetic' }, items: { total: 3 } },
+          { id: 'B'.repeat(22), owner: { id: 'other' } }
         ] });
       }
       if (path.href.startsWith('https://www.googleapis.com/youtube/v3/channels?'))
@@ -124,11 +128,21 @@ test('native account owner pipe, private profile, loopback and OAuth boundaries'
   await writeFile(file, JSON.stringify(db));
   const reopened = launch();
   await once(reopened.child.stdout, 'data');
-  assert.deepEqual(await (await call(playlists, reopened.auth)).json(), [{ id: 'mine', name: 'Fixture', count: 3 }]);
+  assert.deepEqual(await (await call(playlists, reopened.auth)).json(), [{ id: 'A'.repeat(22), name: 'Fixture', count: 3 }]);
   assert.equal((await call('/api/playlists?provider=youtube', reopened.auth)).status, 403);
+  const tracks = '/api/tracks?provider=spotify&id=' + 'A'.repeat(22);
+  for (const headers of [{}, next.auth]) assert.equal((await call(tracks, headers)).status, 403);
+  for (const invalid of [tracks.replace('A'.repeat(22), 'B'.repeat(22)), tracks + '&demo=1']) {
+    assert.equal((await call(invalid, reopened.auth)).status, 403);
+  }
+  assert.equal((await call(tracks, reopened.auth, true)).status, 403);
+  const rows = await (await call(tracks, reopened.auth)).json();
+  assert.deepEqual(rows.map(row => [row.position, row.title, row.unavailable]),
+    [[1, 'Fixture', false], [2, '', true], [3, 'Fixture', false]]);
   const replace = { clientId: secondId, confirmReplace: true };
   assert.equal((await call(config, reopened.auth, replace)).status, 409);
   assert.equal((await call('/api/disconnect/spotify', reopened.auth, true)).status, 200);
+  assert.equal((await call(tracks, reopened.auth)).status, 401);
   assert.equal((await call(config, reopened.auth, replace)).status, 200);
   const result = await (await call('/api/connect/spotify', reopened.auth, true)).json();
   const query = new URL(result.url).searchParams;

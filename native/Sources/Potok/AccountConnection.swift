@@ -42,6 +42,29 @@ struct AccountConnection {
         try await request("playlists?provider=\(service.rawValue)")
     }
 
+    struct Track: Decodable, Identifiable {
+        let position: Int
+        let title: String
+        let artist: String
+        let unavailable: Bool
+        var id: Int { position }
+    }
+
+    static func validTrackPath(_ path: String) -> Bool {
+        path.range(of: #"^/api/tracks\?provider=(spotify&id=[A-Za-z0-9]{22}|youtube&id=[A-Za-z0-9_-]{2,100})\z"#,
+                   options: .regularExpression) != nil
+    }
+
+    func tracks(_ service: Service, playlist: Playlist) async throws -> [Track] {
+        let path = "tracks?provider=\(service.rawValue)&id=\(playlist.id)"
+        guard Self.validTrackPath("/api/" + path) else { throw Failure.malformed }
+        let tracks: [Track] = try await request(path)
+        guard tracks.enumerated().allSatisfy({ $0.element.position == $0.offset + 1 }) else {
+            throw Failure.malformed
+        }
+        return tracks
+    }
+
     func status() async throws -> Status { try await request("status") }
 
     // Caller must confirm removal of local access, pairs and drafts first.
@@ -111,7 +134,7 @@ struct AccountConnection {
         switch result.1 {
         case 200: break
         case 403:
-            if path == "playlists?provider=spotify",
+            if path == "playlists?provider=spotify" || path.hasPrefix("tracks?provider=spotify&"),
                let reason = try? JSONDecoder().decode(Reason.self, from: result.0),
                reason.error == "Spotify Premium не подтверждён." { throw Failure.premiumUnverified }
             throw Failure.forbidden

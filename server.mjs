@@ -910,7 +910,7 @@ function backupYouTube(demo) {
   const id = db.youtubeMusic?.userId;
   return !demo && id && configured('youtube') && db.accounts.youtube?.userId === id ? clients.youtube.live : null;
 }
-async function nativePlaylists(provider) {
+async function nativePlaylists(provider, selectedId = null) {
   const account = db.accounts[providerKey(provider)];
   reject(!account?.userId || account.kind || !account.accessToken ||
     !(account.expiresAt > Date.now() + 30_000), 'Reconnect account', 401);
@@ -931,7 +931,11 @@ async function nativePlaylists(provider) {
   reject(identity.userId !== account.userId, 'Account mismatch', 403);
   const lists = await official.playlists();
   current();
-  return lists.map(({ id, name, count }) => ({ id, name, count }));
+  if (selectedId === null) return lists.map(({ id, name, count }) => ({ id, name, count }));
+  reject(!lists.some(item => item.id === selectedId), 'Playlist not available', 403);
+  const tracks = await official.tracks(selectedId);
+  current();
+  return tracks.map(({ position, title, artist, unavailable }) => ({ position, title, artist, unavailable }));
 }
 
 async function playlistsFor(provider,demo) {
@@ -1105,6 +1109,9 @@ const server = createServer(async (request, response) => {
       extensionState: process.env.POTOK_EXTENSION_STATE,
       spotifyBrowserOnline: !demo && webSpotify.online(),
     });
+    if (native && method === 'GET' && path === '/api/tracks') {
+      return json(await nativePlaylists(url.searchParams.get('provider'), url.searchParams.get('id')));
+    }
     if (method === 'GET' && path === '/api/playlists') {
       const language = url.searchParams.get('lang');
       if (native) return json(await nativePlaylists(url.searchParams.get('provider')));

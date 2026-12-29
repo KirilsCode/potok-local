@@ -23,6 +23,8 @@ private struct AccountPlaylists: View {
     let name: String
     let ru: Bool
     @Environment(\.dismiss) private var dismiss
+    @State private var selected: AccountConnection.Playlist?
+    @State private var tracks: [AccountConnection.Track] = []
     @State private var rows: [AccountConnection.Playlist] = []
     @State private var failure: AccountConnection.Failure?
     @State private var loading = true
@@ -30,7 +32,10 @@ private struct AccountPlaylists: View {
     var body: some View {
         VStack(spacing: 14) {
             HStack {
-                Text((ru ? "Плейлисты · " : "Playlists · ") + name).font(.headline)
+                if selected != nil {
+                    Button(ru ? "Назад" : "Back") { selected = nil; loading = true }.disabled(loading)
+                }
+                Text(selected?.name ?? ((ru ? "Плейлисты · " : "Playlists · ") + name)).font(.headline).lineLimit(1)
                 Spacer()
                 Button(ru ? "Обновить" : "Refresh") { Task { await load() } }
                     .disabled(loading)
@@ -41,30 +46,50 @@ private struct AccountPlaylists: View {
                 ProgressView(ru ? "Загрузка…" : "Loading…")
             } else if let failure {
                 Text(message(failure))
+            } else if selected != nil {
+                if tracks.isEmpty {
+                    Text(ru ? "Нет треков" : "No tracks")
+                } else {
+                    List(tracks) { item in
+                        HStack {
+                            Text("\(item.position).")
+                            Text([item.artist, item.title].filter { !$0.isEmpty }.joined(separator: " — "))
+                            Spacer()
+                            if item.unavailable { Text(ru ? "Недоступно" : "Unavailable") }
+                        }.accessibilityElement(children: .combine)
+                    }
+                }
             } else if rows.isEmpty {
                 Text(ru ? "Нет доступных плейлистов" : "No playlists available")
             } else {
                 List(rows) { row in
-                    HStack {
-                        Text(row.name)
-                        Spacer()
-                        if let count = row.count { Text(String(count)).monospacedDigit() }
-                    }.accessibilityElement(children: .combine)
+                    Button { selected = row; loading = true } label: {
+                        HStack {
+                            Text(row.name)
+                            Spacer()
+                            if let count = row.count { Text(String(count)).monospacedDigit() }
+                            Image(systemName: "chevron.right").accessibilityHidden(true)
+                        }.contentShape(Rectangle())
+                    }.buttonStyle(.plain)
                 }
             }
             Spacer(minLength: 0)
         }
         .padding().frame(width: 480, height: 340)
         .interactiveDismissDisabled(loading)
-        .task { await load() }
+        .task(id: selected?.id) { await load() }
     }
 
     @MainActor private func load() async {
+        tracks = []
         rows = []
         failure = nil
         loading = true
         defer { loading = false }
-        do { rows = try await panel.playlists(service) }
+        do {
+            if let selected { tracks = try await panel.tracks(service, playlist: selected) }
+            else { rows = try await panel.playlists(service) }
+        }
         catch { failure = error as? AccountConnection.Failure ?? .offline }
     }
 
