@@ -1002,6 +1002,29 @@ async function checkSelection({ draft, from, to, check }) {
   return { source, target };
 }
 
+function submitNativePreview(id, body) {
+  const job = preview;
+  reject(!job || job.draft.id !== id, 'Unknown preview', 404);
+  const { draft } = job;
+  reject(draft.dest !== 'youtube', 'Unsupported native target', 403);
+  checkPreviewLimit();
+  native.bindNativeWrite(job, body, () => {
+    job.check();
+    reject(draft.status !== 'ready' || draft.expiresAt <= Date.now() ||
+      draft.review?.sequence !== body.revision || job.transfer, 'Refresh preview', 409);
+  });
+  // Hold the session lock before acknowledging. Keep the pipe free for status and EOF.
+  job.transfer = { status: 'validating' };
+  native.apply(job, body, writes, current => preview === current).then(result => {
+    job.transfer = result;
+  }, error => {
+    if (error.retryAfter) retryAt = Date.now() + error.retryAfter * 1000;
+    job.transfer = { status: draft.status === 'partial' ? 'unverified' : 'failed',
+      code: error.status || 500, retryAfter: error.retryAfter, unverified: draft.pendingIds };
+  });
+  return { id, revision: body.revision };
+}
+
 async function reviewNativePreview(id, body, preflight) {
   const job = preview;
   reject(!job || job.draft.id !== id, 'Unknown preview', 404);
@@ -1243,6 +1266,10 @@ const server = createServer(async (request, response) => {
       preview.check();
       if (preview.failure) throw preview.failure;
       const snapshot = visibleDraft(preview.draft);
+      if (preview.transfer) {
+        snapshot.transfer = preview.draft.status === 'applying' ? { status: 'applying' } : preview.transfer;
+        snapshot.canResume = false;
+      }
       snapshot.revision = preview.draft.review?.sequence ?? 0;
       snapshot.targetExpected = preview.targetExpected;
       snapshot.targetReceived = preview.targetReceived;
@@ -1296,6 +1323,12 @@ const server = createServer(async (request, response) => {
       const body = await readJson(request);
       native?.assertMutable();
       if (native && path === '/api/preview') return json(startNativePreview(body), 202);
+      if (native && path.endsWith('/apply')) return json(submitNativePreview(path.split('/')[3], body), 202);
+      if (native && path.endsWith('/verify')) {
+        checkPreviewLimit();
+        reject(Object.keys(body).length !== 1 || typeof body.targetId !== 'string', 'Invalid target');
+        return json(await native.verifyNativePlan(writes, native.profile, path.split('/')[3], body.targetId, nativeGrant));
+      }
       if (native && path.startsWith('/api/preview/')) return json(await reviewNativePreview(path.split('/')[3], body, path.endsWith('/preflight')));
       const [, , section, id, action] = path.split('/');
       if (section === 'diagnostics' && !id) {

@@ -17,6 +17,7 @@ test('native account owner pipe, private profile, loopback and OAuth boundaries'
   const port = foreign.address().port;
   const children = [];
   t.after(async () => {
+    await rm(join(root, 'hold'), { force: true });
     foreign.close();
     for (const { child, closed } of children) {
       if (child.exitCode === null) child.kill();
@@ -26,9 +27,25 @@ test('native account owner pipe, private profile, loopback and OAuth boundaries'
   });
   const origin = 'http://127.0.0.1:' + port;
   await writeFile(join(root, 'official-stub.mjs'), `
-    import { existsSync } from 'node:fs';
+    import { existsSync, readFileSync, writeFileSync, appendFileSync } from 'node:fs';
+    const accepted = () => existsSync('accepted') ? JSON.parse(readFileSync('accepted')) : [];
     globalThis.fetch = async (url, options) => {
       const path = new URL(url);
+      if (process.env.TEST_APPLY && options.method === 'POST' &&
+          path.origin + path.pathname === 'https://www.googleapis.com/youtube/v3/playlistItems') {
+        const { playlistId, resourceId } = JSON.parse(options.body).snippet;
+        const id = resourceId.videoId;
+        const log = JSON.parse(readFileSync('PotokNativeAccounts-v1/write-' + readFileSync('draft', 'utf8') + '.json'));
+        if (playlistId !== 'PL_ok' || log.plan.targetId !== playlistId || log.plan.revision !== 3 ||
+            !log.attempted.includes(id)) throw Error('Missing journal');
+        appendFileSync('sent', id + ',');
+        if (process.env.TEST_APPLY === 'limited' && id === 'secondvideo')
+          return Response.json({}, { status:429, headers:{ 'Retry-After':'60' } });
+        writeFileSync('accepted', JSON.stringify([...accepted(), id]));
+        if (process.env.TEST_APPLY === 'stop') await new Promise(resolve => process.stdin.once('end', resolve));
+        else while (existsSync('hold')) await new Promise(resolve => setTimeout(resolve, 10));
+        return Response.json({ id:'receipt' });
+      }
       if (options.method !== 'GET') throw Error('Unexpected write');
       if (path.origin === 'https://api.spotify.com' && ['Bearer fixture', 'Bearer free'].includes(options.headers.Authorization)) {
         if (path.pathname === '/v1/me') return Response.json({ id: existsSync('changed') ? 'other' : 'synthetic', product: options.headers.Authorization === 'Bearer fixture' ? 'premium' : undefined });
@@ -47,16 +64,18 @@ test('native account owner pipe, private profile, loopback and OAuth boundaries'
         switch (path.pathname) {
           case '/youtube/v3/channels': return page([{ id: 'synthetic', snippet: { title: 'Owner' } }]);
           case '/youtube/v3/playlists': return existsSync('revoked') ? page([]) : page(['PL_ok', 'PL_limit', 'PL_short'].map(id =>
-            ({ id, snippet: { title: id }, contentDetails: { itemCount: id === 'PL_short' ? 2 : 0 } })));
+            ({ id, snippet: { title: id }, contentDetails: { itemCount: id === 'PL_short' ? 2 : accepted().length } })));
           case '/youtube/v3/playlistItems':
+            if (path.searchParams.get('playlistId') === 'PL_ok')
+              return page(accepted().map(videoId => ({ contentDetails: { videoId }, snippet: { title:'Fixture' } })));
             if (path.searchParams.get('playlistId') === 'PL_limit')
               return Response.json({}, { status: 429, headers: { 'Retry-After': '60' } });
             return page(path.searchParams.get('playlistId') === 'PL_short' ? [{ snippet: { title: 'Unavailable' } }] : []);
           case '/youtube/v3/search': return page([{ id: {
             videoId: path.searchParams.get('q').startsWith('Second') ? 'secondvideo' : 'abcdefghijk'
           } }]);
-          case '/youtube/v3/videos': return page([{ id: path.searchParams.get('id'), contentDetails: { duration: 'PT3M' },
-            snippet: { categoryId: '10', title: path.searchParams.get('id') === 'secondvideo' ? 'Second' : 'Fixture', channelTitle: 'Artist' } }]);
+          case '/youtube/v3/videos': return page(path.searchParams.get('id').split(',').map(id => ({ id, contentDetails: { duration: 'PT3M' },
+            snippet: { categoryId: '10', title: path.searchParams.get('id') === 'secondvideo' ? 'Second' : 'Fixture', channelTitle: 'Artist' } })));
         }
       }
       if (path.href.startsWith('https://www.googleapis.com/youtube/v3/channels?'))
@@ -146,7 +165,7 @@ test('native account owner pipe, private profile, loopback and OAuth boundaries'
   db.accounts.youtube = { ...grant, grantedScope: 'https://www.googleapis.com/auth/youtube.force-ssl' };
   await writeFile(file, JSON.stringify(db));
   const selection = { source: 'spotify', sourceId: 'A'.repeat(22), dest: 'youtube', targetId: 'PL_ok' };
-  const previewOwner = launch({ TEST_PREVIEW: '1' }, '--native-pipe');
+  let previewOwner = launch({ TEST_PREVIEW: '1' }, '--native-pipe');
   await once(previewOwner.child.stdout, 'data');
   const previewPath = '/api/preview';
   const submit = (body, auth = previewOwner.auth) => call(previewPath, auth, body);
@@ -250,6 +269,79 @@ test('native account owner pipe, private profile, loopback and OAuth boundaries'
   previewOwner.child.stdin.end();
   await previewOwner.closed;
   assert.deepEqual(JSON.parse(await readFile(file, 'utf8')), db);
+  // Real server + owner pipe. Only the child provider transport is stubbed.
+  const openPipe = async mode => {
+    previewOwner = launch({ TEST_PREVIEW: '1', TEST_APPLY: mode }, '--native-pipe');
+    await once(previewOwner.child.stdout, 'data');
+  };
+  const postPipe = (path, body, code) => pipeCommand(path + '\t' + JSON.stringify(body), code);
+  async function until(predicate) {
+    for (let n = 0; n < 200; n++) {
+      if (await predicate()) return;
+      await new Promise(resolve => setTimeout(resolve, 10));
+    }
+    assert.fail('Timed out waiting for native transfer');
+  }
+  for (const mode of ['changed', 'revoked', 'stop', 'limited', 'success']) {
+    await openPipe(mode);
+    await writeFile(join(root, 'accepted'), '[]');
+    await writeFile(join(root, 'sent'), '');
+    const current = (await postPipe(previewPath, selection, 202)).id;
+    await poll(current);
+    const path = previewPath + '/' + current;
+    await writeFile(join(root, 'draft'), current);
+    for (const [revision, candidateId] of ['abcdefghijk', 'secondvideo', null].entries()) {
+      await postPipe(path + '/review', { revision, position: revision + 1, candidateId }, 200);
+    }
+    const apply = path + '/apply';
+    assert.equal((await call(apply, next.auth, confirm)).status, 403);
+    await postPipe(apply, { ...confirm, confirmed:false }, 400);
+    await postPipe(apply, { ...confirm, targetId:'PL_other' }, 400);
+    await postPipe(apply, { ...confirm, revision:2 }, 409);
+    if (mode === 'changed' || mode === 'revoked') {
+      await writeFile(join(root, mode), '');
+      await postPipe(apply, confirm, 202);
+      await until(async () => (await pipeCommand(path, 200)).transfer.code === 403);
+      assert.equal(await readFile(join(root, 'sent'), 'utf8'), '');
+      await unlink(join(root, mode));
+      previewOwner.child.stdin.end();
+      await previewOwner.closed;
+      continue;
+    }
+    await writeFile(join(root, 'hold'), '');
+    await postPipe(apply, confirm, 202);
+    const sent = () => readFile(join(root, 'sent'), 'utf8');
+    await until(async () => (await sent()).length > 0);
+    await postPipe(apply, confirm, 409);
+    await postPipe(previewPath, selection, 409);
+    await postPipe('/api/config/spotify', { clientId: first }, 409);
+    await pipeCommand('/api/disconnect/spotify', 409);
+    await postPipe(path + '/review', choice, 409);
+    assert.equal((await pipeCommand(path, 200)).transfer.status, 'applying');
+    if (mode === 'stop') previewOwner.child.stdin.end();
+    await unlink(join(root, 'hold'));
+    if (mode !== 'stop') {
+      const limited = mode === 'limited';
+      await until(async () => (await pipeCommand(path, 200)).transfer.status === (limited ? 'unverified' : 'done'));
+      const { transfer } = await pipeCommand(path, 200);
+      if (limited) {
+        assert.equal(transfer.code, 429);
+        assert.equal(transfer.retryAfter, 60);
+      } else assert.equal(transfer.added, 2);
+      await postPipe(apply, confirm, limited ? 429 : 409);
+      previewOwner.child.stdin.end();
+    }
+    await previewOwner.closed;
+    await openPipe(mode);
+    const verify = path + '/verify';
+    await postPipe(verify, { targetId:'PL_other' }, 409);
+    const result = await postPipe(verify, { targetId:'PL_ok' }, mode === 'limited' ? 429 : 200);
+    if (mode !== 'limited') assert.deepEqual(result.missing, mode === 'stop' ? ['secondvideo'] : []);
+    await postPipe(apply, confirm, 404);
+    assert.equal(await sent(), mode === 'stop' ? 'abcdefghijk,' : 'abcdefghijk,secondvideo,');
+    previewOwner.child.stdin.end();
+    await previewOwner.closed;
+  }
   const reopened = launch();
   await once(reopened.child.stdout, 'data');
   assert.equal((await call(previewPath + '/' + id, reopened.auth)).status, 404);
