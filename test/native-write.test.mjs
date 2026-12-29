@@ -5,7 +5,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { randomUUID } from 'node:crypto';
 import { reconcile } from '../lib/potok-engine.mjs';
-import { applyNativePlan, bindNativeWrite } from '../lib/native-write.mjs';
+import { applyNativePlan, bindNativeWrite, verifyNativePlan } from '../lib/native-write.mjs';
 import { appendTracks } from '../lib/operations.mjs';
 import { writeCheckpoints } from '../lib/write-checkpoint.mjs';
 
@@ -138,7 +138,69 @@ test('native plan precedes the first packet and reconciles a lost response witho
   job.profile = profile;
   const [first, duplicate] = await Promise.allSettled([submit(), submit()]);
   assert.deepEqual(first.value, { status: 'partial', added: 1, missing: ['C'], unverified: ['C'] });
+  assert.deepEqual(journal.readNative(draft.id).outcome, first.value);
   assert.equal(duplicate.reason.status, 409);
   await assert.rejects(submit(), { status: 409 });
   assert.deepEqual(sent, ['B', 'C']);
+});
+
+test('closing owner pipe drains one batch, restart verifies without resending', async t => {
+  const { spawn } = await import('node:child_process');
+  const { once } = await import('node:events');
+  const root = mkdtempSync(join(tmpdir(), 'potok-close-'));
+  const profile = join(root, 'PotokNativeAccounts-v1');
+  const id = randomUUID();
+  const child = spawn(process.execPath, ['--input-type=module', '-e', `
+    import { nativeSession } from './lib/native-session.mjs';
+    import { writeCheckpoints } from './lib/write-checkpoint.mjs';
+    const session = await nativeSession();
+    const draft = { id: '${id}', status: 'ready', expiresAt: Date.now()+60000,
+      source: 'spotify', dest: 'youtube', sourceId: 'list', targetId: 'target',
+      rows: ['A','B'].map(id => ({track:{}, options:[{id}]})),
+      review: { sequence: 2, choices: {0:'A',1:'B'} } };
+    const official = {
+      tracks: async () => [],
+      async add(target, ids, added, _, ctx) {
+        ctx.beforeWrite('A');
+        console.log('sending');
+        await new Promise(resolve => process.stdin.once('end', resolve));
+        added('A');
+        ctx.beforeWrite('B');
+        throw Error('unexpected second packet');
+      }
+    };
+    const job = { profile: session.profile, draft, check() {},
+      from: { current: () => ({userId:'source'}), playlists: async () => [{id:'list'}] },
+      to: { official, current: () => ({userId:'owner', grantedScope:'https://www.googleapis.com/auth/youtube.force-ssl'}),
+        playlists: async () => [{id:'target',count:0}] } };
+    await session.apply(job, { revision:2, confirmed:true, targetId:'target' },
+      writeCheckpoints(session.profile,true), () => true).catch(() => {});
+  `], { env: { POTOK_NATIVE_ROOT: root, PORT: '4317' }, stdio: ['pipe', 'pipe', 'inherit'], timeout: 10000 });
+  t.after(() => { if (child.exitCode === null) child.kill(); rmSync(root, { recursive:true, force:true }); });
+  const exited = once(child, 'exit');
+  child.stdin.write(Buffer.alloc(32, 1));
+  assert.equal(String((await Promise.race([once(child.stdout, 'data'), exited]))[0]).trim(), 'sending');
+  child.stdin.end();
+  assert.equal((await exited)[0], 0);
+  const journal = writeCheckpoints(profile, true);
+  const saved = journal.readNative(id);
+  assert.deepEqual(saved.attempted, ['A']);
+  assert.deepEqual(saved.responded, ['A']);
+  assert.equal(saved.outcome.status, 'unverified');
+  let owner = 'foreign', failed = true;
+  const grant = service => service === 'spotify'
+    ? { current: () => ({ userId:'source' }), playlists: async () => [{ id:'list' }] }
+    : { current: () => ({ userId:owner }), playlists: async () => [{ id:'target', count:1 }],
+      official: { async tracks() {
+        if (failed) throw Object.assign(new Error('Denied'), { status:403 });
+        return [{ id:'A' }];
+      } } };
+  const verify = target => verifyNativePlan(journal, profile, id, target, grant);
+  await assert.rejects(verify('other'), { status:409 });
+  await assert.rejects(verify('target'), { status:403 });
+  owner = 'owner';
+  await assert.rejects(verify('target'), /Denied/);
+  failed = false;
+  assert.deepEqual(await verify('target'), { missing:['B'], unverified:[] });
+  assert.deepEqual(journal.readNative(id), saved);
 });
