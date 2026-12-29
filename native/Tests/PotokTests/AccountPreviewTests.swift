@@ -141,7 +141,8 @@ extension AccountPreviewTests {
                 if code == 200 { throw URLError(.timedOut) }
                 return (try JSONSerialization.data(withJSONObject: ["id": snapshot["id"]!, "revision": 3]), 202)
             }
-            let counts = ["revision": 3, "selected": 2, "unique": 1, "skipped": 1, "retryAfter": 60]
+            if code != 200 { return (Data(#"{"error":"Rejected","retryAfter":60}"#.utf8), code) }
+            let counts = ["revision": 3, "selected": 2, "unique": 1, "skipped": 1]
             return (try JSONEncoder().encode(counts), code)
         }, open: { _ in XCTFail(); return false })
         let draft = try await api.preview(source: .spotify, spotify: sp, youtube: "PL_fixture", id: id)
