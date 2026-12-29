@@ -16,15 +16,17 @@ struct AccountPreview: View {
     @State private var failure: AccountConnection.Failure?
     @State private var running = false
 
+    @State private var confirmation: AccountConnection.Confirmation?
+    @State private var submitted = false
     @State private var conflict = false
 
     var body: some View {
         VStack(alignment: .leading, spacing: 12) {
             HStack {
-                Text(ru ? "Черновик · без записи в сервисы" : "Draft · no playlist writes").font(.headline)
+                Text(ru ? "Проверка переноса" : "Transfer review").font(.headline)
                 Spacer()
                 Button(ru ? "Закрыть" : "Close") { dismiss() }.keyboardShortcut(.cancelAction)
-                    .disabled(loading)
+                    .disabled(loading || (submitted && running))
             }
             if spotify.isEmpty || youtube.isEmpty {
                 if !loading {
@@ -40,9 +42,21 @@ struct AccountPreview: View {
                     picker("Spotify", spotify, $sp)
                     picker("YouTube", youtube, $yt)
                 }
-                .disabled(running || loading)
+                .disabled(running || loading || submitted)
                 .onChange(of: [sp, yt, String(reverse)]) { _ in draft = nil; failure = nil; conflict = false }
-                if draft?.status == "ready" {
+                if submitted {
+                    Button(ru ? "Обновить статус" : "Refresh status") { running = true }
+                        .disabled(loading || running)
+                } else if let draft, draft.status == "ready" {
+                    if reverse {
+                        Text(ru ? "Запись в Spotify недоступна." : "Writing to Spotify is unavailable.")
+                    } else if draft.selectedIDs != nil {
+                        Button(ru ? "Проверить перенос…" : "Check transfer…") { prepare(draft) }
+                            .disabled(loading || running || failure != nil)
+                    } else {
+                        Text(ru ? "Выберите или пропустите каждый трек. Нужен хотя бы один выбор."
+                                : "Choose or skip every track. Select at least one.")
+                    }
                     Button(ru ? "Обновить черновик" : "Refresh draft") { running = true }
                         .disabled(loading || running)
                 } else if !running {
@@ -52,18 +66,38 @@ struct AccountPreview: View {
             }
             if loading { ProgressView().controlSize(.small) }
             if let failure {
-                Text(AccountPlaylists.message(failure, ru: ru))
+                switch failure {
+                case .busy: Text(ru ? "409 · Конфликт. Обновите статус." : "409 · Conflict. Refresh status.")
+                case .offline: Text(ru ? "Нет ответа от движка." : "Engine did not respond.")
+                case .malformed: Text(ru ? "Данные не прошли проверку." : "Response validation failed.")
+                default: Text(AccountPlaylists.message(failure, ru: ru))
+                }
+                if submitted { Text(ru ? "Проверьте статус. Повторной отправки не будет."
+                                       : "Check status. The request will not be sent again.") }
             } else if let draft {
                 if conflict {
                     Text(ru ? "Конфликт. Показаны текущие решения. Изменение не применено."
                             : "Conflict. Showing current decisions. Your change was not applied.")
                 }
-                results(draft)
+                if let transfer = draft.transfer {
+                    transferStatus(transfer, draft.writeProgress)
+                } else if submitted {
+                    Text(ru ? "Статус переноса не подтверждён." : "Transfer status is unknown.")
+                } else { results(draft) }
             }
             Spacer(minLength: 0)
         }
-        .padding().frame(width: 540, height: 430)
-        .interactiveDismissDisabled(loading)
+        .padding().frame(width: 540, height: 490)
+        .interactiveDismissDisabled(loading || (submitted && running))
+        .alert(item: $confirmation) { plan in
+            let name = youtube.first { $0.id == plan.target }?.name ?? ""
+            let counts = ru ? "Выбрано \(plan.selected), уникальных \(plan.unique), пропущено \(plan.skipped)."
+                            : "Selected \(plan.selected), unique \(plan.unique), skipped \(plan.skipped)."
+            return Alert(title: Text(ru ? "Добавить треки в YouTube?" : "Add tracks to YouTube?"),
+                         message: Text("\(name) · \(plan.target)\n\(counts)"),
+                         primaryButton: .default(Text(ru ? "Добавить" : "Add")) { submit(plan) },
+                         secondaryButton: .cancel(Text(ru ? "Отмена" : "Cancel")))
+        }
         .task { await load() }
         .task(id: running) { if running { await preview() } }
     }
@@ -145,8 +179,48 @@ struct AccountPreview: View {
         }
     }
 
+    private func prepare(_ snapshot: AccountConnection.Preview) {
+        guard !loading, !running, !submitted else { return }
+        loading = true
+        Task {
+            defer { loading = false }
+            do { confirmation = try await api.preflight(snapshot) }
+            catch { failure = error as? AccountConnection.Failure ?? .offline }
+        }
+    }
+
+    private func submit(_ plan: AccountConnection.Confirmation) {
+        guard !submitted, !loading, !running, draft?.id == plan.id, yt == plan.target else { return }
+        submitted = true
+        loading = true
+        Task {
+            defer { loading = false }
+            do { try await plan.submit(); running = true }
+            catch { failure = error as? AccountConnection.Failure ?? .offline }
+        }
+    }
+
+    @ViewBuilder private func transferStatus(_ state: AccountConnection.Preview.Transfer,
+                                             _ progress: AccountConnection.Preview.Progress?) -> some View {
+        switch state.status {
+        case .validating: Text(ru ? "Проверка доступа…" : "Checking access…")
+        case .applying: Text(ru ? "Перенос…" : "Transferring…")
+        case .done: Text(ru ? "Перенос завершён" : "Transfer complete")
+        case .partial: Text(ru ? "Перенесено частично" : "Partially transferred")
+        case .failed: Text(ru ? "Не удалось начать перенос" : "Transfer failed to start")
+        case .unverified: Text(ru ? "Результат не подтверждён" : "Result unverified")
+        }
+        if let added = state.added { Text((ru ? "Добавлено · " : "Added · ") + String(added)) }
+        if let progress {
+            Text(ru ? "Ответов \(progress.responded) из \(progress.attempted) отправленных"
+                    : "Responses \(progress.responded) of \(progress.attempted) sent")
+        }
+        if let seconds = state.retryAfter { Text(AccountPlaylists.message(.retryAfter(seconds), ru: ru)) }
+        else if let code = state.code { Text("HTTP " + String(code)) }
+    }
+
     private func preview() async {
-        if draft?.status != "ready" { draft = nil }
+        if !submitted && draft?.status != "ready" { draft = nil }
         conflict = false
         failure = nil
         defer { loading = false; running = false }
@@ -157,7 +231,7 @@ struct AccountPreview: View {
                 draft = try await api.preview(source: reverse ? .youtube : .spotify,
                                               spotify: sp, youtube: yt, id: draft?.id)
                 loading = false
-                if draft?.status != "preparing" { return }
+                if draft?.status != "preparing" && draft?.transfer?.active != true { return }
                 try await Task.sleep(for: .seconds(1))
             } while true
         } catch { failure = error as? AccountConnection.Failure ?? .offline }

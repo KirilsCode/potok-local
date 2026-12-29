@@ -73,6 +73,31 @@ struct AccountConnection {
         let rows: [DemoDraft.Row]?
         let revision: Int?
         let review: DemoDraft.Review?
+        struct Transfer: Decodable {
+            enum Phase: String, Decodable { case validating, applying, done, partial, failed, unverified }
+            let status: Phase
+            let code, retryAfter, added: Int?
+            let missing, unverified: [String]?
+            var active: Bool { status == .validating || status == .applying }
+        }
+        struct Progress: Decodable { let attempted, responded: Int }
+        let transfer: Transfer?
+        let writeProgress: Progress?
+
+        var selectedIDs: [String]? {
+            guard source == "spotify", dest == "youtube", status == "ready", transfer == nil,
+                  let revision, review?.sequence == revision, let rows else { return nil }
+            var ids: [String] = []
+            for row in rows {
+                guard let position = row.position, let decision = decision(at: position) else { return nil }
+                if case .selected(let id) = decision {
+                    guard row.source.unavailable != true,
+                          row.options.contains(where: { $0.id == id && $0.unavailable != true }) else { return nil }
+                    ids.append(id)
+                }
+            }
+            return ids.isEmpty ? nil : ids
+        }
 
         enum Decision: Equatable { case selected(String), skipped }
         func decision(at position: Int) -> Decision? {
@@ -97,8 +122,8 @@ struct AccountConnection {
         }
         guard draft.source == source.rawValue, draft.dest == dest.rawValue,
               draft.sourceId == selection["sourceId"], draft.targetId == selection["targetId"],
-              ["preparing", "partial", "ready"].contains(draft.status) else { throw Failure.malformed }
-        if draft.status == "ready" {
+              ["preparing", "partial", "ready", "applying", "done"].contains(draft.status) else { throw Failure.malformed }
+        if draft.status == "ready" || draft.transfer != nil {
             guard let rows = draft.rows, rows.count == draft.total, rows.count == draft.processed,
                   rows.enumerated().allSatisfy({ $0.element.position == $0.offset + 1 }) else { throw Failure.malformed }
         }
@@ -107,7 +132,7 @@ struct AccountConnection {
 
     func decide(_ draft: Preview, position: Int, candidateID: String?) async throws -> (Preview, Bool) {
         struct Receipt: Decodable { let revision: Int }
-        guard draft.status == "ready", let revision = draft.revision,
+        guard draft.transfer == nil, draft.status == "ready", let revision = draft.revision,
               let source = Service(rawValue: draft.source),
               let row = draft.rows?.first(where: { $0.position == position }),
               candidateID == nil || row.options.contains(where: { $0.id == candidateID && $0.unavailable != true })
@@ -195,8 +220,9 @@ struct AccountConnection {
         let result: (Data, Int)
         do { result = try await transport(req) }
         catch { throw Failure.offline }
+        let accepted = path == "preview" || path.hasSuffix("/apply")
         switch result.1 {
-        case 202 where path == "preview", 200 where path != "preview": break
+        case 202 where accepted, 200 where !accepted: break
         case 429:
             if let seconds = (try? JSONDecoder().decode(Reason.self, from: result.0))?.retryAfter {
                 throw Failure.retryAfter(seconds)
@@ -212,5 +238,36 @@ struct AccountConnection {
         }
         guard let value = try? JSONDecoder().decode(T.self, from: result.0) else { throw Failure.malformed }
         return value
+    }
+}
+
+
+extension AccountConnection {
+    struct Confirmation: Identifiable {
+        let id: UUID
+        let target: String
+        let selected, unique, skipped: Int
+        let submit: @MainActor () async throws -> Void
+    }
+
+    func preflight(_ draft: Preview) async throws -> Confirmation {
+        struct Counts: Decodable { let revision, selected, unique, skipped: Int }
+        struct Receipt: Decodable { let id: UUID; let revision: Int }
+        guard let ids = draft.selectedIDs, let revision = draft.revision else { throw Failure.malformed }
+        let path = "preview/" + draft.id.uuidString.lowercased()
+        let body = try JSONSerialization.data(withJSONObject: [
+            "targetId": draft.targetId, "confirmed": true, "revision": revision
+        ] as [String: Any])
+        let counts: Counts = try await request(path + "/preflight", post: true, body: body)
+        guard counts.revision == revision, counts.selected == ids.count, counts.unique == Set(ids).count,
+              counts.skipped == (draft.total ?? 0) - ids.count else { throw Failure.malformed }
+        var used = false
+        return Confirmation(id: draft.id, target: draft.targetId, selected: counts.selected,
+                            unique: counts.unique, skipped: counts.skipped) {
+            guard !used else { throw Failure.busy }
+            used = true
+            let receipt: Receipt = try await self.request(path + "/apply", post: true, body: body)
+            guard receipt.id == draft.id, receipt.revision == revision else { throw Failure.malformed }
+        }
     }
 }

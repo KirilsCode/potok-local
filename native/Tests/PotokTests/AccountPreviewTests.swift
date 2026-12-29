@@ -111,3 +111,71 @@ extension AccountPreviewTests {
         XCTAssertEqual(calls, ["GET", "POST", "GET", "POST", "GET", "POST", "GET"])
     }
 }
+
+extension AccountPreviewTests {
+    @MainActor
+    func testConfirmedTransferNeverReplaysAfterTimeout() async throws {
+        let id = UUID()
+        let sp = String(repeating: "A", count: 22)
+        let track = ["id": "candidate", "title": "Fixture", "artist": "Artist"]
+        let rows = (1...3).map { i -> [String: Any] in
+            ["position": i, "source": track, "status": "review", "options": [track]]
+        }
+        let choices: [String: Any] = ["0": "candidate", "1": NSNull(), "2": "candidate"]
+        let review: [String: Any] = ["generation": 0, "sequence": 3, "choices": choices, "reviewed": [], "bulk": []]
+        var snapshot: [String: Any] = ["id": id.uuidString, "source": "spotify", "dest": "youtube",
+            "sourceId": sp, "targetId": "PL_fixture", "processed": 3, "total": 3, "status": "ready",
+            "revision": 3, "review": review, "rows": rows]
+        var code = 409
+        var calls: [String] = []
+        let api = try AccountConnection(port: 4317, transport: { request in
+            let action = try XCTUnwrap(request.url?.lastPathComponent)
+            if request.httpMethod == "GET" { return (try JSONSerialization.data(withJSONObject: snapshot), 200) }
+            calls.append(action)
+            let body = try XCTUnwrap(request.httpBody)
+            let data = try XCTUnwrap(JSONSerialization.jsonObject(with: body) as? [String: Any])
+            XCTAssertEqual(data["targetId"] as? String, "PL_fixture")
+            XCTAssertEqual(data["revision"] as? Int, 3)
+            XCTAssertEqual(data["confirmed"] as? Bool, true)
+            if action == "apply" {
+                if code == 200 { throw URLError(.timedOut) }
+                return (try JSONSerialization.data(withJSONObject: ["id": snapshot["id"]!, "revision": 3]), 202)
+            }
+            let counts = ["revision": 3, "selected": 2, "unique": 1, "skipped": 1, "retryAfter": 60]
+            return (try JSONEncoder().encode(counts), code)
+        }, open: { _ in XCTFail(); return false })
+        let draft = try await api.preview(source: .spotify, spotify: sp, youtube: "PL_fixture", id: id)
+        for failure in [AccountConnection.Failure.busy, .retryAfter(60)] {
+            do { _ = try await api.preflight(draft); XCTFail() }
+            catch { XCTAssertEqual(error as? AccountConnection.Failure, failure) }
+            code = 429
+        }
+        code = 200
+        let plan = try await api.preflight(draft)
+        XCTAssertEqual(plan.unique, 1)
+        for failure in [AccountConnection.Failure.offline, .busy] {
+            do { try await plan.submit(); XCTFail() }
+            catch { XCTAssertEqual(error as? AccountConnection.Failure, failure) }
+        }
+        XCTAssertEqual(calls, ["preflight", "preflight", "preflight", "apply"])
+        // A separate draft receives a valid 202 receipt.
+        let second = UUID()
+        snapshot["id"] = second.uuidString
+        let fresh = try await api.preview(source: .spotify, spotify: sp, youtube: "PL_fixture", id: second)
+        let confirmed = try await api.preflight(fresh)
+        code = 202
+        try await confirmed.submit()
+        snapshot["id"] = id.uuidString
+        snapshot["status"] = "applying"
+        snapshot["transfer"] = ["status": "applying"]
+        snapshot["writeProgress"] = ["attempted": 1, "responded": 0]
+        let active = try await api.preview(source: .spotify, spotify: sp, youtube: "PL_fixture", id: id)
+        XCTAssertEqual(active.transfer?.active, true)
+        XCTAssertNil(active.selectedIDs)
+        snapshot["status"] = "done"
+        snapshot["transfer"] = ["status": "done", "added": 1] as [String: Any]
+        let done = try await api.preview(source: .spotify, spotify: sp, youtube: "PL_fixture", id: id)
+        XCTAssertEqual(done.transfer?.added, 1)
+        XCTAssertEqual(calls.suffix(2), ["preflight", "apply"])
+    }
+}

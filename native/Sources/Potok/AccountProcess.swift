@@ -85,14 +85,14 @@ final class AccountProcess {
         let read = path.range(of: #"^/api/preview/[a-f0-9-]{36}\z"#, options: .regularExpression) != nil
             || reads.contains(path) || AccountConnection.validTrackPath(path)
         guard url.absoluteString == "http://127.0.0.1:\(port)" + path,
-              read || path.range(of: #"^/api/(preview|preview/[a-f0-9-]{36}/review|config/spotify|(connect|disconnect)/(youtube|spotify))$"#,
+              read || path.range(of: #"^/api/(preview|preview/[a-f0-9-]{36}/(review|preflight|apply)|config/spotify|(connect|disconnect)/(youtube|spotify))$"#,
                          options: .regularExpression) != nil,
               request.httpMethod == (read ? "GET" : "POST") else { throw Failure.unavailable }
         waiting = true
         defer { waiting = false }
         do {
             var command = Data(path.utf8)
-            if path == "/api/config/spotify" || path == "/api/preview" || path.hasSuffix("/review") {
+            if path == "/api/config/spotify" || path == "/api/preview" || path.hasPrefix("/api/preview/") {
                 guard let body = request.httpBody, body.count <= (path.hasPrefix("/api/preview") ? 280 : 96),
                       !body.contains(10), !body.contains(9) else { throw Failure.protocolError }
                 command.append(9)
