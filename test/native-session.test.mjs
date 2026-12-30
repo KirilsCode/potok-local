@@ -31,6 +31,17 @@ test('native account owner pipe, private profile, loopback and OAuth boundaries'
     const accepted = () => existsSync('accepted') ? JSON.parse(readFileSync('accepted')) : [];
     globalThis.fetch = async (url, options) => {
       const path = new URL(url);
+      if (path.origin === 'https://music.apple.com' && path.search === '?l=ru' && options.redirect === 'error') {
+        const id = path.pathname.split('/').at(-1);
+        const sections = [
+          { id: 'playlist-detail-header-section - ' + id, items: [{ title: 'Stub' }] },
+          { id: 'track-list - ' + id, items: ['101', '202', '101'].map(id => ({
+            id, title: id === '101' ? 'Fixture' : 'Second', artist: 'Artist'
+          })) },
+          { id: 'track-list-footer-section - ' + id, items: [{ description: id === 'pl.full' ? '3 songs' : '4 songs' }] }
+        ];
+        return new Response('<script id="serialized-server-data">' + JSON.stringify({data:[{data:{sections}}]}) + '</script>');
+      }
       if (process.env.TEST_PREVIEW && path.href === 'https://oauth2.googleapis.com/token') {
         const form = options.body;
         if (form.get('client_id') !== '123-demo.apps.googleusercontent.com' ||
@@ -438,6 +449,16 @@ test('native account owner pipe, private profile, loopback and OAuth boundaries'
   assert.deepEqual(await pipeCommand('chrome/disconnect', 200), {});
   assert.equal((await hello(extension, challenge)).status, 403);
   await pipeCommand('chrome/start\t' + extension, 200);
+  const apple = 'apple\thttps://music.apple.com/us/playlist/pl.';
+  await pipeCommand('apple\thttps://example.invalid/us/playlist/pl.full', 400);
+  await pipeCommand(apple + 'short', 400);
+  const appleRows = await pipeCommand(apple + 'full?discard=1', 200);
+  assert.deepEqual(appleRows.map(r => [r.position, r.ids.apple, r.partial]),
+    [[1, '101', false], [2, '202', false], [3, '101', false]]);
+  const appleDraft = await poll(await start({ source: 'csv', sourceId: appleRows[0].importId, dest: 'youtube', targetId: 'PL_ok' }));
+  assert.equal(appleDraft.data.status, 'ready');
+  assert.deepEqual(appleDraft.data.rows.map(r => r.originalPosition), [1, 2, 3]);
+  assert.ok(appleDraft.data.rows[0].options.some(t => t.id === 'abcdefghijk'));
   const csv = (text, count) => 'csv\t' + (count ? count + ':' : '') + Buffer.from(text).toString('base64');
   for (const positions of [[1, 3], [1, 1, 3], [2, 1, 3], [1, 2]]) {
     const [row] = await pipeCommand(csv('title,position\n' + positions.map(n => 'Fixture,' + n).join('\n'), 3), 200);

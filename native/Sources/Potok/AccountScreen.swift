@@ -101,13 +101,13 @@ final class AccountPanel: ObservableObject {
         return try await owner.chrome(action)
     }
 
-    func importCSV(_ file: URL, expected: Int?) async throws -> [AccountProcess.CSVRow] {
+    func importMetadata(_ read: (AccountProcess) async throws -> [AccountProcess.CSVRow]) async throws -> [AccountProcess.CSVRow] {
         guard !busy else { throw AccountProcess.Failure.busy }
         if owner == nil { await perform(.refresh) }
         guard let owner else { throw AccountProcess.Failure.unavailable }
         busy = true
         defer { busy = false }
-        return try await owner.importCSV(file, expected: expected)
+        return try await read(owner)
     }
 
     func history() async throws -> AccountProcess.History {
@@ -142,6 +142,7 @@ struct AccountScreen: View {
     @StateObject var panel = AccountPanel()
     @Environment(\.locale) private var locale
     @State private var chrome = false
+    @State private var apple = false
     @State private var preview = false
     @State private var verify = false
     @State private var confirmingReset = false
@@ -242,6 +243,13 @@ struct AccountScreen: View {
                             .accessibilityIdentifier("transfer.csv")
                             .keyboardShortcut("o")
                             .sheet(isPresented: $panel.showingCSV) { CSVImport(panel: panel, reverse: reverse, ru: ru) }
+                    }
+                    Divider()
+                    HStack {
+                        Label("Apple Music", systemImage: "music.note.list")
+                        Spacer()
+                        Button(ru ? "Публичная ссылка или CSV…" : "Public link or CSV…") { apple = true }
+                            .sheet(isPresented: $apple) { CSVImport(panel: panel, reverse: reverse, ru: ru, apple: true) }
                     }
                     Divider()
                     HStack {
@@ -668,8 +676,11 @@ private struct ImportTarget: View {
 
 private struct CSVImport: View {
     @ObservedObject var panel: AccountPanel
-    let reverse: Bool
+    @State var reverse = false
     let ru: Bool
+    var apple = false
+    @State private var link = ""
+    @State private var linkFailed = false
     @Environment(\.dismiss) private var dismiss
     @State private var count = ""
     @State private var rows: [AccountProcess.CSVRow] = []
@@ -677,6 +688,31 @@ private struct CSVImport: View {
 
     var body: some View {
         VStack(alignment: .leading) {
+            if apple {
+                Picker("Apple Music →", selection: $reverse) {
+                    Text("YouTube").tag(false)
+                    Text("Spotify").tag(true)
+                }.pickerStyle(.segmented)
+                HStack {
+                    TextField("https://music.apple.com/…/playlist/…", text: $link)
+                        .onChange(of: link) { _ in rows = []; linkFailed = false }
+                    Button(ru ? "Прочитать" : "Read playlist") {
+                        failed = false
+                        linkFailed = false
+                        rows = []
+                        Task {
+                            do { rows = try await panel.importMetadata { try await $0.importApple(link) } }
+                            catch { linkFailed = true }
+                        }
+                    }.disabled(link.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
+                }
+                if linkFailed {
+                    Text(ru ? "Не удалось прочитать полный публичный список. Проверьте ссылку или выберите CSV."
+                            : "Could not read the full public playlist. Check the link or choose CSV.")
+                }
+                Text(ru ? "Одна полная страница. Доступность треков не проверяется. Для CSV укажите число позиций. Столбцы: title, artist, position, apple_id."
+                        : "One complete page only. Track availability is unverified. For CSV, enter the track count. Columns: title, artist, position, apple_id.").font(.caption)
+            }
             Text(ru ? "Локальная проверка CSV · UTF-8 до 256 КиБ" : "Local CSV review · UTF-8 up to 256 KiB")
             HStack {
                 TextField(ru ? "Всего в источнике" : "Source track count", text: $count)
@@ -686,9 +722,11 @@ private struct CSVImport: View {
                     picker.allowedContentTypes = [.commaSeparatedText]
                     guard picker.runModal() == .OK, let file = picker.url else { return }
                     failed = false
+                    linkFailed = false
+                    link = ""
                     rows = []
                     Task {
-                        do { rows = try await panel.importCSV(file, expected: Int(count)) }
+                        do { rows = try await panel.importMetadata { try await $0.importCSV(file, expected: Int(count)) } }
                         catch { failed = true }
                     }
                 }
@@ -727,7 +765,7 @@ private struct CSVImport: View {
                 }
             }
         }
-        .padding().frame(width: 520, height: 360).disabled(panel.busy)
+        .padding().frame(width: 520, height: apple ? 490 : 360).disabled(panel.busy)
     }
 }
 #endif

@@ -236,6 +236,19 @@ final class AccountProcess {
         var id: Int { row }
     }
 
+    func importApple(_ link: String) async throws -> [CSVRow] {
+        guard var url = URLComponents(string: link.trimmingCharacters(in: .whitespacesAndNewlines)),
+              url.scheme == "https", url.host == "music.apple.com", url.user == nil, url.password == nil
+        else { throw Failure.protocolError }
+        url.query = nil
+        url.fragment = nil
+        guard let address = url.string, address.utf8.count <= 313,
+              address.rangeOfCharacter(from: .controlCharacters) == nil else { throw Failure.protocolError }
+        let (body, status) = try await exchange(Data("apple\t\(address)".utf8))
+        guard status == 200 else { throw Failure.protocolError }
+        return try JSONDecoder().decode([CSVRow].self, from: body)
+    }
+
     func importCSV(_ file: URL, expected: Int? = nil) async throws -> [CSVRow] {
         guard try file.resourceValues(forKeys: [.isRegularFileKey]).isRegularFile == true else {
             throw Failure.unavailable
