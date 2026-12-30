@@ -234,6 +234,7 @@ struct AccountScreen: View {
                            : "Connect YouTube in Accounts to match and transfer tracks.")
                      : (ru ? "YouTube подключён. После сверки подтвердите запись." : "YouTube connected. Confirm writing after review."))
             }
+            TransferHelp(reverse: reverse, ru: ru)
             GroupBox {
                 VStack(alignment: .leading, spacing: 14) {
                     HStack {
@@ -368,6 +369,35 @@ struct AccountScreen: View {
                     }.disabled(!panel.canConnect(service))
                 }
             }.padding(6)
+        }
+    }
+}
+
+struct TransferHelp: View {
+    let reverse: Bool
+    let ru: Bool
+
+    var helpURL: URL {
+        URL(string: reverse
+            ? "https://support.spotify.com/article/importing-your-playlists-to-spotify/"
+            : "https://support.google.com/youtubemusic/answer/14729358")!
+    }
+
+    var body: some View {
+        DisclosureGroup(ru ? "Как импортировать на телефоне" : "How to import on your phone") {
+            VStack(alignment: .leading, spacing: 6) {
+                if reverse {
+                    Text(ru ? "Spotify → Моя медиатека → Импорт музыки. В TuneMyMusic проверьте, есть ли YouTube Music в списке источников."
+                            : "Spotify → Your Library → Import your music. Check whether TuneMyMusic lists YouTube Music as a source.")
+                } else {
+                    Text(ru ? "YouTube Music → Профиль → Настройки → Конфиденциальность и данные → Перенос плейлистов из других приложений. Проверьте, есть ли Spotify в списке."
+                            : "YouTube Music → Profile → Settings → Privacy & data → Transfer playlists from other apps. Check whether Spotify is listed.")
+                }
+                Text(ru ? "До подключения проверьте разрешения, цену и лимит треков у партнёра. Если импорта нет, используйте CSV в Potok."
+                        : "Before connecting, check partner permissions, fees and track limits. If import is unavailable, use CSV in Potok.")
+                Link(reverse ? (ru ? "Справка Spotify" : "Spotify Support")
+                             : (ru ? "Справка YouTube Music" : "YouTube Music Help"), destination: helpURL)
+            }.font(.callout).frame(maxWidth: .infinity, alignment: .leading)
         }
     }
 }

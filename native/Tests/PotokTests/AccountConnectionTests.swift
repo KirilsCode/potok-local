@@ -4,6 +4,16 @@ import SwiftUI
 
 final class AccountConnectionTests: XCTestCase {
     @MainActor
+    func testTransferHelpOpensOnlyDestinationSupport() {
+        for ru in [true, false] {
+            XCTAssertEqual(TransferHelp(reverse: true, ru: ru).helpURL.absoluteString,
+                           "https://support.spotify.com/article/importing-your-playlists-to-spotify/")
+            XCTAssertEqual(TransferHelp(reverse: false, ru: ru).helpURL.absoluteString,
+                           "https://support.google.com/youtubemusic/answer/14729358")
+        }
+    }
+
+    @MainActor
     func testYouTubeSetupAndInsertEstimate() {
         for ru in [true, false] {
             let estimate = YouTubeGuide.estimate(unique: 632, ru: ru)
