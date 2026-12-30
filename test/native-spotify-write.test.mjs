@@ -5,7 +5,7 @@ import { mkdtempSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { authorize, makeProvider } from '../lib/providers.mjs';
-import { applyNativePlan, verifyNativePlan } from '../lib/native-write.mjs';
+import { applyNativePlan, applyNativeSuccessor, bindNativeWrite, verifyNativePlan } from '../lib/native-write.mjs';
 import { writeCheckpoints } from '../lib/write-checkpoint.mjs';
 
 test('native Spotify write safety with official client and synthetic transport', async t => {
@@ -26,7 +26,7 @@ test('native Spotify write safety with official client and synthetic transport',
   } };
   const body = { revision: 1, targetId, confirmed: true };
   for (const mode of ['scope', 'unknown', 'free', 'foreign', 'stop', 'switch', 'limited', 'lost',
-    'success', 'revoked', 'downgrade', 'laterLimit']) {
+    'success', 'successor', 'revoked', 'downgrade', 'laterLimit']) {
     const limited = mode === 'limited' || mode === 'laterLimit';
     const draft = { id: randomUUID(), source: 'youtube', sourceId: 'list', dest: 'spotify', targetId,
       status: 'ready', expiresAt: Date.now() + 600000, rows: selection.map(id => ({ track: {}, options: [{ id }] })),
@@ -61,7 +61,18 @@ test('native Spotify write safety with official client and synthetic transport',
       return Response.json({ snapshot_id: 'fixture' });
     });
     const apply = () => applyNativePlan(job, body, journal, current => current === job);
-    if (['scope', 'unknown', 'free', 'foreign'].includes(mode)) {
+    if (mode === 'successor') {
+      const binding = bindNativeWrite(job, body, () => {});
+      draft.accounts = binding.accounts;
+      draft.target = { id:targetId };
+      journal.begin(draft, new Set(ids.slice(1)), null, binding);
+      const run = () => applyNativeSuccessor(journal, profile, draft.id, { ...body, ids:ids.slice(1) },
+        provider => provider === 'spotify' ? to : from, () => {});
+      const child = await run();
+      assert.deepEqual(child.batches.map(b => [b.state, b.ids.length]), [['accepted',100],['accepted',1]]);
+      await assert.rejects(run(), { status:409 });
+      assert.deepEqual(batches.flat(), ids.slice(1));
+    } else if (['scope', 'unknown', 'free', 'foreign'].includes(mode)) {
       await assert.rejects(apply(), { status: 403 });
       assert.deepEqual(batches, []);
     } else {

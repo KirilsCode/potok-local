@@ -214,6 +214,51 @@ test('closing owner pipe drains one batch, restart verifies without resending', 
     assert.deepEqual((await reserve()).ids, ['B']);
     await assert.rejects(reserve(), { status:409 });
     session.assertMutable();
+    for (const scenario of ['ok', 'timeout', '429', 'stop', 'permissions', 'foreign', 'removed', 'delayed']) {
+      const ids = ['A', 'B', 'C'];
+      const copy = { ...structuredClone(draft), id: crypto.randomUUID(), target:{id:'target'},
+        rows: ids.map(id => ({ track:{}, options:[{id}] })),
+        review:{sequence:2, choices:{0:'A',1:'B',2:'C'}} };
+      const bound = session.bindNativeWrite({ ...job, draft:copy }, confirm, () => {});
+      copy.accounts = bound.accounts;
+      journal.begin(copy, new Set(ids), null, bound).sending(['A']);
+      const controller = new AbortController(), sent = [], tracks = [];
+      const account = job.to.current();
+      const to = { current: () => account,
+        playlists: async () => scenario === 'removed' && sent.length ? [] : [{id:'target',count:tracks.length}],
+        official: {
+          tracks: async () => tracks.slice(),
+          async add(target, batch, added, _, ctx) {
+            assert.throws(session.assertMutable, { status:409 });
+            assert.equal(target, 'target');
+            ctx.beforeWrite(...batch);
+            const last = writeCheckpoints(session.profile, true).readNative(copy.id).successor.batches.at(-1);
+            assert.deepEqual(last, { ids:batch, state:'intent' });
+            sent.push(...batch);
+            if (scenario === 'timeout') throw Error('Lost response');
+            if (scenario === '429') throw Object.assign(Error('Limited'), { status:429, retryAfter:30 });
+            if (scenario === 'stop') controller.abort();
+            if (scenario === 'foreign') account.userId = 'other';
+            if (scenario === 'permissions') account.grantedScope = '';
+            if (scenario !== 'delayed') tracks.push({ id:batch[0] });
+            added(batch[0]);
+          }
+        }
+      };
+      const run = signal => session.applySuccessor(copy.id, { ...confirm, ids:['B','C'] },
+        journal, service => service === 'spotify' ? job.from : to, signal);
+      if (scenario === 'ok') await run(controller.signal);
+      else await assert.rejects(run(controller.signal), scenario === 'timeout' ? /Lost response/ :
+        { status: scenario === '429' ? 429 : ['foreign','permissions','removed'].includes(scenario) ? 403 : 409 });
+      Object.assign(account, job.to.current());
+      await assert.rejects(run(new AbortController().signal), {status:409});
+      const batches = writeCheckpoints(session.profile, true).readNative(copy.id).successor.batches;
+      assert.deepEqual(sent, scenario === 'ok' ? ['B','C'] : ['B']);
+      assert.deepEqual(batches.map(b => b.state), sent.map(() =>
+        ['429','timeout'].includes(scenario) ? 'uncertain' : 'accepted'));
+      if (scenario === '429') assert.ok(batches[0].retryAt > Date.now());
+      session.assertMutable();
+    }
     await submit().catch(() => {});
   `], { env: { POTOK_NATIVE_ROOT: root, PORT: '4317' }, stdio: ['pipe', 'pipe', 'inherit'], timeout: 10000 });
   t.after(() => { if (child.exitCode === null) child.kill(); rmSync(root, { recursive:true, force:true }); });
