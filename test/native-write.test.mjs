@@ -401,3 +401,39 @@ test('sync reservation binds the updated CSV and fails closed on interrupted rec
     assert.throws(() => open().readSync());
   }
 });
+
+test('sync transitions are ordered, durable and never replayed on recovery', t => {
+  const [a, b] = ['rightvid001', 'rightvid002'];
+  const plan = { parentId:randomUUID(), parentSourceId:randomUUID(), sourceId:randomUUID(),
+    account:'owner', targetId:'PL_ok', revision:3, missing:[{ position:2, id:a }, { position:5, id:b }] };
+  for (const mode of ['complete','lost','interrupted','stale','limit','wrong-id','disk']) {
+    const dir = mkdtempSync(join(tmpdir(), 'sync-transition-'));
+    t.after(() => rmSync(dir, { recursive:true, force:true }));
+    const open = () => writeCheckpoints(dir, true);
+    const journal = open();
+    const run = journal.reserveSync(plan, () => plan);
+    const record = (id, state, current = () => plan) => journal.recordSyncBatch(run, id, state, current);
+    record(a, 'intent');
+    assert.equal(open().readSync().batches[0].state, 'intent');
+    record(a, 'accepted');
+    const expected = [{ id:a, state:'accepted' }];
+    if (mode === 'stale') assert.throws(() => record(b, 'intent', () => ({ ...plan, revision:4 })));
+    else if (mode === 'limit') assert.throws(() => record(b, 'intent', () => { throw Error('429'); }), /429/);
+    else if (mode === 'wrong-id') assert.throws(() => record(a, 'intent'));
+    else {
+      record(b, 'intent');
+      if (mode === 'disk') {
+        writeFileSync(join(dir, 'sync.json.tmp'), '', { mode:0o600 });
+        assert.throws(() => record(b, 'accepted'));
+        assert.throws(() => open().readSync());
+        continue;
+      }
+      const state = mode === 'complete' ? 'accepted' : mode === 'lost' ? 'uncertain' : 'intent';
+      if (state !== 'intent') record(b, state);
+      expected.push({ id:b, state });
+    }
+    assert.throws(() => record(b, 'intent'));
+    assert.throws(() => open().recordSyncBatch(run, b, 'intent', () => plan));
+    assert.deepEqual(open().readSync().batches, expected);
+  }
+});
