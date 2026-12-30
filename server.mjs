@@ -1349,7 +1349,7 @@ const server = createServer(async (request, response) => {
       } catch (error) {
         message = labelError(error);
         if (google && attempt === googleGeneration && !accountFor('youtube')) {
-          googleIssue = error.status === 429 ? 'quota' : error.status === 403 ? 'permission'
+          googleIssue = error.status === 429 ? (error.googleIssue || 'rate') : error.status === 403 ? 'permission'
             : url.searchParams.has('error') ? 'declined' : 'incomplete';
         }
       }

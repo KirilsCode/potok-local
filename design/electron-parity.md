@@ -51,6 +51,9 @@ Preview сверяет одноразовый код и ожидаемый Origi
 
 ### Подключение цели YouTube
 
+В разделе «Аккаунты» доступна инструкция по [Desktop OAuth](https://developers.google.com/identity/protocols/oauth2/native-app) и [квотам YouTube](https://developers.google.com/youtube/data/determine_quota_cost). По умолчанию search.list имеет отдельный лимит 100 вызовов в день. В общей квоте 10 000 ед. в день playlistItems.list стоит 1 ед. за страницу, playlistItems.insert — 50 ед. за позицию. Для 632 новых ID только добавления потребуют 31 600 ед. Фактический остаток смотрите в [Google Cloud](https://console.cloud.google.com/iam-admin/quotas).
+
+
 1. В своём проекте Google Cloud включите YouTube Data API v3, настройте экран согласия и аудиторию. В режиме тестирования добавьте разрешённого тестового пользователя. Создайте OAuth-клиент **Desktop app** и скачайте JSON. Не публикуйте файл.
 2. Preview → «Запустить» → «Выбрать JSON Google Desktop…». Принимается раздел `installed`. ID и секрет клиента действуют до остановки движка, адреса OAuth берутся из движка. Нужны свободный порт 4317 и доступный канал YouTube.
 3. Нажмите «Войти в браузере» у YouTube, проверьте разрешение `youtube.force-ssl` (оно шире чтения), пройдите штатный вход и нажмите «Обновить». Действуют правила согласия и квоты Google. «Плейлисты» показывает плейлисты канала через YouTube Data API. Полное совпадение с библиотекой YouTube Music не гарантируется.

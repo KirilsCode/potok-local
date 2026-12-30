@@ -105,7 +105,12 @@ test('native account owner pipe, private profile, loopback and OAuth boundaries'
       if (process.env.TEST_PREVIEW && path.origin === 'https://www.googleapis.com') {
         const page = items => Response.json({ items });
         switch (path.pathname) {
-          case '/youtube/v3/channels': return page([{ id: existsSync('other-channel') ? 'foreign' : 'synthetic', snippet: { title: 'Owner' } }]);
+          case '/youtube/v3/channels':
+            if (existsSync('google-limit')) {
+              const reason = readFileSync('google-limit', 'utf8');
+              return Response.json({ error:{ errors:[{reason}] } }, { status:reason === 'quotaExceeded' ? 403 : 429 });
+            }
+            return page([{ id: existsSync('other-channel') ? 'foreign' : 'synthetic', snippet: { title: 'Owner' } }]);
           case '/youtube/v3/playlists': return existsSync('revoked') ? page([]) : page(['PL_ok', 'PL_limit', 'PL_short'].map(id =>
             ({ id, snippet: { title: id }, contentDetails: { itemCount: id === 'PL_short' ? 2 : accepted().length } })));
           case '/youtube/v3/playlistItems':
@@ -246,6 +251,16 @@ test('native account owner pipe, private profile, loopback and OAuth boundaries'
   await pipeCommand(google, 200);
   await call(stale + '&code=ok');
   assert.equal((await pipeCommand('/api/status', 200)).accounts.youtube, null);
+  await call(await beginGoogle() + '&error=access_denied');
+  assert.equal((await pipeCommand('/api/status', 200)).googleIssue, 'declined');
+  for (const [reason, issue] of [['quotaExceeded','quota'], ['rateLimitExceeded','rate']]) {
+    await writeFile(join(root, 'google-limit'), reason);
+    await call(await beginGoogle() + '&code=ok');
+    const rejected = await pipeCommand('/api/status', 200);
+    assert.equal(rejected.googleIssue, issue);
+    assert.equal(rejected.accounts.youtube, null);
+    await unlink(join(root, 'google-limit'));
+  }
   await call(await beginGoogle() + '&code=missing');
   assert.equal((await pipeCommand('/api/status', 200)).googleIssue, 'permission');
   await call(await beginGoogle() + '&code=ok');

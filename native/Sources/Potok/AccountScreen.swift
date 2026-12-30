@@ -286,6 +286,7 @@ struct AccountScreen: View {
 
     @ViewBuilder private var accounts: some View {
         Text(ru ? "Аккаунты и профиль" : "Accounts and profile").font(.title2.bold())
+        YouTubeGuide(ru: ru)
         if panel.status != nil {
             row(.spotify, "Spotify · OAuth")
             SpotifyConfig(panel: panel, ru: ru)
@@ -337,18 +338,9 @@ struct AccountScreen: View {
                 guard picker.runModal() == .OK, let file = picker.url else { return }
                 Task { await panel.configureGoogle(file) }
             }
-            Group {
-                switch panel.status?.googleIssue {
-                case "permission": Text(ru ? "Проверьте разрешения и доступ к YouTube Data API v3."
-                                           : "Check permissions and YouTube Data API v3 access.")
-                case "quota": Text(ru ? "Достигнут лимит запросов YouTube." : "YouTube request limit reached.")
-                case "declined": Text(ru ? "Google не предоставил доступ." : "Google did not grant access.")
-                case "incomplete": Text(ru ? "Вход не завершён. Проверьте клиент и канал YouTube."
-                                           : "Sign-in incomplete. Check your client and YouTube channel.")
-                default: Text(ru ? "Включите YouTube Data API v3 и настройте согласие в Google Cloud. Действуют квоты."
-                                 : "Enable YouTube Data API v3 and set up consent in Google Cloud. Quotas apply.")
-                }
-            }.font(.caption)
+            if let issue = YouTubeGuide.issue(panel.status?.googleIssue, ru: ru) {
+                Text(issue).font(.callout).fixedSize(horizontal: false, vertical: true)
+            }
         }
     }
 

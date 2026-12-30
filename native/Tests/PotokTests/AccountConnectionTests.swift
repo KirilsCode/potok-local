@@ -4,6 +4,18 @@ import SwiftUI
 
 final class AccountConnectionTests: XCTestCase {
     @MainActor
+    func testYouTubeSetupAndInsertEstimate() {
+        for ru in [true, false] {
+            let estimate = YouTubeGuide.estimate(unique: 632, ru: ru)
+            XCTAssertTrue(estimate.contains("31600"))
+            XCTAssertTrue(estimate.contains(ru ? "неизвестен" : "unknown"))
+            let issues = ["permission", "quota", "rate", "declined", "incomplete"]
+            XCTAssertEqual(Set(issues.compactMap { YouTubeGuide.issue($0, ru: ru) }).count, issues.count)
+            XCTAssertNil(YouTubeGuide.issue(nil, ru: ru))
+        }
+    }
+
+    @MainActor
     func testContinuationSheetAndSingleUseConfirmation() async throws {
         let id = UUID().uuidString.lowercased(), nonce = UUID().uuidString.lowercased()
         let target = "PL_fixture"

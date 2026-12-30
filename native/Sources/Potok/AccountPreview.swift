@@ -130,8 +130,9 @@ struct AccountPreview: View {
             let name = (imported != nil ? targets : (plan.destination == "spotify" ? spotify : youtube)).first { $0.id == plan.target }?.name ?? ""
             let counts = ru ? "Выбрано \(plan.selected), уникальных \(plan.unique), пропущено \(plan.skipped)."
                             : "Selected \(plan.selected), unique \(plan.unique), skipped \(plan.skipped)."
+            let estimate = plan.destination == "youtube" ? "\n" + YouTubeGuide.estimate(unique: plan.unique, ru: ru) : ""
             return Alert(title: Text(ru ? "Добавить треки в \(service)?" : "Add tracks to \(service)?"),
-                         message: Text("\(name) · \(plan.target)\n\(counts)"),
+                         message: Text("\(name) · \(plan.target)\n\(counts)\(estimate)"),
                          primaryButton: .default(Text(ru ? "Добавить" : "Add")) { submit(plan) },
                          secondaryButton: .cancel(Text(ru ? "Отмена" : "Cancel")))
         }
@@ -315,7 +316,13 @@ struct AccountPreview: View {
                     : "Responses \(progress.responded) of \(progress.attempted) sent")
         }
         if let seconds = state.retryAfter { Text(AccountPlaylists.message(.retryAfter(seconds), ru: ru)) }
-        else if state.code == 403 {
+        else if state.code == 429 {
+            Text(ru ? "429 · Проверьте квоты проекта и подождите. Перед продолжением сверьте цель."
+                    : "429 · Check project quotas and wait. Verify the target before continuing.")
+        } else if state.code == 403 && imported?.dest == .youtube {
+            Text(ru ? "403 · Проверьте YouTube Data API v3, разрешения и владельца плейлиста."
+                    : "403 · Check YouTube Data API v3, permissions and playlist ownership.")
+        } else if state.code == 403 {
             Text(ru ? "403 · Проверьте Premium, права доступа и владельца плейлиста."
                     : "403 · Check Premium, permissions and playlist ownership.")
         }
