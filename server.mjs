@@ -1289,7 +1289,7 @@ let syncReservation; // Private owner pipe, never persisted or accepted by /appl
 let pendingSync;
 function syncReadback(id, input) {
   const account = nativeGrant('youtube').current().userId;
-  const saved = writes.readSync();
+  const saved = writes.readSync(input.run);
   reject(!saved || saved.plan.account !== account, 'Sync unavailable', 403);
   const { parentId, sourceId, targetId, revision, missing } = saved.plan;
   reject(parentId !== id || !isDeepStrictEqual(input, { run:saved.run, sourceId, targetId, revision,
@@ -1344,7 +1344,7 @@ async function nativeImportDelta(id, body) {
         };
         native.assertMutable();
         try {
-          const run = writes.reserveSync(binding(item.job, item.snapshot), live);
+          const run = writes.reserveSync(binding(item.job, item.snapshot), live, current.targetIDs);
           const confirmation = randomUUID();
           pendingSync = { id, confirmation, current:live, targetIDs:current.targetIDs,
             reference:{ ...item.input, run, missing:current.plan.missing } };

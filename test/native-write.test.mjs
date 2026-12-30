@@ -5,7 +5,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { randomUUID } from 'node:crypto';
 import { reconcile } from '../lib/potok-engine.mjs';
-import { appendSyncOne, appendSyncQueue, applyNativePlan, bindNativeWrite, nativeHistory, reserveNativeSuccessor, verifyNativePlan } from '../lib/native-write.mjs';
+import { priorNativeAttempts, appendSyncOne, appendSyncQueue, applyNativePlan, bindNativeWrite, nativeHistory, reserveNativeSuccessor, verifyNativePlan } from '../lib/native-write.mjs';
 import { appendTracks } from '../lib/operations.mjs';
 import { writeCheckpoints } from '../lib/write-checkpoint.mjs';
 
@@ -533,5 +533,34 @@ test('short sync queue stops on drift, throttling or a lost second reply without
     assert.deepEqual(sent, ids.slice(0, mode === 'ok' ? 3 : mode === 'lost' ? 2 : mode === 'over-limit' ? 0 : 1));
     assert.deepEqual(journal.readSync().batches, sent.map((id,i) => ({ id,
       state:mode === 'revision' ? 'intent' : mode === 'lost' && i === 1 ? 'uncertain' : 'accepted' })));
+  }
+});
+
+test('sync rollover requires fully accepted, visible IDs and preserves old status across restart', t => {
+  for (const state of ['accepted', 'uncertain']) {
+    const dir = mkdtempSync(join(tmpdir(), 'sync-roll-'));
+    t.after(() => rmSync(dir, { recursive:true, force:true }));
+    const open = () => writeCheckpoints(dir, true);
+    const journal = open();
+    const id = 'rightvid001';
+    const first = { parentId:randomUUID(), parentSourceId:randomUUID(), sourceId:randomUUID(),
+      account:'owner', targetId:'PL_ok', revision:3, missing:[{ position:2, id }] };
+    const run = journal.reserveSync(first, () => first);
+    journal.recordSyncBatch(run, id, 'intent', () => first);
+    journal.recordSyncBatch(run, id, state, () => first);
+    const next = { ...first, sourceId:randomUUID(), missing:[{ position:4, id:'rightvid002' }] };
+    const reserve = (plan, visible) => open().reserveSync(plan, () => plan, visible);
+    assert.throws(() => reserve(next, []));
+    assert.throws(() => reserve({ ...next, account:'other' }, [id]));
+    assert.throws(() => reserve({ ...next, targetId:'other' }, [id]));
+    if (state === 'uncertain') assert.throws(() => reserve(next, [id]));
+    else {
+      const nextRun = reserve(next, [id]);
+      assert.notEqual(nextRun, run);
+      assert.equal(open().syncStatus(nextRun, next).rows[0].status, 'notSent');
+      assert.throws(() => journal.recordSyncBatch(run, id, 'intent', () => first));
+      assert.ok(priorNativeAttempts(open(), dir, 'PL_ok', 'owner').has(id));
+    }
+    assert.equal(open().syncStatus(run, first).rows[0].status, state);
   }
 });
