@@ -321,7 +321,14 @@ extension AccountConnection {
 extension AccountConnection {
     struct Verification: Codable, Equatable {
         struct Saved: Codable, Equatable {
+            struct Successor: Codable, Equatable {
+                let id: UUID
+                let accepted, uncertain, intent, notSent: Int
+            }
+            let successor: Successor?
             struct Row: Codable, Equatable {
+                enum Attempt: String, Codable { case accepted, uncertain, intent, notSent }
+                let continuation: Attempt?
                 enum Outcome: String, Codable { case added, already, skipped, duplicate, notSent, unverified }
                 let position: Int
                 let originalPosition: Int?
@@ -343,7 +350,7 @@ extension AccountConnection {
 
         // Absence alone cannot distinguish an unsent ID from delayed visibility.
         var missingUnsent: [Saved.Row] {
-            guard saved.status != .done else { return [] }
+            guard saved.successor == nil, saved.status != .done else { return [] }
             var eligible = Set(missing).subtracting(unverified)
             for row in saved.rows where row.outcome != .notSent && row.outcome != .duplicate {
                 if let id = row.candidateId { eligible.remove(id) }

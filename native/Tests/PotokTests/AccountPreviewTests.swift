@@ -328,5 +328,23 @@ extension AccountPreviewTests {
         do { _ = try await api.prepareContinuation(report); XCTFail() }
         catch { XCTAssertEqual(error as? AccountConnection.Failure, .http(429)) }
         XCTAssertEqual(calls, 9)
+
+        var json = try XCTUnwrap(JSONSerialization.jsonObject(with: exported) as? [String: Any])
+        var saved = try XCTUnwrap(json["saved"] as? [String: Any])
+        var rows = try XCTUnwrap(saved["rows"] as? [[String: Any]])
+        rows[4]["continuation"] = "intent"
+        saved["rows"] = rows
+        saved["successor"] = ["id": UUID().uuidString, "intent": 1, "accepted": 0,
+                              "uncertain": 0, "notSent": 0] as [String: Any]
+        json["saved"] = saved
+        json["unverified"] = ["B", "C"]
+        let pending = try JSONDecoder().decode(AccountConnection.Verification.self,
+            from: JSONSerialization.data(withJSONObject: json))
+        XCTAssertEqual(pending.saved.rows[4].outcome, .notSent)
+        XCTAssertEqual(pending.saved.rows[4].continuation, .intent)
+        XCTAssertEqual(pending.saved.successor?.intent, 1)
+        XCTAssertTrue(pending.missingUnsent.isEmpty)
+        let encoded = try JSONEncoder().encode(pending)
+        XCTAssertEqual(try JSONDecoder().decode(AccountConnection.Verification.self, from: encoded), pending)
     }
 }

@@ -2,6 +2,13 @@
 import SwiftUI
 import UniformTypeIdentifiers
 
+private extension AccountConnection.Verification.Saved.Successor {
+    func summary(_ ru: Bool) -> String {
+        ru ? "Продолжение · Принято \(accepted) · Нет ответа \(intent) · Неизвестно \(uncertain) · Не отправлено \(notSent)"
+           : "Continuation · Accepted \(accepted) · Pending \(intent) · Unknown \(uncertain) · Not sent \(notSent)"
+    }
+}
+
 @MainActor
 struct AccountVerification: View {
     let api: AccountConnection
@@ -37,12 +44,21 @@ struct AccountVerification: View {
                 : "Added \(added) · Already present \(saved.already) · Skipped \(saved.skipped) · Failed \(failed)")
         Text(ru ? "Повторы \(saved.duplicate) · Не отправлено \(saved.notSent) · Не подтверждено \(saved.unverified)"
                 : "Duplicates \(saved.duplicate) · Not sent \(saved.notSent) · Unverified \(saved.unverified)")
+        if let child = saved.successor { Text(child.summary(ru)).font(.callout) }
         List(plan ?? saved.rows, id: \.position) { row in
             HStack {
                 Text(String(row.originalPosition ?? row.position))
                 Text(row.candidateId ?? "—").textSelection(.enabled)
                 Spacer()
                 Text(label(row.outcome))
+                if let attempt = row.continuation {
+                    switch attempt {
+                    case .accepted: Text(ru ? "→ Принято" : "→ Accepted")
+                    case .intent: Text(ru ? "→ Нет ответа" : "→ Pending")
+                    case .uncertain: Text(ru ? "→ Неизвестно" : "→ Unknown")
+                    case .notSent: Text(ru ? "→ Не отправлено" : "→ Not sent")
+                    }
+                }
             }
         }.frame(height: 155)
         if let plan {
@@ -100,8 +116,8 @@ struct AccountVerification: View {
                 let present = report.selected - report.missing.count
                 Text(ru ? "Сейчас в цели · \(present) из \(report.selected) уникальных треков"
                         : "Now in target · \(present) of \(report.selected) unique tracks")
-                Text(ru ? "Отсутствует \(report.missing.count), из них отправлено без подтверждения \(report.unverified.count)"
-                        : "Missing \(report.missing.count), including \(report.unverified.count) unconfirmed attempts")
+                Text(ru ? "Отсутствует \(report.missing.count), из них с попыткой записи \(report.unverified.count)"
+                        : "Missing \(report.missing.count), including \(report.unverified.count) attempted IDs")
             }
             if let failure {
                 switch failure {
@@ -174,6 +190,7 @@ struct AccountHistory: View {
                             }
                             Text("\(entry.source) → \(entry.dest) · \(entry.targetId)").textSelection(.enabled)
                             let added = entry.added.map { String($0) } ?? "—"
+                            if let child = entry.successor { Text(child.summary(ru)).font(.caption) }
                             Text(ru ? "Добавлено \(added) · Было \(entry.already) · Пропуск \(entry.skipped) · Не подтверждено \(entry.unverified) · Не отправлено \(entry.notSent)"
                                     : "Added \(added) · Existing \(entry.already) · Skipped \(entry.skipped) · Unverified \(entry.unverified) · Not sent \(entry.notSent)")
                                 .font(.caption)

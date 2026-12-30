@@ -211,6 +211,7 @@ final class AccountProcess {
             let id: UUID
             let at: Double
             let source, dest, targetId: String
+            let successor: AccountConnection.Verification.Saved.Successor?
             let status: AccountConnection.Verification.Saved.Status
             let added: Int?
             let already, skipped, unverified, notSent: Int

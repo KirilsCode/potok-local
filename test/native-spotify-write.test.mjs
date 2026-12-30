@@ -71,6 +71,13 @@ test('native Spotify write safety with official client and synthetic transport',
       const child = await run();
       assert.deepEqual(child.batches.map(b => [b.state, b.ids.length]), [['accepted',100],['accepted',1]]);
       await assert.rejects(run(), { status:409 });
+      const report = await verifyNativePlan(writeCheckpoints(profile, true), profile, draft.id, targetId,
+        provider => provider === 'spotify' ? to : from);
+      assert.equal(report.saved.successor.accepted, 101);
+      assert.deepEqual(report.missing, []);
+      assert.equal(report.saved.rows[1].continuation, 'accepted');
+      assert.equal(report.saved.rows[102].outcome, 'duplicate');
+      assert.equal(report.saved.rows[102].continuation, undefined);
       assert.deepEqual(batches.flat(), ids.slice(1));
     } else if (['scope', 'unknown', 'free', 'foreign'].includes(mode)) {
       await assert.rejects(apply(), { status: 403 });
