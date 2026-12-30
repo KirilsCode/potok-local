@@ -3,12 +3,29 @@ import SwiftUI
 #if POTOK_PREVIEW
 @main
 enum PreviewEntry {
-    @MainActor static func main() async throws {
+    @MainActor static func main() {
         guard Array(CommandLine.arguments.dropFirst()) == ["--smoke-preview"] else {
             PreviewApp.main()
             return
         }
         setbuf(stdout, nil)
+        let app = NSApplication.shared
+        app.setActivationPolicy(.accessory)
+        Task { @MainActor in
+            do {
+                try await smoke()
+                print("Preview GUI pairing smoke completed")
+                exit(0)
+            } catch {
+                print("Preview smoke failed: \(type(of: error))")
+                exit(1)
+            }
+        }
+        app.run()
+        exit(1)
+    }
+
+    @MainActor private static func smoke() async throws {
         try await checkWindow("en", .darkAqua)
         let files = FileManager.default
         let root = files.temporaryDirectory.appendingPathComponent(UUID().uuidString)
@@ -135,11 +152,10 @@ enum PreviewEntry {
             }
             // AppKit controls may consume mouseUp inside their tracking loop.
             let down = mouse(.leftMouseDown)
-            NSApp.postEvent(mouse(.leftMouseUp), atStart: true)
+            let up = mouse(.leftMouseUp)
+            NSApp.postEvent(up, atStart: true)
             w.sendEvent(down)
-            if let up = NSApp.nextEvent(matching: .leftMouseUp, until: .distantPast, inMode: .default, dequeue: true) {
-                w.sendEvent(up)
-            }
+            try await Task.sleep(for: .milliseconds(150))
             print("Preview GUI dispatched mouse events: \(name)")
         }
         try await click("accounts")

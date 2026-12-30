@@ -106,7 +106,9 @@ jobs:
           cp ../test/native-session.test.mjs "$smoke/test/"
           ln -s "$contents/Resources/engine/server.mjs" "$smoke/server.mjs"
           cd "$smoke"
-          env -i PATH='' POTOK_UI_CAPTURE=1 "$contents/MacOS/Potok" --smoke-preview
+          set -o pipefail
+          env -i PATH='' POTOK_UI_CAPTURE=1 "$contents/MacOS/Potok" --smoke-preview | tee "$RUNNER_TEMP/preview-smoke.log"
+          grep -Fx 'Preview GUI pairing smoke completed' "$RUNNER_TEMP/preview-smoke.log"
           env -i PATH='' "$contents/Helpers/node" --test test/native-session.test.mjs
       - uses: actions/upload-artifact@v4
         if: success() || failure()
