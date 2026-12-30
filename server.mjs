@@ -1292,7 +1292,7 @@ async function nativeImportDelta(id, body) {
   try {
     const { syncAction, ...input } = body;
     const item = syncReservation;
-    if (syncAction === 'cancel' || syncAction === 'confirm') {
+    if (syncAction === 'cancel' || syncAction === 'confirm' || syncAction === 'reserve') {
       reject(!item || item.id !== id || item.confirmation !== input.confirmation, 'Refresh plan', 409);
       syncReservation = undefined; // Consume before I/O, including failed or interrupted checks.
       if (syncAction === 'cancel') return { readOnly:true, cancelled:true };
@@ -1301,6 +1301,22 @@ async function nativeImportDelta(id, body) {
           missing:item.plan.missing }), 'Refresh plan', 409);
       const current = await compareImports(id, item.input);
       reject(item.expires <= Date.now() || !isDeepStrictEqual(current, item.snapshot), 'Refresh plan', 409);
+      if (syncAction === 'reserve') {
+        const binding = (job, snapshot) => ({
+          parentId:job.draft.id, parentSourceId:job.imported.importId, sourceId:snapshot.plan.sourceId,
+          targetId:job.draft.targetId, account:snapshot.account, revision:job.draft.review?.sequence ?? 0,
+          missing:snapshot.plan.missing
+        });
+        try {
+          const run = writes.reserveSync(binding(item.job, item.snapshot), () => {
+            native.assertMutable();
+            reject(preview !== item.job || native.imported('csv')?.importId !== current.plan.sourceId ||
+              preview.to.current().userId !== current.account, 'Stale sync', 409);
+            return binding(preview, current);
+          });
+          return { readOnly:true, reserved:true, run };
+        } catch { throw new AppError('Cannot reserve sync', 409); }
+      }
       return { readOnly:true, checked:true, missing:current.plan.missing };
     }
     syncReservation = undefined;

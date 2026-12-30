@@ -916,6 +916,17 @@ test('native account owner pipe, private profile, loopback and OAuth boundaries'
     await writeFile(journalPath, '{');
     await prepareMissing(fresh, 409);
     await unlink(journalPath);
+    const consent = { ...await reserve(), syncAction:'reserve' };
+    const reserved = await prepareMissing(fresh, 200, consent);
+    assert.equal(reserved.readOnly && reserved.reserved, true);
+    const savedSync = JSON.parse(await readFile(join(profile, 'sync.json'), 'utf8'));
+    assert.equal(savedSync.run, reserved.run);
+    assert.equal(savedSync.plan.parentId, draftId);
+    assert.equal(savedSync.plan.sourceId, fresh.importId);
+    assert.deepEqual(savedSync.plan.missing, missing.missing);
+    assert.deepEqual(savedSync.batches, []);
+    await prepareMissing(fresh, 409, consent);
+    assert.deepEqual((await prepareMissing(fresh, 200)).missing, []);
     await assert.rejects(stat(join(root, 'unexpected-write')), { code:'ENOENT' });
     assert.equal((await readFile(meter, 'utf8')).includes('search'), false);
     await unlink(meter);

@@ -369,3 +369,35 @@ test('closing owner pipe drains one batch, restart verifies without resending', 
   assert.equal(nativeHistory(journal, profile, currentGrant).incomplete, true);
 
 });
+
+test('sync reservation binds the updated CSV and fails closed on interrupted recovery', t => {
+  const dir = mkdtempSync(join(tmpdir(), 'sync-'));
+  t.after(() => rmSync(dir, { recursive:true, force:true }));
+  const open = () => writeCheckpoints(dir, true);
+  const plan = { parentId:randomUUID(), parentSourceId:randomUUID(), sourceId:randomUUID(),
+    account:'owner', targetId:'PL_ok', revision:3, missing:[
+      { position:2, id:'rightvid001' }, { position:5, id:'rightvid002' }
+    ] };
+  const file = join(dir, 'sync.json');
+  for (const patch of [{ account:'other' }, { revision:4 }, { targetId:'PL_other' }])
+    assert.throws(() => open().reserveSync(plan, () => ({ ...plan, ...patch })));
+  writeFileSync(file + '.tmp', '', { mode:0o600 });
+  assert.throws(() => open().reserveSync(plan, () => plan));
+  assert.throws(() => open().readSync());
+  unlinkSync(file + '.tmp');
+  const run = open().reserveSync(plan, () => plan);
+  const saved = open().readSync();
+  assert.equal(saved.run, run);
+  assert.equal(statSync(file).mode & 0o777, 0o600);
+  for (const state of ['intent','accepted','uncertain']) {
+    const batches = [{ id:plan.missing[0].id, state }];
+    writeFileSync(file, JSON.stringify({ ...saved, batches }));
+    assert.deepEqual(open().readSync().batches, batches);
+    assert.throws(() => open().reserveSync(plan, () => plan));
+  }
+  for (const patch of [{ plan:{ ...plan, revision:4 } }, { batches:[{ id:'other', state:'accepted' }] },
+    { batches:plan.missing.map(({ id }) => ({ id, state:'uncertain' })) }]) {
+    writeFileSync(file, JSON.stringify({ ...saved, ...patch }));
+    assert.throws(() => open().readSync());
+  }
+});
