@@ -8,6 +8,8 @@ enum PreviewEntry {
             PreviewApp.main()
             return
         }
+        try await checkWindow("ru", .aqua)
+        try await checkWindow("en", .darkAqua)
         let files = FileManager.default
         let root = files.temporaryDirectory.appendingPathComponent(UUID().uuidString)
         let other = files.temporaryDirectory.appendingPathComponent(UUID().uuidString)
@@ -59,6 +61,60 @@ enum PreviewEntry {
               !files.fileExists(atPath: root.appendingPathComponent("PotokNativeAccounts-v1/session.lock").path)
         else { throw AccountProcess.Failure.protocolError }
         print("Preview handshake, port conflict, status and shutdown passed")
+    }
+
+    // Exercise only this app's window. No screen capture or system accessibility permissions.
+    @MainActor private static func checkWindow(_ language: String, _ appearance: NSAppearance.Name) async throws {
+        _ = NSApplication.shared
+        let host = NSHostingView(rootView: AccountScreen().environment(\.locale, Locale(identifier: language)))
+        let window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 900, height: 620),
+                              styleMask: [.titled, .resizable], backing: .buffered, defer: false)
+        window.appearance = NSAppearance(named: appearance)
+        window.contentView = host
+        window.makeKeyAndOrderFront(nil)
+        defer { window.orderOut(nil) }
+
+        func find<T: NSView>(_ view: NSView, _ matches: (T) -> Bool) -> T? {
+            if let item = view as? T, matches(item) { return item }
+            for child in view.subviews {
+                if let item = find(child, matches) { return item }
+            }
+            return nil
+        }
+        func waitFor(_ stage: String, _ ready: () -> Bool) async throws {
+            for _ in 0..<100 {
+                if ready() { return }
+                try await Task.sleep(nanoseconds: 30_000_000)
+            }
+            FileHandle.standardError.write(Data("Preview window failed at \(stage)\n".utf8))
+            throw AccountProcess.Failure.timeout
+        }
+        try await waitFor("layout") { host.bounds.width >= 800 }
+        host.layoutSubtreeIfNeeded()
+        guard let image = host.bitmapImageRepForCachingDisplay(in: host.bounds) else {
+            throw AccountProcess.Failure.protocolError
+        }
+        host.cacheDisplay(in: host.bounds, to: image)
+        if let png = image.representation(using: .png, properties: [:]), ProcessInfo.processInfo.environment["POTOK_UI_CAPTURE"] == "1" {
+            try png.write(to: URL(fileURLWithPath: "preview-\(language).png"), options: .withoutOverwriting)
+        }
+        let title = language == "ru" ? "Импорт без входа…" : "Import without sign-in…"
+        try await waitFor("CSV button") {
+            guard let button = find(host, { (b: NSButton) in b.title == title && b.isEnabled }) else { return false }
+            button.performClick(nil)
+            return true
+        }
+        try await waitFor("CSV sheet and count focus") {
+            guard let sheet = window.attachedSheet, let content = sheet.contentView,
+                  let field = find(content, { (f: NSTextField) in f.isEditable }) else { return false }
+            return sheet.makeFirstResponder(field) && field.currentEditor() != nil
+        }
+        guard let sheet = window.attachedSheet, let content = sheet.contentView,
+              let close = find(content, { (b: NSButton) in b.title == (language == "ru" ? "Закрыть" : "Close") })
+        else { throw AccountProcess.Failure.protocolError }
+        close.performClick(nil)
+        try await waitFor("dismissal") { window.attachedSheet == nil }
+        print("Preview window CSV button, sheet, keyboard focus and close passed (\(language))")
     }
 }
 private struct PreviewApp: App {

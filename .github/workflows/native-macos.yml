@@ -106,8 +106,14 @@ jobs:
           cp ../test/native-session.test.mjs "$smoke/test/"
           ln -s "$contents/Resources/engine/server.mjs" "$smoke/server.mjs"
           cd "$smoke"
-          env -i PATH='' "$contents/MacOS/Potok" --smoke-preview
+          env -i PATH='' POTOK_UI_CAPTURE=1 "$contents/MacOS/Potok" --smoke-preview
           env -i PATH='' "$contents/Helpers/node" --test test/native-session.test.mjs
+      - uses: actions/upload-artifact@v4
+        with:
+          name: Preview-window
+          path: ${{ runner.temp }}/preview/preview-*.png
+          if-no-files-found: error
+          retention-days: 7
       - uses: actions/upload-artifact@v4
         with:
           name: Potok-Demo-arm64-artifact
