@@ -1,6 +1,7 @@
 import { isDeepStrictEqual } from 'node:util';
 import { draftSchema, upgradeDrafts, validateReview } from './lib/draft-review.mjs';
 import { manualSearch, priorSearches, fillBatch, supportsBatch } from './lib/spotify-search.mjs';
+import { priorNativeAttempts } from './lib/native-write.mjs';
 import { writeCheckpoints } from './lib/write-checkpoint.mjs';
 import { checkpoints } from './lib/checkpoints.mjs';
 import { writingProgress, matchingProgress, timedSearch, resolvePosition, searchQueue, checkStop } from './lib/recovery.mjs';
@@ -1284,19 +1285,28 @@ async function searchImportedPreview(id, { position, revision, query }) {
 
 // A replacement CSV invalidates the old draft for all mutations. Only compare
 // its decisions here, without installing a new draft or carrying over consent.
+let comparingImports = false;
 async function nativeImportDelta(id, body) {
+  reject(comparingImports, 'Comparison in progress', 409);
+  comparingImports = true;
+  try { return await compareImports(id, body); }
+  finally { comparingImports = false; }
+}
+
+async function compareImports(id, body) {
+  const planning = body.missingOnly === true;
   const job = preview;
   const draft = job?.draft;
   const fresh = native.imported('csv');
   reject(!draft || draft.id !== id || draft.source !== 'csv' || draft.dest !== 'youtube' ||
     job.imported.name !== 'CSV' || fresh?.name !== 'CSV' || fresh === job.imported ||
     fresh.importId !== body.sourceId || draft.targetId !== body.targetId ||
-    Object.keys(body).length !== 3, 'Refresh CSV comparison', 409);
+    Object.keys(body).length !== (planning ? 4 : 3), 'Refresh CSV comparison', 409);
   reject(fresh.partial || job.imported.partial, 'Complete CSV snapshots required', 409);
   const check = () => {
     native.assertMutable();
     job.to.current();
-    reject(preview !== job || native.imported('csv') !== fresh || draft.status !== 'ready' ||
+    reject(preview !== job || job.profile !== native.profile || native.imported('csv') !== fresh || draft.status !== 'ready' ||
       job.transfer || draft.expiresAt <= Date.now() || body.revision !== (draft.review?.sequence ?? 0),
       'Stale comparison', 409);
   };
@@ -1314,6 +1324,9 @@ async function nativeImportDelta(id, body) {
   }
   reject(tracks.some(track => !track.id || track.unavailable), 'Incomplete target', 409);
   const destination = indexDestination(tracks);
+  const account = job.to.current().userId;
+  const excluded = planning && priorNativeAttempts(writes, native.profile, draft.targetId, account, nativeGrant);
+  const candidates = new Map();
   const previous = new Map();
   draft.rows.forEach(({ track }, i) => {
     const key = track.ids.spotify;
@@ -1335,8 +1348,19 @@ async function nativeImportDelta(id, body) {
     seen.add(key);
     if (chosen === null) return 'skipped';
     if (known && destination.get(known)) return 'existing';
+    // CSV hints alone are not user-confirmed decisions.
+    if (planning && chosen && /^[\w-]{11}$/.test(chosen) && !excluded.has(chosen)) {
+      if (candidates.has(chosen)) return 'repeated';
+      candidates.set(chosen, track.position);
+      return 'missing';
+    }
     return choices ? 'unknown' : 'new';
   });
+  if (planning) {
+    return { readOnly:true, total:fresh.total, sourceId: fresh.importId, targetId: draft.targetId, revision: body.revision,
+      missing: [...candidates].map(([id, position]) => ({ position, id })),
+      rows: delta.states.map((reason, i) => ({ position: fresh.tracks[i].position, reason })) };
+  }
   delta.states.forEach((reason, i) => {
     if (reason === 'new' || reason === 'unknown') delta.rows.push({ position:i+1, reason });
     else delta[reason]++;

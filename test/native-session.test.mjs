@@ -38,6 +38,7 @@ test('native account owner pipe, private profile, loopback and OAuth boundaries'
     let active = 0;
     globalThis.fetch = async (url, options) => {
       const path = new URL(url);
+      if (bench && options.method && options.method !== 'GET') writeFileSync('unexpected-write', options.method);
       if (path.origin === 'https://music.apple.com' && path.search === '?l=ru' && options.redirect === 'error') {
         const id = path.pathname.split('/').at(-1);
         const sections = [
@@ -834,21 +835,29 @@ test('native account owner pipe, private profile, loopback and OAuth boundaries'
       sourceId:snapshot.importId, targetId:'PL_ok', revision:4, ...patch
     }, code);
     const [partial] = await pipeCommand(csv(changedCSV, 643), 200);
+    const prepareMissing = (snapshot, code, patch = {}) => compare(snapshot, code, { missingOnly:true, ...patch });
+    await prepareMissing(partial, 409);
     await compare(partial, 409);
     const [fresh] = await pipeCommand(csv(changedCSV, 642), 200);
     await compare(partial, 409);
+    await prepareMissing(partial, 409);
     await compare(fresh, 409, { revision:3 });
     await compare(fresh, 409, { targetId:'PL_other' });
+    await prepareMissing(fresh, 409, { revision:3 });
+    await prepareMissing(fresh, 409, { targetId:'PL_other' });
     await writeFile(join(root, 'other-channel'), '');
     await compare(fresh, 403);
+    await prepareMissing(fresh, 403);
     await unlink(join(root, 'other-channel'));
     const existing = JSON.stringify([...new Set(keys.filter(key => key !== '033').concat('600'))].map(key => 'rightvid' + key));
     await writeFile(join(root, 'accepted'), existing);
     await writeFile(join(root, 'stale-count'), '');
     await compare(fresh, 409);
+    await prepareMissing(fresh, 409);
     await unlink(join(root, 'stale-count'));
     await writeFile(join(root, 'google-limit'), 'rateLimitExceeded');
     await compare(fresh, 429);
+    await prepareMissing(fresh, 429);
     await unlink(join(root, 'google-limit'));
     await writeFile(meter, '');
     const { states, ...plan } = await compare(fresh, 200);
@@ -859,6 +868,31 @@ test('native account owner pipe, private profile, loopback and OAuth boundaries'
       { position:34, reason:'unknown' }, { position:599, reason:'unknown' },
       ...Array.from({ length:9 }, (_, i) => ({ position:633+i, reason:'new' }))
     ] });
+    const missing = await prepareMissing(fresh, 200);
+    assert.equal(missing.readOnly, true);
+    assert.deepEqual(missing.missing, [{ position:34, id:'rightvid033' }]);
+    assert.deepEqual(missing.rows.map(r => r.position), updated.map((_, i) => i + 1));
+    assert.deepEqual([34,598,599,633,642].map(i => missing.rows[i-1].reason),
+      ['missing','skipped','unknown','new','repeated']);
+    await writeFile(join(root, 'accepted'), JSON.stringify([...JSON.parse(existing), 'rightvid033']));
+    assert.deepEqual((await prepareMissing(fresh, 200)).missing, []);
+    await writeFile(join(root, 'accepted'), existing);
+    // Lost response: intent is durable but the target still does not show the ID.
+    const id = randomUUID(), run = randomUUID(), sourceId = randomUUID(), ids = ['rightvid033'];
+    const journalPath = join(profile, 'write-' + id + '.json');
+    const prior = { id, source:'csv', sourceId, dest:'youtube', targetId:'PL_ok', revision:1,
+      accounts:{ youtube:'synthetic' }, positions:[1], choices:{ 0:ids[0] }, selectedIds:ids,
+      writePlan:{ schema:1, run, account:'synthetic', targetId:'PL_ok', allowed:ids } };
+    const context = JSON.stringify([id,'csv',sourceId,null,'youtube','PL_ok','synthetic',1,ids]);
+    await writeFile(journalPath, JSON.stringify({ run, at:Date.now(), context, plan:prior,
+      outcome:{ status:'unverified' }, attempted:ids, responded:[] }), { mode:0o600, flag:'wx' });
+    const uncertain = await prepareMissing(fresh, 200);
+    assert.deepEqual(uncertain.missing, []);
+    assert.equal(uncertain.rows[33].reason, 'unknown');
+    await writeFile(journalPath, '{');
+    await prepareMissing(fresh, 409);
+    await unlink(journalPath);
+    await assert.rejects(stat(join(root, 'unexpected-write')), { code:'ENOENT' });
     assert.equal((await readFile(meter, 'utf8')).includes('search'), false);
     await unlink(meter);
     assert.equal(await readFile(join(root, 'accepted'), 'utf8'), existing);
