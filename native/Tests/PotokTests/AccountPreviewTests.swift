@@ -3,6 +3,40 @@ import XCTest
 
 final class AccountPreviewTests: XCTestCase {
     @MainActor
+    func testReopenMatchingReadsOnlyOwnerState() async throws {
+        let source = AccountConnection.LocalSource(kind: "csv", id: UUID().uuidString, dest: .youtube, partial: false)
+        let id = UUID()
+        var state = "paused", seconds = 100.0, reads = 0
+        let api = try AccountConnection(port: 4317, transport: { _ in
+            XCTFail("Reopening must not start a search")
+            throw URLError(.badURL)
+        }, ownerPipe: { action, data in
+            reads += 1
+            XCTAssertEqual(action.rawValue, "status")
+            XCTAssertEqual(try JSONDecoder().decode([String: String].self, from: data),
+                           ["matching": "csv", "sourceId": source.id])
+            let reply: [String: Any] = ["state": state, "id": id.uuidString, "targetId": "PL_ok",
+                "stopRequested": true, "saved": 200, "remaining": 432,
+                "expires": Date().addingTimeInterval(seconds).timeIntervalSince1970 * 1000]
+            return (try JSONSerialization.data(withJSONObject: reply), 200)
+        })
+        let restored = try await api.restoreMatching(source, targets: ["PL_ok"])
+        XCTAssertEqual(restored?.id, id)
+        XCTAssertEqual(restored?.remaining, 432)
+        for mode in ["changed", "expired", "busy", "unknown"] {
+            state = mode == "busy" || mode == "unknown" ? mode : "paused"
+            seconds = mode == "expired" ? -1 : 100
+            do {
+                _ = try await api.restoreMatching(source, targets: [mode == "changed" ? "PL_other" : "PL_ok"])
+                XCTFail("Unexpected matching checkpoint")
+            } catch let error as AccountConnection.Failure {
+                XCTAssertEqual(error, mode == "busy" ? .busy : .malformed)
+            }
+        }
+        XCTAssertEqual(reads, 5)
+    }
+
+    @MainActor
     func testMatchingPause() async throws {
         let id = UUID(), sourceID = UUID().uuidString
         let input = AccountConnection.LocalSource(kind: "csv", id: sourceID, dest: .youtube, partial: false)

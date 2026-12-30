@@ -696,6 +696,7 @@ test('native account owner pipe, private profile, loopback and OAuth boundaries'
   const resumeCSV = 'title,artist,duration_ms\n' + resumeKeys.map(k => 'Cut' + k + '!,Artist' + k + ',180000').join('\n');
   const [delayed] = await pipeCommand(csv(resumeCSV, 632), 200);
   const delayedInput = { ...selection, source:'csv', sourceId:delayed.importId };
+  const reopen = (status = 200, sourceId = delayed.importId) => postPipe('continuation/status', { matching:'csv', sourceId }, status);
   const initial = await postPipe(previewPath, delayedInput, 202);
   assert.equal(initial.progress.phase, 'checking');
   assert.equal(initial.progress.etaSeconds, undefined);
@@ -708,6 +709,7 @@ test('native account owner pipe, private profile, loopback and OAuth boundaries'
   assert.equal(current.progress.phase, 'matching');
   assert.deepEqual([current.processed, current.progress.done, current.progress.total], [200, 200, 632]);
   assert.ok(current.progress.etaSeconds > 0);
+  assert.deepEqual(await reopen(), { state:'busy' });
   await postPipe(previewPath, delayedInput, 409);
   const stopMatch = { phase:'matching', targetId:selection.targetId };
   await postPipe(currentPath + '/stop', { ...stopMatch, targetId:'PL_other' }, 409);
@@ -717,16 +719,27 @@ test('native account owner pipe, private profile, loopback and OAuth boundaries'
   await unlink(waiting);
   await until(async () => (await readFile(join(root, 'search-released'), 'utf8').catch(() => null)) === '');
   await pipeCommand(currentPath, 409);
-  const resumeInput = { ...delayedInput, resumeId: paused.id };
+  await writeFile(join(root, 'other-channel'), '');
+  await pipeCommand('/api/playlists?provider=youtube', 403);
+  await unlink(join(root, 'other-channel'));
+  const meter = join(root, 'measure');
+  await writeFile(meter, '');
+  const restored = await reopen();
+  assert.deepEqual(restored, { ...paused, state:'paused', targetId:selection.targetId });
+  await reopen(409, randomUUID());
+  assert.deepEqual(await reopen(), restored);
+  const resumeInput = { ...delayedInput, resumeId: restored.id };
   await postPipe(previewPath, { ...resumeInput, targetId:'PL_other' }, 409);
   await postPipe(previewPath, { ...resumeInput, resumeId:randomUUID() }, 409);
   await writeFile(join(root, 'advance-clock'), '');
+  await reopen(409);
   await postPipe(previewPath, resumeInput, 409);
   await unlink(join(root, 'advance-clock'));
-  const meter = join(root, 'measure');
+  assert.equal(await readFile(meter, 'utf8'), '');
   for (const pass of ['resume', 'fresh']) {
     if (pass === 'fresh') {
       const [fresh] = await pipeCommand(csv(resumeCSV, 632), 200);
+      await reopen(409);
       await postPipe(previewPath, delayedInput, 409);
       delayedInput.sourceId = fresh.importId;
     }

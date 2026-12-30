@@ -30,6 +30,7 @@ struct AccountPreview: View {
     @State private var stopTask: Task<Void, Never>?
     @State private var stopFailed = false
     @State private var paused = false
+    @State private var matchingBusy = false
     @State private var checkpoint: AccountConnection.MatchingPause?
     @State private var nextSearch: String?
     @State private var verifying = false
@@ -111,7 +112,10 @@ struct AccountPreview: View {
                     }
                 }
                 .disabled(running || loading || submitted)
-                .onChange(of: [sp, yt, target, String(reverse)]) { _ in searching = nil; draft = nil; failure = nil; conflict = false; checkpoint = nil }
+                .onChange(of: [sp, yt, target, String(reverse)]) { _ in
+                    searching = nil; draft = nil; failure = nil; conflict = false
+                    if checkpoint?.targetId != target { checkpoint = nil }
+                }
                 if submitted {
                     if let draft {
                         Text(draft.id.uuidString + " · " + draft.targetId).font(.caption).textSelection(.enabled)
@@ -144,6 +148,12 @@ struct AccountPreview: View {
                     }
                     Button(ru ? "Обновить черновик" : "Refresh draft") { running = true }
                         .disabled(loading || running)
+                } else if matchingBusy {
+                    Text(ru ? "Проверка ещё идёт. Обновите статус после остановки."
+                            : "Matching is still running. Refresh after it stops.")
+                    Button(ru ? "Обновить статус" : "Refresh status") {
+                        if let imported { Task { await restoreMatching(imported) } }
+                    }.disabled(loading)
                 } else if !running && paused {
                     matchingRestart
                 } else if !running {
@@ -301,13 +311,33 @@ struct AccountPreview: View {
         [track.artist, track.title].filter { !$0.isEmpty }.joined(separator: " — ")
     }
 
+    private func restoreMatching(_ source: AccountConnection.LocalSource) async {
+        loading = true
+        defer { loading = false }
+        checkpoint = nil
+        matchingBusy = false
+        paused = true
+        do {
+            checkpoint = try await api.restoreMatching(source, targets: targets.map(\.id))
+            if let id = checkpoint?.targetId { target = id }
+            paused = checkpoint != nil
+        } catch AccountConnection.Failure.busy {
+            matchingBusy = true
+        } catch { /* Unknown or stale: only an explicit fresh start is safe. */ }
+    }
+
     private func load() async {
         loading = true
         failure = nil
         defer { loading = false }
         do {
             if let imported {
+                targets = []
+                checkpoint = nil
                 targets = try await api.playlists(imported.dest)
+                if imported.dest == .youtube && !imported.partial && draft == nil && !running {
+                    await restoreMatching(imported)
+                }
                 return
             }
             spotify = try await api.playlists(.spotify)

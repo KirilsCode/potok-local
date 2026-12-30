@@ -473,6 +473,7 @@ extension AccountConnection {
     }
 
     struct MatchingPause: Decodable {
+        let targetId: String?
         let id: UUID
         let stopRequested: Bool
         let saved, remaining: Int?
@@ -483,6 +484,25 @@ extension AccountConnection {
                   let expires else { return false }
             let seconds = expires / 1000 - date.timeIntervalSince1970
             return seconds > 0 && seconds <= 300
+        }
+    }
+
+    func restoreMatching(_ source: LocalSource, targets: [String]) async throws -> MatchingPause? {
+        guard let ownerPipe, ["csv", "chrome"].contains(source.kind), UUID(uuidString: source.id) != nil,
+              source.dest == .youtube, !source.partial else { throw Failure.malformed }
+        let body = try JSONEncoder().encode(["matching": source.kind, "sourceId": source.id])
+        let (data, status) = try await ownerPipe(.status, body)
+        guard status == 200 else { throw Failure.http(status) }
+        struct MatchingState: Decodable { let state: String }
+        switch try JSONDecoder().decode(MatchingState.self, from: data).state {
+        case "empty": return nil
+        case "busy": throw Failure.busy
+        case "paused":
+            let pause = try JSONDecoder().decode(MatchingPause.self, from: data)
+            guard let target = pause.targetId, targets.contains(target), pause.available(at: Date())
+            else { throw Failure.malformed }
+            return pause
+        default: throw Failure.malformed
         }
     }
 

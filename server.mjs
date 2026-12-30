@@ -1006,6 +1006,24 @@ function checkPreviewLimit() {
 // Private owner pipe only. Never put the single-use confirmation in a URL or report.
 let continuation;
 async function continuationCommand(action, body) {
+  // Owner-pipe read only. Never look up a write journal or contact a provider.
+  if (action === 'status' && Object.hasOwn(body, 'matching')) {
+    const { matching, sourceId } = body;
+    reject(Object.keys(body).length !== 2 || !['csv', 'chrome'].includes(matching) ||
+      typeof sourceId !== 'string', 'Invalid matching status');
+    const imported = native.imported(matching);
+    reject(!imported || imported.importId !== sourceId || imported.partial, 'Refresh import', 409);
+    if (!preview) return { state: 'empty' };
+    const { draft, searchCache, saved } = preview;
+    if (draft.status === 'preparing') return { state: 'busy' };
+    reject(preview.profile !== native.profile || preview.imported !== imported ||
+      draft.source !== matching || draft.sourceId !== sourceId || draft.dest !== 'youtube' ||
+      !cancelledMatching(preview) || !(searchCache?.until > Date.now()) ||
+      !searchCache.entries.size, 'Matching unavailable', 409);
+    preview.to.current();
+    return { state: 'paused', id: draft.id, targetId: draft.targetId, stopRequested: true,
+      saved, remaining: draft.total - saved, expires: searchCache.until };
+  }
   const { id, targetId } = body;
   reject(typeof id !== 'string' || !/^[a-f0-9-]{36}$/.test(id) || typeof targetId !== 'string' || !targetId, 'Invalid continuation');
   if (action === 'prepare') {
@@ -1062,6 +1080,11 @@ async function continuationCommand(action, body) {
   return { id, state: item.state, code: item.code, retryAfter: item.retryAfter };
 }
 
+function cancelledMatching(job) {
+  return job?.cancelled && job.saved && job.draft.status === 'failed' &&
+    job.failure?.status === 409 && !job.draft.review?.sequence;
+}
+
 // Only consecutive previews of the same local snapshot and YouTube grant.
 // The official search uses the provider's default region (no regionCode).
 function reuseNativeSearches(job, resumeId) {
@@ -1072,8 +1095,7 @@ function reuseNativeSearches(job, resumeId) {
   const previous = preview?.searchCache;
   // A stopped search has no review edits. Only completed, confident searches
   // reached entries after check(). Re-rank them against the freshly read target.
-  const cancelled = resumeId && preview?.draft.id === resumeId && preview.cancelled && preview.saved && preview.draft.status === 'failed' &&
-    preview.failure?.status === 409 && !preview.draft.review?.sequence;
+  const cancelled = preview?.draft.id === resumeId && cancelledMatching(preview);
   if ((resumeId ? cancelled : preview?.draft.status === 'ready') && preview.imported === imported &&
       preview.profile === job.profile && previous?.scope === scope && previous.until > Date.now()) {
     preview.to.current(); // Reject an obsolete grant even for the same user ID.
