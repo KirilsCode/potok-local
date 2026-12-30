@@ -711,6 +711,8 @@ private struct CSVImport: View {
 
     @State private var baseline: AccountConnection.Preview?
     @State private var plan: AccountConnection.Delta?
+    @State private var exporting = false
+    @State private var exportFailed = false
     @State private var comparing = false
     @State private var issue: AccountConnection.Failure?
 
@@ -722,6 +724,7 @@ private struct CSVImport: View {
 
     private func compare(_ draft: AccountConnection.Preview, api: AccountConnection) {
         comparing = true
+        exportFailed = false
         issue = nil
         Task {
             defer { comparing = false }
@@ -808,6 +811,16 @@ private struct CSVImport: View {
                 if let baseline {
                     if let plan {
                         Text(plan.summary(ru)).font(.callout)
+                        Button(ru ? "Сохранить сравнение JSON…" : "Save comparison JSON…") {
+                            exportFailed = false
+                            exporting = true
+                        }
+                        .fileExporter(isPresented: $exporting,
+                                      document: ReportFile(plan.report(target: baseline.targetId, rows: rows)),
+                                      contentType: .json, defaultFilename: "Potok-Delta") { result in
+                            if case .failure = result { exportFailed = true }
+                        }
+                        if exportFailed { Text(ru ? "Не удалось сохранить сравнение." : "Could not save comparison.") }
                     } else if !partial {
                         Button(ru ? "Обновить цель и сравнить" : "Refresh target and compare") {
                             compare(baseline, api: api)

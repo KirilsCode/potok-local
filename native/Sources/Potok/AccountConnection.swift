@@ -185,6 +185,26 @@ struct AccountConnection {
         let total: Int
         let states: [Outcome]
 
+        struct Export: Encodable {
+            struct Row: Encodable {
+                let position: Int
+                let title, artist, status: String
+                let spotifyID: String?
+            }
+            let readOnly = true
+            let source = "csv"
+            let destination = "youtube"
+            let targetId: String
+            let rows: [Row]
+        }
+
+        func report(target: String, rows: [AccountProcess.CSVRow]) -> Export {
+            Export(targetId: target, rows: zip(rows, states).map { track, outcome in
+                Export.Row(position: track.position, title: track.title, artist: track.artist,
+                           status: outcome.rawValue, spotifyID: track.ids["spotify"])
+            })
+        }
+
         func summary(_ ru: Bool) -> String {
             Outcome.allCases.map { item in
                 item.label(ru) + " " + String(states.filter { $0 == item }.count)
