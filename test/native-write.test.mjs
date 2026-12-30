@@ -189,6 +189,31 @@ test('closing owner pipe drains one batch, restart verifies without resending', 
         playlists: async () => [{id:'target',count:0}] } };
     const submit = () => session.apply(job, { revision:2, confirmed:true, targetId:'target' },
       writeCheckpoints(session.profile,true), () => true);
+    const parent = { ...structuredClone(draft), id: crypto.randomUUID(), target: { id:'target' } };
+    const journal = writeCheckpoints(session.profile, true);
+    const confirm = { revision:2, confirmed:true, targetId:'target' };
+    const binding = session.bindNativeWrite({ ...job, draft:parent }, confirm, () => {});
+    parent.accounts = binding.accounts;
+    journal.begin(parent, new Set(['A','B']), null, binding).sending(['A']);
+    let cancel = new AbortController(), mode = 'cancel';
+    const reserve = () => session.reserve(parent.id, { ...confirm, ids:['B'] }, journal,
+      service => service === 'spotify' ? job.from : { ...job.to, official: { async tracks() {
+        assert.throws(session.assertMutable, { status:409 });
+        await assert.rejects(submit(), { status:409 });
+        await assert.rejects(reserve(), { status:409 });
+        if (mode === 'cancel') cancel.abort();
+        if (mode === 'limit') throw Object.assign(Error('Limited'), { status:429 });
+        return [];
+      } } }, cancel.signal);
+    await assert.rejects(reserve(), { status:409 });
+    cancel = new AbortController();
+    mode = 'limit';
+    await assert.rejects(reserve(), { status:429 });
+    assert.equal(journal.readNative(parent.id).successor, undefined);
+    mode = 'ready';
+    assert.deepEqual((await reserve()).ids, ['B']);
+    await assert.rejects(reserve(), { status:409 });
+    session.assertMutable();
     await submit().catch(() => {});
   `], { env: { POTOK_NATIVE_ROOT: root, PORT: '4317' }, stdio: ['pipe', 'pipe', 'inherit'], timeout: 10000 });
   t.after(() => { if (child.exitCode === null) child.kill(); rmSync(root, { recursive:true, force:true }); });
@@ -234,7 +259,7 @@ test('closing owner pipe drains one batch, restart verifies without resending', 
   // Simulate delayed visibility of A after interruption. Only B was never sent.
   let visible = [], limited = false;
   const currentGrant = service => service === 'spotify' ? grant(service) : {
-    current: () => ({ userId:owner }), playlists: async () => [{ id:'target', count:visible.length }],
+    current: () => ({ userId:owner, grantedScope:'https://www.googleapis.com/auth/youtube.force-ssl' }), playlists: async () => [{ id:'target', count:visible.length }],
     official: { tracks: async () => {
       if (limited) throw Object.assign(new Error('Retry later'), { status:429 });
       return visible;
