@@ -515,6 +515,17 @@ test('short sync queue stops on drift, throttling or a lost second reply without
     else await assert.rejects(apply(journal));
     await assert.rejects(apply(journal));
     await assert.rejects(apply(writeCheckpoints(dir, true)));
+    if (mode === 'lost' || mode === 'revision') {
+      const reopened = writeCheckpoints(dir, true);
+      assert.deepEqual(reopened.syncStatus(run, plan), { targetId:'PL_ok', revision:3, rows:[
+        { position:1, status:mode === 'lost' ? 'accepted' : 'uncertain' },
+        { position:3, status:mode === 'lost' ? 'uncertain' : 'notSent' },
+        { position:5, status:'notSent' }
+      ] });
+      for (const patch of [{ account:'other' }, { targetId:'other' }, { revision:4 }])
+        assert.throws(() => reopened.syncStatus(run, { ...plan, ...patch }));
+      assert.throws(() => reopened.syncStatus(randomUUID(), plan));
+    }
     assert.deepEqual(sent, ids.slice(0, mode === 'ok' ? 3 : mode === 'lost' ? 2 : 1));
     assert.deepEqual(journal.readSync().batches, sent.map((id,i) => ({ id,
       state:mode === 'revision' ? 'intent' : mode === 'lost' && i === 1 ? 'uncertain' : 'accepted' })));
