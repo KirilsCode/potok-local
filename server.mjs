@@ -1,3 +1,4 @@
+import { isDeepStrictEqual } from 'node:util';
 import { draftSchema, upgradeDrafts, validateReview } from './lib/draft-review.mjs';
 import { manualSearch, priorSearches, fillBatch, supportsBatch } from './lib/spotify-search.mjs';
 import { writeCheckpoints } from './lib/write-checkpoint.mjs';
@@ -958,6 +959,65 @@ function checkPreviewLimit() {
   });
 }
 
+// Private owner pipe only. Never put the single-use confirmation in a URL or report.
+let continuation;
+async function continuationCommand(action, body) {
+  const { id, targetId } = body;
+  reject(typeof id !== 'string' || !/^[a-f0-9-]{36}$/.test(id) || typeof targetId !== 'string' || !targetId, 'Invalid continuation');
+  if (action === 'prepare') {
+    native.assertMutable();
+    checkPreviewLimit();
+    reject(preview?.draft.status === 'preparing' || Object.keys(body).length !== 2, 'Busy', 409);
+    continuation = undefined;
+    const snapshot = writes.readNative(id);
+    reject(!snapshot || snapshot.successor, 'Already reserved', 409);
+    const grants = new Map();
+    const grant = service => {
+      if (!grants.has(service)) grants.set(service, nativeGrant(service));
+      return grants.get(service);
+    };
+    const report = await native.verifyNativePlan(writes, native.profile, id, targetId, grant);
+    const missing = new Set(report.missing);
+    const ids = report.saved.rows.filter(row => row.outcome === 'notSent' && missing.has(row.candidateId))
+      .map(row => row.candidateId);
+    reject(!ids.length || !isDeepStrictEqual(snapshot, writes.readNative(id)), 'Refresh report', 409);
+    const context = { id, targetId, revision: snapshot.plan.revision, confirmation: randomUUID() };
+    const item = { context, grant, snapshot, ids, expires: Date.now() + 120000, state: 'prepared' };
+    continuation = item;
+    setTimeout(() => {
+      if (continuation === item && item.state === 'prepared') continuation = undefined;
+    }, 120000).unref();
+    return { ...context, ids };
+  }
+  const item = continuation;
+  const expected = action === 'confirm' ? { ...item?.context, confirmed: true } : item?.context;
+  reject(!item || !isDeepStrictEqual(body, expected), 'Stale confirmation', 409);
+  if (action === 'confirm') {
+    native.assertMutable();
+    reject(item.state !== 'prepared' || item.expires <= Date.now() || preview?.draft.status === 'preparing' ||
+      !isDeepStrictEqual(item.snapshot, writes.readNative(id)), 'Refresh continuation', 409);
+    checkPreviewLimit();
+    item.abort = new AbortController();
+    item.state = 'running';
+    const plan = { targetId, revision: body.revision, ids: item.ids, confirmed: true };
+    const grant = item.grant;
+    item.grant = item.snapshot = item.ids = undefined;
+    native.applySuccessor(id, plan, writes, grant, item.abort.signal).then(() => {
+      item.state = 'verify';
+    }, error => {
+      if (error.retryAfter) retryAt = Date.now() + error.retryAfter * 1000;
+      item.state = item.abort.signal.aborted ? 'stopped' : 'failed';
+      item.code = error.status || 500;
+      item.retryAfter = error.retryAfter;
+    });
+  } else if (action === 'stop') {
+    reject(item.state !== 'running', 'Inactive continuation', 409);
+    item.state = 'stopping';
+    item.abort.abort();
+  } else reject(action !== 'status', 'Unknown continuation');
+  return { id, state: item.state, code: item.code, retryAfter: item.retryAfter };
+}
+
 function startNativePreview(body) {
   const { source, dest, sourceId, targetId } = body;
   const valid = (provider, id) => typeof id === 'string' && (provider === 'spotify'
@@ -1643,7 +1703,7 @@ export const ready = new Promise((resolve, reject) => {
     server.off('error', reject);
     resolve();
     console.log(`Поток · ${origin}`);
-    if (native) return native.start(server, origin, configureNativeGoogle, () => preview?.draft.status === 'preparing', writes, nativeGrant);
+    if (native) return native.start(server, origin, configureNativeGoogle, () => preview?.draft.status === 'preparing', writes, nativeGrant, continuationCommand);
     resumeInterruptedWrite();
     if (upgradedDrafts) save();
     runScheduled();

@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { createCipheriv, randomBytes } from 'node:crypto';
+import { createCipheriv, randomUUID, randomBytes } from 'node:crypto';
 import { once } from 'node:events';
 import { spawn } from 'node:child_process';
 import { createServer } from 'node:net';
@@ -72,9 +72,10 @@ test('native account owner pipe, private profile, loopback and OAuth boundaries'
         const id = resourceId.videoId;
         const log = JSON.parse(readFileSync('PotokNativeAccounts-v1/write-' + readFileSync('draft', 'utf8') + '.json'));
         if (playlistId !== 'PL_ok' || log.plan.targetId !== playlistId || log.plan.revision !== 3 ||
-            !log.attempted.includes(id)) throw Error('Missing journal');
+            !(log.successor ? log.successor.batches.at(-1).state === 'intent' && log.successor.batches.at(-1).ids.includes(id) : log.attempted.includes(id))) throw Error('Missing journal');
         appendFileSync('sent', id + ',');
-        if (process.env.TEST_APPLY === 'limited' && id === 'secondvideo')
+        if (log.successor && process.env.TEST_APPLY === 'csv-stop') throw Error('Lost reply');
+        if (['limited','stop'].includes(process.env.TEST_APPLY) && id === 'secondvideo')
           return Response.json({}, { status:429, headers:{ 'Retry-After':'60' } });
         writeFileSync('accepted', JSON.stringify([...accepted(), id]));
         if (process.env.TEST_APPLY === 'stop') await new Promise(resolve => process.stdin.once('end', resolve));
@@ -94,7 +95,7 @@ test('native account owner pipe, private profile, loopback and OAuth boundaries'
         if (path.pathname === '/v1/playlists/' + 'A'.repeat(22) + '/items') {
           const item = { id: 'track', type: 'track', name: 'Fixture', artists: [{ name: 'Artist' }], duration_ms: 180000 };
           const middle = process.env.TEST_PREVIEW ? { ...item, id: 'different', name: 'Second' } : null;
-          return Response.json({ items: [{ item }, { item: middle }, { item }] });
+          return Response.json({ items: [{ item }, { item: middle }, { item: process.env.TEST_APPLY === 'cancel' ? { ...item, id:'third', name:'Third' } : item }] });
         }
         if (path.pathname === '/v1/me/playlists') return Response.json({ items: [
           { id: 'A'.repeat(22), name: 'Fixture', owner: { id: 'synthetic' }, items: { total: 3 } },
@@ -114,7 +115,7 @@ test('native account owner pipe, private profile, loopback and OAuth boundaries'
               return Response.json({}, { status: 429, headers: { 'Retry-After': '60' } });
             return page(path.searchParams.get('playlistId') === 'PL_short' ? [{ snippet: { title: 'Unavailable' } }] : []);
           case '/youtube/v3/search': return page([{ id: {
-            videoId: path.searchParams.get('q').startsWith('Second') ? 'secondvideo' : 'abcdefghijk'
+            videoId: path.searchParams.get('q').startsWith('Third') ? 'thirdvideo1' : path.searchParams.get('q').startsWith('Second') ? 'secondvideo' : 'abcdefghijk'
           } }]);
           case '/youtube/v3/videos': return page(path.searchParams.get('id').split(',').map(id => ({ id, contentDetails: { duration: 'PT3M' },
             snippet: { categoryId: '10', title: path.searchParams.get('id') === 'secondvideo' ? 'Second' : 'Fixture', channelTitle: 'Artist' } })));
@@ -568,7 +569,7 @@ test('native account owner pipe, private profile, loopback and OAuth boundaries'
     }
     assert.fail('Timed out waiting for native transfer');
   }
-  for (const mode of ['changed', 'revoked', 'stop', 'cancel', 'limited', 'success', 'csv', 'chrome', 'csv-stop']) {
+  for (const mode of ['changed', 'revoked', 'stop', 'cancel', 'resume', 'limited', 'success', 'csv', 'chrome', 'csv-stop']) {
     const local = mode.startsWith('csv') || mode === 'chrome';
     if (local) await writeFile(file, JSON.stringify({ ...db, accounts: { youtube: db.accounts.youtube } }));
     await openPipe(mode);
@@ -591,7 +592,8 @@ test('native account owner pipe, private profile, loopback and OAuth boundaries'
     await poll(current);
     const path = previewPath + '/' + current;
     await writeFile(join(root, 'draft'), current);
-    const choices = ['abcdefghijk', 'secondvideo', mode === 'chrome' ? 'abcdefghijk' : null];
+    const remaining = mode === 'cancel' ? ['secondvideo','thirdvideo1'] : ['secondvideo'];
+    const choices = ['abcdefghijk', 'secondvideo', mode === 'cancel' ? 'thirdvideo1' : mode === 'chrome' ? 'abcdefghijk' : null];
     for (const [revision, candidateId] of choices.entries()) {
       await postPipe(path + '/review', { revision, position: revision + 1, candidateId }, 200);
     }
@@ -637,10 +639,10 @@ test('native account owner pipe, private profile, loopback and OAuth boundaries'
       await pipeCommand('chrome/disconnect', 409);
       await pipeCommand('/api/disconnect/youtube', 409);
     }
-    const stopped = mode === 'stop' || mode === 'cancel' || mode === 'csv-stop';
+    const stopped = ['stop','cancel','csv-stop','resume'].includes(mode);
     const stop = path + '/stop';
     const context = { targetId: selection.targetId, revision: 3 };
-    if (mode === 'cancel' || mode === 'csv-stop') {
+    if (stopped && mode !== 'stop') {
       assert.equal((await call(stop, next.auth, context)).status, 403);
       await postPipe(reviewPath.replace('/review', '/stop'), context, 409);
       await postPipe(stop, { ...context, targetId: 'PL_other' }, 409);
@@ -664,7 +666,7 @@ test('native account owner pipe, private profile, loopback and OAuth boundaries'
         await postPipe(stop, context, 409);
         const report = await postPipe(path + '/verify', { targetId: selection.targetId }, 200);
         assert.equal(report.saved.status, 'unverified');
-        assert.deepEqual(report.missing, ['secondvideo']);
+        assert.deepEqual(report.missing, remaining);
         assert.deepEqual(report.unverified, []);
         await pipeCommand('/api/status', 200);
       } else assert.equal(transfer.added, 2);
@@ -691,21 +693,70 @@ test('native account owner pipe, private profile, loopback and OAuth boundaries'
     const result = await postPipe(verify, { targetId:'PL_ok' }, mode === 'limited' ? 429 : 200);
     if (mode !== 'limited') {
       assert.equal(result.saved.status, stopped ? 'unverified' : 'done');
-      assert.equal(result.selected, 2);
+      assert.equal(result.selected, mode === 'cancel' ? 3 : 2);
       assert.deepEqual(result.saved.rows.map(row => row.position), [1, 2, 3]);
       assert.deepEqual(result.saved.rows.map(row => row.candidateId), choices);
       if (local) assert.deepEqual(result.saved.rows.map(row => row.originalPosition),
         [1, 2, 3]);
       assert.deepEqual(result.saved.rows.map(row => row.outcome),
-        stopped ? ['unverified', 'notSent', 'skipped'] : ['added', 'added', mode === 'chrome' ? 'duplicate' : 'skipped']);
-      assert.equal(result.saved.skipped, mode === 'chrome' ? 0 : 1);
+        stopped ? ['unverified', 'notSent', mode === 'cancel' ? 'notSent' : 'skipped'] : ['added', 'added', mode === 'chrome' ? 'duplicate' : 'skipped']);
+      assert.equal(result.saved.skipped, mode === 'cancel' || mode === 'chrome' ? 0 : 1);
       assert.equal(result.saved.failed, stopped ? undefined : 0);
       assert.equal(result.saved.added, stopped ? undefined : 2);
       assert.ok(!JSON.stringify(result).includes('synthetic'));
-      assert.deepEqual(result.missing, stopped ? ['secondvideo'] : []);
+      assert.deepEqual(result.missing, stopped ? remaining : []);
     }
     await postPipe(apply, confirm, 404);
     assert.equal(await sent(), stopped ? 'abcdefghijk,' : 'abcdefghijk,secondvideo,');
+    if (stopped) {
+      const prepare = () => postPipe('continuation/prepare', { id:current, targetId:'PL_ok' }, 200);
+      assert.equal((await call(path + '/continue', next.auth, confirm)).status, 403);
+      await postPipe('continuation/prepare', { id:current, targetId:'PL_other' }, 409);
+      const { ids, ...ticket } = await prepare();
+      assert.deepEqual(ids, remaining);
+      const run = (code, extra = {}) => postPipe('continuation/confirm', { ...ticket, confirmed:true, ...extra }, code);
+      await run(409, { confirmed:false });
+      await run(409, { confirmation:randomUUID() });
+      await run(409, { revision:2 });
+      await run(409, { targetId:'PL_other' });
+      await writeFile(join(root,'other-channel'), '');
+      const status = () => postPipe('continuation/status', ticket, 200);
+      assert.equal((await run(202)).state, 'running');
+      await until(async () => (await status()).state === 'failed');
+      assert.equal((await status()).code, 403);
+      await unlink(join(root,'other-channel'));
+      await run(409);
+      assert.equal(await sent(), 'abcdefghijk,');
+      const { ids: refreshed, ...fresh } = await prepare();
+      assert.deepEqual(refreshed, remaining);
+      Object.assign(ticket, fresh);
+      if (mode === 'cancel') await writeFile(join(root,'hold'), '');
+      await run(202);
+      await run(409);
+      await until(async () => (await sent()) === 'abcdefghijk,secondvideo,');
+      if (mode === 'cancel') {
+        await pipeCommand('/api/disconnect/youtube', 409);
+        await postPipe('continuation/stop', { ...ticket, targetId:'PL_other' }, 409);
+        assert.equal((await postPipe('continuation/stop', ticket, 202)).state, 'stopping');
+        await postPipe('continuation/stop', ticket, 409);
+        await unlink(join(root,'hold'));
+      }
+      await until(async () => (await status()).state === (mode === 'resume' ? 'verify' : mode === 'cancel' ? 'stopped' : 'failed'));
+      if (mode === 'stop') assert.equal((await status()).retryAfter, 60);
+      previewOwner.child.stdin.end();
+      await previewOwner.closed;
+      await openPipe('recheck');
+      await run(409);
+      const after = await postPipe(verify, { targetId:'PL_ok' }, mode === 'stop' ? 429 : 200);
+      if (mode !== 'stop') {
+        assert.equal(after.saved.rows[1].continuation, mode === 'csv-stop' ? 'uncertain' : 'accepted');
+        if (mode === 'cancel') assert.equal(after.saved.rows[2].continuation, 'notSent');
+        else if (mode === 'resume') assert.deepEqual(after.missing, []);
+        else assert.deepEqual(after.unverified, ['secondvideo']);
+      }
+      await postPipe('continuation/prepare', { id:current, targetId:'PL_ok' }, 409);
+      assert.equal(await sent(), 'abcdefghijk,secondvideo,');
+    }
     previewOwner.child.stdin.end();
     await previewOwner.closed;
   }
