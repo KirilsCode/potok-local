@@ -4,7 +4,9 @@ import SwiftUI
 @main
 enum PreviewEntry {
     @MainActor static func main() {
-        guard Array(CommandLine.arguments.dropFirst()) == ["--smoke-preview"] else {
+        let args = Array(CommandLine.arguments.dropFirst())
+        let pairing = args == ["--smoke-pairing"]
+        guard pairing || args == ["--smoke-preview"] else {
             PreviewApp.main()
             return
         }
@@ -14,8 +16,13 @@ enum PreviewEntry {
         app.activate(ignoringOtherApps: true)
         Task { @MainActor in
             do {
-                try await smoke()
-                print("Preview GUI pairing smoke completed")
+                if pairing {
+                    try await pairingSmoke()
+                    print("Preview GUI pairing smoke completed")
+                } else {
+                    try await smoke()
+                    print("Preview packaged smoke completed")
+                }
                 exit(0)
             } catch {
                 print("Preview smoke failed: \(type(of: error))")
@@ -27,6 +34,7 @@ enum PreviewEntry {
     }
 
     @MainActor private static func smoke() async throws {
+        try await checkWindow("ru", .aqua)
         try await checkWindow("en", .darkAqua)
         let files = FileManager.default
         let root = files.temporaryDirectory.appendingPathComponent(UUID().uuidString)
@@ -85,8 +93,14 @@ enum PreviewEntry {
               !files.fileExists(atPath: root.appendingPathComponent("PotokNativeAccounts-v1/session.lock").path)
         else { throw AccountProcess.Failure.protocolError }
         print("Preview handshake, port conflict, status and shutdown passed")
-        let uiOwner = AccountProcess(port: port)
-        let uiAPI = try await uiOwner.start(testRoot: other)
+    }
+
+    @MainActor private static func pairingSmoke() async throws {
+        let files = FileManager.default
+        let root = files.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        defer { try? files.removeItem(at: root) }
+        let uiOwner = AccountProcess(port: UInt16.random(in: 49152...65535))
+        let uiAPI = try await uiOwner.start(testRoot: root)
         try await checkWindow("ru", .aqua, panel: AccountPanel(api: uiAPI, owner: uiOwner))
     }
 
@@ -442,7 +456,7 @@ private struct PlaylistSelection: View {
 extension View {
     @ViewBuilder func smokeTarget(_ name: String) -> some View {
         #if POTOK_PREVIEW
-        if Array(CommandLine.arguments.dropFirst()) == ["--smoke-preview"] {
+        if Array(CommandLine.arguments.dropFirst()) == ["--smoke-pairing"] {
             background(SmokeProbe(name: name).allowsHitTesting(false))
         } else { self }
         #else

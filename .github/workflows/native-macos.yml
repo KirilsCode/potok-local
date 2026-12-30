@@ -4,6 +4,11 @@ on:
   push:
     branches: [native-macos-preview]
   workflow_dispatch:
+    inputs:
+      pairing_gui:
+        description: 'Experimental Chrome pairing UI acceptance (requires an active macOS window)'
+        type: boolean
+        default: false
 
 permissions:
   contents: read
@@ -108,8 +113,9 @@ jobs:
           cd "$smoke"
           set -o pipefail
           env -i PATH='' POTOK_UI_CAPTURE=1 "$contents/MacOS/Potok" --smoke-preview | tee "$RUNNER_TEMP/preview-smoke.log"
-          grep -Fx 'Preview GUI pairing smoke completed' "$RUNNER_TEMP/preview-smoke.log"
+          grep -Fx 'Preview packaged smoke completed' "$RUNNER_TEMP/preview-smoke.log"
           env -i PATH='' "$contents/Helpers/node" --test test/native-session.test.mjs
+          echo 'Packaged Preview and private engine checks passed. Chrome GUI acceptance is separate and manual-only.' >> "$GITHUB_STEP_SUMMARY"
       - uses: actions/upload-artifact@v4
         if: success() || failure()
         with:
@@ -139,3 +145,11 @@ jobs:
           path: spotify-browser/
           if-no-files-found: error
           retention-days: 7
+
+      - name: Experimental Chrome pairing GUI acceptance (manual only)
+        if: github.event_name == 'workflow_dispatch' && inputs.pairing_gui
+        run: |
+          set -eo pipefail
+          cd "$RUNNER_TEMP/preview"
+          env -i PATH='' "Potok Preview.app/Contents/MacOS/Potok" --smoke-pairing | tee "$RUNNER_TEMP/pairing-gui.log"
+          grep -Fx 'Preview GUI pairing smoke completed' "$RUNNER_TEMP/pairing-gui.log"
