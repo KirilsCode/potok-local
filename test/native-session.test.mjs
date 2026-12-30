@@ -510,6 +510,23 @@ test('native account owner pipe, private profile, loopback and OAuth boundaries'
   assert.deepEqual(appleDraft.data.rows.map(r => r.originalPosition), [1, 2, 3]);
   assert.ok(appleDraft.data.rows[0].options.some(t => t.id === 'abcdefghijk'));
   const csv = (text, count) => 'csv\t' + (count ? count + ':' : '') + Buffer.from(text).toString('base64');
+  const exportCSV = (id, status = 200) => pipeCommand('export-csv\t' + id, status);
+  await pipeCommand(csv('title\n'), 400);
+  await exportCSV(appleRows[0].importId, 409);
+  const inputCSV = 'title,artist,album,position,unavailable,password\n"Я, ""А""",X,Y,1,0,omit-me\nB,X,Y,2,1,\n"Я, ""А""",X,Y,3,0,';
+  const originalRows = await pipeCommand(csv(inputCSV, 3), 200);
+  const exportId = originalRows[0].importId;
+  await exportCSV(exportId + 'x', 409);
+  const savedCSV = await exportCSV(exportId);
+  assert.equal(savedCSV.partial, false);
+  assert.doesNotMatch(savedCSV.csv, /password|omit-me|importId/);
+  const restoredRows = await pipeCommand(csv(savedCSV.csv, 3), 200);
+  assert.deepEqual(restoredRows.map(({ importId, ...row }) => row), originalRows.map(({ importId, ...row }) => row));
+  await exportCSV(exportId, 409);
+  const [shortCSV] = await pipeCommand(csv(inputCSV, 4), 200);
+  const incompleteCSV = await exportCSV(shortCSV.importId);
+  assert.equal(incompleteCSV.partial, true);
+  assert.ok((await pipeCommand(csv(incompleteCSV.csv, 3), 200)).every(row => row.partial));
   for (const positions of [[1, 3], [1, 1, 3], [2, 1, 3], [1, 2]]) {
     const [row] = await pipeCommand(csv('title,position\n' + positions.map(n => 'Fixture,' + n).join('\n'), 3), 200);
     assert.equal(row.partial, true);

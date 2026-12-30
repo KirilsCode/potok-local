@@ -64,6 +64,16 @@ enum PreviewEntry {
         let rows = try await owner.importCSV(csv)
         guard rows.map(\.position) == [7, 3, 7], rows.map(\.title) == ["А", "B", "А"],
               rows[1].unavailable, Set(rows.map(\.id)).count == 3 else { throw AccountProcess.Failure.protocolError }
+        let exported = try await owner.exportCSV(rows[0])
+        try exported.write(to: csv, options: .atomic)
+        let roundTrip = try await owner.importCSV(csv, expected: 3)
+        guard roundTrip.map(\.position) == [7, 3, 7], roundTrip[1].unavailable,
+              roundTrip.map(\.title) == rows.map(\.title), roundTrip.allSatisfy(\.partial)
+        else { throw AccountProcess.Failure.protocolError }
+        do {
+            _ = try await owner.exportCSV(rows[0])
+            throw AccountProcess.Failure.protocolError
+        } catch AccountProcess.Failure.unavailable {}
         let lines = (1...632).map { "\($0),Fixture,Artist,\($0 == 501 ? 1 : 0)" }
         try Data(("position,title,artist,unavailable\n" + lines.joined(separator: "\n")).utf8).write(to: csv)
         let full = try await owner.importCSV(csv, expected: 632)

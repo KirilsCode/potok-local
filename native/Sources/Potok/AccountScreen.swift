@@ -110,6 +110,13 @@ final class AccountPanel: ObservableObject {
         return try await read(owner)
     }
 
+    func exportCSV(_ row: AccountProcess.CSVRow) async throws -> Data {
+        guard !busy, let owner else { throw AccountProcess.Failure.unavailable }
+        busy = true
+        defer { busy = false }
+        return try await owner.exportCSV(row)
+    }
+
     func history() async throws -> AccountProcess.History {
         guard !busy, let owner else { throw AccountProcess.Failure.busy }
         return try await owner.history()
@@ -709,6 +716,25 @@ private struct CSVImport: View {
     @State private var rows: [AccountProcess.CSVRow] = []
     @State private var failed = false
 
+    @State private var saveFailed = false
+
+    private func saveCSV(_ row: AccountProcess.CSVRow) {
+        let picker = NSSavePanel()
+        picker.allowedContentTypes = [.commaSeparatedText]
+        picker.nameFieldStringValue = row.partial ? "Potok-partial.csv" : "Potok.csv"
+        if row.partial {
+            picker.message = ru ? "Сохранятся только импортированные строки. Полнота не подтверждена."
+                                : "Only imported rows will be saved. Completeness is unverified."
+        }
+        guard picker.runModal() == .OK, let url = picker.url else { return }
+        Task {
+            do {
+                let data = try await panel.exportCSV(row)
+                try data.write(to: url, options: .atomic)
+            } catch { saveFailed = true }
+        }
+    }
+
     @State private var baseline: AccountConnection.Preview?
     @State private var plan: AccountConnection.Delta?
     @State private var exporting = false
@@ -795,6 +821,13 @@ private struct CSVImport: View {
             }
             HStack {
                 Text(ru ? "Позиций: \(rows.count)" : "Rows: \(rows.count)")
+                if let first = rows.first {
+                    Button(ru ? "Сохранить CSV…" : "Save CSV…") { saveCSV(first) }
+                        .alert(ru ? "Не удалось сохранить CSV. Проверьте текущий импорт и место сохранения."
+                                  : "Could not save CSV. Check the current import and destination.", isPresented: $saveFailed) {
+                            Button("OK", role: .cancel) {}
+                        }
+                }
                 if reverse && !rows.isEmpty {
                     ManualSpotifyButton(ru: ru, items: rows.map {
                         .init(id: $0.row - 1, title: $0.title, artist: $0.artist, spotifyID: $0.ids["spotify"],
