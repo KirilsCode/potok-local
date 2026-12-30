@@ -976,14 +976,20 @@ test('native account owner pipe, private profile, loopback and OAuth boundaries'
     for (const { position, id } of exact)
       await postPipe(next + '/review', { position, revision:position-1, candidateId:id }, 200);
     const [update] = await pipeCommand(csv(small, 3), 200);
-    const delta = (body, code) => postPipe(next + '/delta', {
-      sourceId:update.importId, targetId:'PL_ok', revision:3, missingOnly:true, ...body
-    }, code);
+    const deltaBase = { sourceId:update.importId, targetId:'PL_ok', revision:3, missingOnly:true };
+    const delta = (body, code) => postPipe(next + '/delta', { ...deltaBase, ...body }, code);
     const prepared = await delta({ syncAction:'prepare' }, 200);
     assert.deepEqual(prepared.missing, exact);
     const ticket = await delta({ syncAction:'reserve', confirmed:true, confirmation:prepared.confirmation, missing:exact }, 200);
     const read = { run:ticket.run, missing:exact, syncAction:'status' };
     const send = { ...read, syncAction:'apply', confirmed:true, confirmation:ticket.confirmation };
+    // Measure the exact owner command without sending oversized frames (the pipe would close).
+    const frameBytes = missing => Buffer.byteLength(next + '/delta\t' +
+      JSON.stringify({ ...deltaBase, ...send, missing }) + '\n');
+    const ten = Array.from({ length:10 }, (_, i) => ({ position:i+1, id:'rightvid'+(610+i) }));
+    const sizes = [exact, ten, [...ten, { position:11, id:'rightvid620' }]].map(frameBytes);
+    t.diagnostic('sync apply bytes (3/10/11): ' + sizes.join('/'));
+    assert.ok(sizes[0] <= 512 && sizes[1] > 512 && sizes[2] > 512);
     const outcomes = ['accepted','uncertain','notSent'].map((status,i) => ({ position:i+1, status }));
     await delta(send, 429);
     await delta(send, 409);
