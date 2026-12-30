@@ -10,7 +10,8 @@ enum PreviewEntry {
         }
         setbuf(stdout, nil)
         let app = NSApplication.shared
-        app.setActivationPolicy(.accessory)
+        app.setActivationPolicy(.regular)
+        app.activate(ignoringOtherApps: true)
         Task { @MainActor in
             do {
                 try await smoke()
@@ -151,16 +152,26 @@ enum PreviewEntry {
                     windowNumber: w.windowNumber, context: nil, eventNumber: 1, clickCount: 1, pressure: 1)!
             }
             // AppKit controls may consume mouseUp inside their tracking loop.
+            print("Preview GUI target \(name) enabled, key window: \(w.isKeyWindow), frame: \(rect)")
             let down = mouse(.leftMouseDown)
             let up = mouse(.leftMouseUp)
             NSApp.postEvent(up, atStart: true)
-            w.sendEvent(down)
+            NSApp.sendEvent(down)
             try await Task.sleep(for: .milliseconds(150))
             print("Preview GUI dispatched mouse events: \(name)")
         }
-        try await click("accounts")
+        // Drive the actual sidebar control. SwiftUI owns its selection binding.
+        guard let sidebar = find(host, { (table: NSTableView) in table.numberOfRows == 3 }) else {
+            print("Preview GUI sidebar unavailable")
+            throw AccountProcess.Failure.unavailable
+        }
+        window.makeKeyAndOrderFront(nil)
+        sidebar.selectRowIndexes(IndexSet(integer: 2), byExtendingSelection: false)
         try await waitFor("accounts heading") { target("heading") != nil }
-        try await click("transfer")
+        print("Preview GUI sidebar opened Accounts")
+        sidebar.selectRowIndexes(IndexSet(integer: 0), byExtendingSelection: false)
+        try await waitFor("transfer content") { target("heading") == nil && target("chrome") != nil }
+        try await Task.sleep(for: .milliseconds(350))
         try await click("chrome")
         try await waitFor("disabled pairing button") { target("issue")?.enabled == false && !panel.busy }
         let board = NSPasteboard.withUniqueName()

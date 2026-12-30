@@ -156,9 +156,9 @@ struct AccountScreen: View {
     var body: some View {
         NavigationSplitView {
             List(selection: $page) {
-                Label(ru ? "Перенос" : "Transfer", systemImage: "arrow.left.arrow.right").tag(Page.transfer).smokeTarget("transfer")
+                Label(ru ? "Перенос" : "Transfer", systemImage: "arrow.left.arrow.right").tag(Page.transfer)
                 Label(ru ? "История" : "History", systemImage: "clock").tag(Page.history)
-                Label(ru ? "Аккаунты" : "Accounts", systemImage: "person.crop.circle").tag(Page.accounts).smokeTarget("accounts")
+                Label(ru ? "Аккаунты" : "Accounts", systemImage: "person.crop.circle").tag(Page.accounts)
             }
             .listStyle(.sidebar)
             .navigationSplitViewColumnWidth(min: 150, ideal: 180, max: 230)
