@@ -100,11 +100,11 @@ struct AccountConnection {
     }
 
     struct Preview: Decodable {
-        struct Progress: Decodable {
+        struct MatchingProgress: Decodable {
             let phase: String
             let done, total, etaSeconds: Int?
         }
-        let progress: Progress?
+        let progress: MatchingProgress?
         var matchingETA: Int? {
             guard status == "preparing", progress?.phase == "matching", let total, processed >= 5,
                   processed < total, progress?.done == processed, progress?.total == total,
