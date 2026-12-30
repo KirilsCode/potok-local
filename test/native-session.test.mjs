@@ -1,4 +1,5 @@
 import test from 'node:test';
+import { parseCsv } from '../lib/tracks.mjs';
 import assert from 'node:assert/strict';
 import { createCipheriv, randomUUID, randomBytes } from 'node:crypto';
 import { once } from 'node:events';
@@ -397,6 +398,14 @@ test('native account owner pipe, private profile, loopback and OAuth boundaries'
     assert.equal((await upload(extension, seal(code, data))).status, status);
     return (await pipeCommand('chrome/status', 200)).playlist;
   };
+  const exportCSV = (id, status = 200) => pipeCommand('export-csv\t' + id, status);
+  async function checkExport(list, provider) {
+    const { csv, partial } = await exportCSV(list.importId);
+    assert.equal(partial, list.partial);
+    const rows = parseCsv(csv, { strictPosition: true });
+    assert.deepEqual(rows.map(r => [r.position, r.ids[provider], r.unavailable, !!r.partial]),
+      list.tracks.map(t => [t.position, t.id, !!t.unavailable, list.partial]));
+  }
   const tail = await sendPage(page(401, 632), {}, 200, 'import');
   assert.equal(tail.partial, true);
   for (const change of [{ id: 'X'.repeat(22) }, { total: 631 }, { name: 'Changed' }])
@@ -409,11 +418,14 @@ test('native account owner pipe, private profile, loopback and OAuth boundaries'
   const gap = await sendPage(page(1, 399));
   assert.equal(gap.partial, true);
   assert.equal(gap.tracks.length, 631);
+  await checkExport(gap, 'spotify');
   const complete = await sendPage(page(399, 402));
   assert.equal(complete.partial, false);
   assert.deepEqual(complete.tracks.map(t => t.position), page(1, 632).map(t => t.position));
   assert.ok(complete.tracks.every(t => t.id === entry.id));
   assert.equal(complete.tracks[500].unavailable, true);
+  await exportCSV(gap.importId, 409);
+  await checkExport(complete, 'spotify');
   const chromeId = await start({ source: 'chrome', sourceId: complete.importId, dest: 'youtube', targetId: 'PL_ok' });
   const { data: review } = await poll(chromeId);
   assert.equal(review.status, 'ready');
@@ -471,8 +483,10 @@ test('native account owner pipe, private profile, loopback and OAuth boundaries'
   const oneMissing = await ytmPage(1, 399);
   assert.equal(oneMissing.partial, true);
   assert.equal(oneMissing.tracks.length, 631);
+  await checkExport(oneMissing, 'youtube');
   const completeYT = await ytmPage(399, 402);
   assert.equal(completeYT.partial, false);
+  await checkExport(completeYT, 'youtube');
   assert.deepEqual(completeYT.tracks.map(t => t.position), page(1, 632).map(t => t.position));
   assert.equal((await targetCode(oneMissing.importId)).issue, 'stale');
   const reviewKey = await targetCode(completeYT.importId);
@@ -481,9 +495,11 @@ test('native account owner pipe, private profile, loopback and OAuth boundaries'
   assert.equal(view.playlist, undefined);
   assert.equal(view.comparison.rows.length, 632);
   assert.ok(view.comparison.rows.every((r, i) => r.position === i + 1 && r.youtubeID === yt.id && r.status === 'candidate'));
-  await ytmPage(1, 3, {}, 200, 'youtube');
+  const replacement = await ytmPage(1, 3, {}, 200, 'youtube');
+  await exportCSV(completeYT.importId, 409);
   const cancelledYT = await pipeCommand('chrome/append', 200);
   await pipeCommand('chrome/cancel', 200);
+  await exportCSV(replacement.importId, 409);
   assert.equal((await upload(extension, seal(cancelledYT, fragment))).status, 403);
   const fileInput = 'csv\t1:' + Buffer.from('title,spotify_id\nOne,' + entry.id).toString('base64');
   const [csvInput] = await pipeCommand(fileInput, 200);
@@ -510,7 +526,6 @@ test('native account owner pipe, private profile, loopback and OAuth boundaries'
   assert.deepEqual(appleDraft.data.rows.map(r => r.originalPosition), [1, 2, 3]);
   assert.ok(appleDraft.data.rows[0].options.some(t => t.id === 'abcdefghijk'));
   const csv = (text, count) => 'csv\t' + (count ? count + ':' : '') + Buffer.from(text).toString('base64');
-  const exportCSV = (id, status = 200) => pipeCommand('export-csv\t' + id, status);
   await pipeCommand(csv('title\n'), 400);
   await exportCSV(appleRows[0].importId, 409);
   const inputCSV = 'title,artist,album,position,unavailable,password\n"Я, ""А""",X,Y,1,0,omit-me\nB,X,Y,2,1,\n"Я, ""А""",X,Y,3,0,';

@@ -256,13 +256,13 @@ final class AccountProcess {
         return try JSONDecoder().decode([CSVRow].self, from: body)
     }
 
-    func exportCSV(_ row: CSVRow) async throws -> Data {
+    func exportCSV(importId: String, partial: Bool) async throws -> Data {
         struct Export: Decodable { let csv: String; let partial: Bool }
-        guard UUID(uuidString: row.importId) != nil else { throw Failure.protocolError }
-        let (body, status) = try await exchange(Data("export-csv\t\(row.importId)".utf8))
+        guard UUID(uuidString: importId) != nil else { throw Failure.protocolError }
+        let (body, status) = try await exchange(Data("export-csv\t\(importId)".utf8))
         guard status == 200 else { throw Failure.unavailable }
         let result = try JSONDecoder().decode(Export.self, from: body)
-        guard result.partial == row.partial, !result.csv.isEmpty else { throw Failure.protocolError }
+        guard result.partial == partial, !result.csv.isEmpty else { throw Failure.protocolError }
         return Data(result.csv.utf8)
     }
 

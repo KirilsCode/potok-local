@@ -64,14 +64,14 @@ enum PreviewEntry {
         let rows = try await owner.importCSV(csv)
         guard rows.map(\.position) == [7, 3, 7], rows.map(\.title) == ["А", "B", "А"],
               rows[1].unavailable, Set(rows.map(\.id)).count == 3 else { throw AccountProcess.Failure.protocolError }
-        let exported = try await owner.exportCSV(rows[0])
+        let exported = try await owner.exportCSV(importId: rows[0].importId, partial: rows[0].partial)
         try exported.write(to: csv, options: .atomic)
         let roundTrip = try await owner.importCSV(csv, expected: 3)
         guard roundTrip.map(\.position) == [7, 3, 7], roundTrip[1].unavailable,
               roundTrip.map(\.title) == rows.map(\.title), roundTrip.allSatisfy(\.partial)
         else { throw AccountProcess.Failure.protocolError }
         do {
-            _ = try await owner.exportCSV(rows[0])
+            _ = try await owner.exportCSV(importId: rows[0].importId, partial: rows[0].partial)
             throw AccountProcess.Failure.protocolError
         } catch AccountProcess.Failure.unavailable {}
         let lines = (1...632).map { "\($0),Fixture,Artist,\($0 == 501 ? 1 : 0)" }
