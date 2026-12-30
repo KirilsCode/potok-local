@@ -20,8 +20,7 @@ struct AccountVerification: View {
     @State private var report: AccountConnection.Verification?
     @State private var failure: AccountConnection.Failure?
 
-    @State private var confirmPlan = false
-    @State private var plan: [AccountConnection.Verification.Saved.Row]?
+    @State private var preparing = false
     @State private var exporting = false
     @State private var exportFailed = false
 
@@ -45,7 +44,7 @@ struct AccountVerification: View {
         Text(ru ? "Повторы \(saved.duplicate) · Не отправлено \(saved.notSent) · Не подтверждено \(saved.unverified)"
                 : "Duplicates \(saved.duplicate) · Not sent \(saved.notSent) · Unverified \(saved.unverified)")
         if let child = saved.successor { Text(child.summary(ru)).font(.callout) }
-        List(plan ?? saved.rows, id: \.position) { row in
+        List(saved.rows, id: \.position) { row in
             HStack {
                 Text(String(row.originalPosition ?? row.position))
                 Text(row.candidateId ?? "—").textSelection(.enabled)
@@ -61,30 +60,11 @@ struct AccountVerification: View {
                 }
             }
         }.frame(height: 155)
-        if let plan {
-            Text(ru ? "План · \(plan.count) поз. Запись не выполнялась."
-                    : "Plan · \(plan.count) rows. Nothing was written.")
-            Button(ru ? "К отчёту" : "Back to report") { self.plan = nil }
-        } else if !report.missingUnsent.isEmpty {
-            Button(ru ? "Подготовить продолжение…" : "Prepare continuation…") { confirmPlan = true }
+        if !report.missingUnsent.isEmpty, api.ownerPipe != nil {
+            Button(ru ? "Подготовить продолжение…" : "Prepare continuation…") { preparing = true }
                 .disabled(busy)
-                .alert(ru ? "Повторить сверку?" : "Verify again?", isPresented: $confirmPlan) {
-                    Button(ru ? "Подготовить план" : "Prepare plan") {
-                        guard !busy else { return }
-                        busy = true
-                        Task {
-                            defer { busy = false }
-                            do { self.plan = try await api.prepareContinuation(report) }
-                            catch {
-                                self.report = nil
-                                failure = error as? AccountConnection.Failure ?? .offline
-                            }
-                        }
-                    }
-                    Button(ru ? "Отмена" : "Cancel", role: .cancel) {}
-                } message: {
-                    Text(ru ? "Цель \(report.targetId) · \(report.missingUnsent.count) поз. Только отсутствующие треки без попытки отправки. Без записи."
-                            : "Target \(report.targetId) · \(report.missingUnsent.count) rows. Only missing tracks never attempted. No writes.")
+                .sheet(isPresented: $preparing, onDismiss: { self.report = nil }) {
+                    ContinuationSheet(api: api, report: report, ru: ru)
                 }
         }
         Button(ru ? "Экспорт отчёта JSON…" : "Export report JSON…") { exportFailed = false; exporting = true }
@@ -98,14 +78,14 @@ struct AccountVerification: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 12) {
             Text(ru ? "Сверка без записи" : "Read-only verification").font(.headline)
-            Text(ru ? "Нужны те же аккаунты сервисов. Перенос не возобновится."
-                    : "Use the same connected accounts. Transfer will not resume.")
+            Text(ru ? "Нужны те же аккаунты сервисов. Сверка не возобновляет перенос."
+                    : "Use the same connected accounts. Verification does not resume writes.")
             Group {
                 TextField(ru ? "UUID задания" : "Transfer UUID", text: $draftID)
                 TextField(ru ? "ID целевого плейлиста" : "Target playlist ID", text: $target)
             }
             .disabled(busy)
-            .onChange(of: [draftID, target]) { _ in report = nil; plan = nil; failure = nil }
+            .onChange(of: [draftID, target]) { _ in report = nil; failure = nil }
             if let report {
                 switch report.saved.status {
                 case .done: Text(ru ? "В журнале · завершено" : "Journal · complete")
@@ -137,7 +117,6 @@ struct AccountVerification: View {
                     guard !busy, let id = UUID(uuidString: draftID) else { return }
                     busy = true
                     report = nil
-                    plan = nil
                     failure = nil
                     Task {
                         defer { busy = false }

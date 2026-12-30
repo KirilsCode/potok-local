@@ -71,6 +71,12 @@ final class AccountProcess {
             let api = try AccountConnection(port: port, transport: { [weak self] request in
                 guard let self else { throw Failure.unavailable }
                 return try await self.send(request)
+            }, ownerPipe: { [weak self] action, body in
+                var command = Data("continuation/\(action.rawValue)\t".utf8)
+                guard let self, command.count + body.count < 320,
+                      !body.contains(10), !body.contains(9) else { throw Failure.protocolError }
+                command.append(body)
+                return try await self.exchange(command)
             })
             _ = try await api.status()
             return api

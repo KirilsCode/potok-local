@@ -20,6 +20,12 @@ enum PreviewEntry {
         let port = UInt16.random(in: 49152...65535)
         let owner = AccountProcess(port: port)
         let api = try await owner.start(testRoot: root)
+        // No confirmation exists in this new profile. A status probe must never start a write.
+        let probe = try JSONEncoder().encode(["id": UUID().uuidString.lowercased(), "targetId": "PL_fixture"])
+        guard let pipe = api.ownerPipe else { throw AccountProcess.Failure.protocolError }
+        let (_, code) = try await pipe(.status, probe)
+        guard code == 409 else { throw AccountProcess.Failure.protocolError }
+        print("Preview private continuation status rejected stale context")
         let challenge = try await owner.chrome(.start(String(repeating: "a", count: 32)))
         let pending = try await owner.chrome(.status)
         let cleared = try await owner.chrome(.disconnect)

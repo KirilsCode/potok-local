@@ -21,14 +21,18 @@ struct AccountConnection {
     }
 
     typealias Transport = (URLRequest) async throws -> (Data, Int)
+    enum ContinuationAction: String { case prepare, confirm, status, stop }
+    typealias OwnerPipe = (ContinuationAction, Data) async throws -> (Data, Int)
+    let ownerPipe: OwnerPipe?
     private let origin: String
     private let transport: Transport
     private let open: (URL) -> Bool
 
-    init(port: UInt16, transport: @escaping Transport,
+    init(port: UInt16, transport: @escaping Transport, ownerPipe: OwnerPipe? = nil,
          open: @escaping (URL) -> Bool = { NSWorkspace.shared.open($0) }) throws {
         guard port > 0 else { throw Failure.invalidPort }
         origin = "http://127.0.0.1:\(port)"
+        self.ownerPipe = ownerPipe
         self.transport = transport
         self.open = open
     }

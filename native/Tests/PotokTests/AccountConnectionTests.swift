@@ -3,6 +3,75 @@ import SwiftUI
 @testable import Potok
 
 final class AccountConnectionTests: XCTestCase {
+    @MainActor
+    func testContinuationSheetAndSingleUseConfirmation() async throws {
+        let id = UUID().uuidString.lowercased(), nonce = UUID().uuidString.lowercased()
+        let target = "PL_fixture"
+        let data = Data("""
+        {"id":"\(id)","targetId":"\(target)","selected":2,"missing":["A","B"],"unverified":["A"],
+         "saved":{"status":"unverified","already":0,"skipped":0,"duplicate":0,"notSent":1,"unverified":1,
+         "rows":[{"position":1,"candidateId":"A","outcome":"unverified"},{"position":2,"candidateId":"B","outcome":"notSent"}]}}
+        """.utf8)
+        let report = try JSONDecoder().decode(AccountConnection.Verification.self, from: data)
+        var commands: [String] = []
+        var mode = "timeout"
+        let api = try AccountConnection(port: 4317, transport: { req in
+            XCTAssertEqual(req.url?.path, "/api/preview/\(id)/verify")
+            return (data, 200)
+        }, ownerPipe: { action, payload in
+            commands.append(action.rawValue)
+            let body = try XCTUnwrap(JSONSerialization.jsonObject(with: payload) as? [String: Any])
+            XCTAssertEqual(body["id"] as? String, id)
+            XCTAssertEqual(body["targetId"] as? String, target)
+            if action == .prepare {
+                if mode == "limit" { return (Data(#"{"retryAfter":60}"#.utf8), 429) }
+                let dest = mode == "wrong" ? "PL_other" : target
+                return (Data("""
+                {"id":"\(id)","targetId":"\(dest)","confirmation":"\(nonce)","revision":4,"ids":["B"]}
+                """.utf8), 200)
+            }
+            XCTAssertEqual(body["confirmation"] as? String, nonce)
+            XCTAssertEqual(body["revision"] as? Int, 4)
+            XCTAssertEqual(body["confirmed"] as? Bool, action == .confirm ? true : nil)
+            if action == .confirm && mode == "timeout" { throw URLError(.timedOut) }
+            if mode == "expired" { return (Data("{}".utf8), 409) }
+            let state = action == .stop ? "stopping" : action == .status ? "stopped" : "running"
+            return (Data("{\"id\":\"\(id)\",\"state\":\"\(state)\"}".utf8), action == .status ? 200 : 202)
+        })
+        for scenario in ["timeout", "cancel", "limit", "wrong", "expired", "clock"] {
+            commands = []
+            mode = scenario
+            let model = AccountContinuation()
+            await model.send(.prepare, api: api, report: report)
+            if scenario == "clock" { model.tick(.now + .seconds(121)) }
+            await model.send(.confirm, api: api, report: report)
+            await model.send(.confirm, api: api, report: report)
+            switch scenario {
+            case "clock": XCTAssertEqual(model.stage, .expired)
+            case "limit": XCTAssertEqual(model.failure, .retryAfter(60))
+            case "wrong": XCTAssertEqual(model.failure, .busy)
+            case "expired": XCTAssertEqual(model.failure, .busy)
+            case "timeout":
+                XCTAssertEqual(model.stage, .unknown)
+                await model.send(.status, api: api, report: report)
+                XCTAssertEqual(commands, ["prepare", "confirm", "status"])
+            default:
+                await model.send(.stop, api: api, report: report)
+                await model.send(.status, api: api, report: report)
+                XCTAssertEqual(model.stage, .stopped)
+                XCTAssertEqual(commands, ["prepare", "confirm", "stop", "status"])
+            }
+            XCTAssertEqual(commands.filter { $0 == "confirm" }.count,
+                           ["wrong", "limit", "clock"].contains(scenario) ? 0 : 1)
+        }
+        _ = NSApplication.shared
+        for ru in [true, false] {
+            let host = NSHostingView(rootView: ContinuationSheet(api: api, report: report, ru: ru)
+                .preferredColorScheme(ru ? .light : .dark))
+            XCTAssertEqual(host.fittingSize.width, 480, accuracy: 1)
+        }
+    }
+
     func testChromeSnapshotPositions() throws {
         let data = Data("""
         {"linked":"fixture","playlist":{"id":"P","name":"List","total":8,"partial":true,"tracks":[
