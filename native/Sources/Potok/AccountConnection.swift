@@ -319,9 +319,9 @@ extension AccountConnection {
 }
 
 extension AccountConnection {
-    struct Verification: Codable {
-        struct Saved: Codable {
-            struct Row: Codable {
+    struct Verification: Codable, Equatable {
+        struct Saved: Codable, Equatable {
+            struct Row: Codable, Equatable {
                 enum Outcome: String, Codable { case added, already, skipped, duplicate, notSent, unverified }
                 let position: Int
                 let originalPosition: Int?
@@ -340,6 +340,26 @@ extension AccountConnection {
         let saved: Saved
         let selected: Int
         let missing, unverified: [String]
+
+        // Absence alone cannot distinguish an unsent ID from delayed visibility.
+        var missingUnsent: [Saved.Row] {
+            guard saved.status != .done else { return [] }
+            var eligible = Set(missing).subtracting(unverified)
+            for row in saved.rows where row.outcome != .notSent && row.outcome != .duplicate {
+                if let id = row.candidateId { eligible.remove(id) }
+            }
+            return saved.rows.filter { row in
+                guard row.outcome == .notSent, let id = row.candidateId else { return false }
+                return eligible.remove(id) != nil
+            }
+        }
+    }
+
+    func prepareContinuation(_ reviewed: Verification) async throws -> [Verification.Saved.Row] {
+        guard !reviewed.missingUnsent.isEmpty else { throw Failure.busy }
+        let current = try await verify(id: reviewed.id, target: reviewed.targetId)
+        guard current == reviewed else { throw Failure.busy }
+        return current.missingUnsent
     }
 
     func stopTransfer(_ draft: Preview) async throws {

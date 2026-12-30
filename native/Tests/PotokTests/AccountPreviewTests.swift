@@ -271,6 +271,7 @@ extension AccountPreviewTests {
     private func checkReport(_ playlist: String) async throws {
         let id = UUID()
         var calls = 0
+        var missing = ["B", "C"]
         var status = 409
         var target = "PL_other"
         let api = try AccountConnection(port: 4317, transport: { request in
@@ -291,7 +292,7 @@ extension AccountPreviewTests {
                 "saved": ["status": "partial", "added": 1, "already": 0, "skipped": 1, "duplicate": 1,
                           "unverified": 1, "notSent": 1, "rows": rows] as [String: Any],
                 "accounts": "must not export",
-                "missing": ["B", "C"], "unverified": ["B"]]
+                "missing": missing, "unverified": ["B"]]
             return (try JSONSerialization.data(withJSONObject: result), status)
         }, open: { _ in XCTFail(); return false })
         let cases: [(Int, AccountConnection.Failure)] = [(409, .busy), (0, .offline), (403, .forbidden), (200, .malformed)]
@@ -314,5 +315,18 @@ extension AccountPreviewTests {
         XCTAssertEqual(report.missing, ["B", "C"])
         XCTAssertEqual(report.unverified, ["B"])
         XCTAssertEqual(calls, 5)
+        let plan = try await api.prepareContinuation(report)
+        XCTAssertEqual(plan.map(\.position), [5])
+        XCTAssertEqual(plan.compactMap(\.candidateId), ["C"])
+        // C appeared after confirmation. A was previously added but is no longer visible.
+        missing = ["A", "B"]
+        do { _ = try await api.prepareContinuation(report); XCTFail() }
+        catch { XCTAssertEqual(error as? AccountConnection.Failure, .busy) }
+        let changed = try await api.verify(id: id, target: playlist)
+        XCTAssertTrue(changed.missingUnsent.isEmpty)
+        status = 429
+        do { _ = try await api.prepareContinuation(report); XCTFail() }
+        catch { XCTAssertEqual(error as? AccountConnection.Failure, .http(429)) }
+        XCTAssertEqual(calls, 9)
     }
 }
