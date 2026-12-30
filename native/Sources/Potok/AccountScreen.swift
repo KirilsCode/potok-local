@@ -819,8 +819,8 @@ private struct CSVImport: View {
             }
             if let baseline {
                 Text("YouTube · \(baseline.targetId)").font(.headline)
-                Text(ru ? "Укажите новое число позиций и выберите CSV того же плейлиста. Сравнение только по ID. Ничего не добавляется и не удаляется."
-                        : "Enter the updated count and choose a CSV of the same playlist. ID comparison only. Nothing is added or removed.")
+                Text(ru ? "Укажите новое число позиций и выберите CSV того же плейлиста. Сравнение по ID. Добавление только после подтверждения, без удаления."
+                        : "Enter the updated count and choose a CSV of the same playlist. Compare by ID. Adding requires confirmation. Nothing is removed.")
             }
             Text(ru ? "Локальная проверка CSV · UTF-8 до 256 КиБ" : "Local CSV review · UTF-8 up to 256 KiB")
             HStack {
@@ -895,11 +895,9 @@ private struct CSVImport: View {
                         }
                     }
                     if let missingIDs {
-                        Text(ru ? "Только план · ничего не добавлено" : "Plan only · nothing added").bold()
-                        Text(ru ? "Подтверждённых отсутствующих треков: \(missingIDs.count) · \(baseline.targetId)"
-                                : "Confirmed missing tracks: \(missingIDs.count) · \(baseline.targetId)")
-                        Text(ru ? "Только ручной выбор. Неясные результаты и прошлые попытки исключены."
-                                : "Manual selections only. Uncertain results and prior attempts are excluded.").font(.caption)
+                        CSVSyncControls(api: api, draft: baseline, rows: rows, ids: missingIDs,
+                                        account: panel.status?.accounts.youtube?.name, ru: ru)
+                            .id(id)
                     }
                     if let issue {
                         if issue == .forbidden || issue == .http(401) || issue == .http(404) {
@@ -929,6 +927,93 @@ private struct CSVImport: View {
         }
         .padding().frame(width: 520, height: apple || baseline != nil ? 490 : 360)
         .disabled(panel.busy || comparing).interactiveDismissDisabled(comparing || panel.busy)
+    }
+}
+
+@MainActor
+private struct CSVSyncControls: View {
+    let api: AccountConnection
+    let draft: AccountConnection.Preview
+    let rows: [AccountProcess.CSVRow]
+    let ids: [Int: String]
+    let account: String?
+    let ru: Bool
+    @StateObject private var sync = AccountConnection.CSVSync()
+    @State private var showing = false
+
+    var body: some View {
+        VStack(alignment: .leading) {
+            Text(ru ? "План · \(ids.count) треков · лимит 3" : "Plan · \(ids.count) tracks · limit 3")
+            if let account, !account.isEmpty, (1...3).contains(ids.count) {
+                Button(sync.submitted ? (ru ? "Результат…" : "Result…") : (ru ? "Проверить и добавить…" : "Review and add…")) {
+                    showing = true
+                    if !sync.submitted { Task { await sync.prepare(api, draft, rows, ids: ids) } }
+                }
+                .sheet(isPresented: $showing) { details(account) }
+            } else {
+                Text(ids.isEmpty ? (ru ? "Нет подтверждённых пропусков." : "No confirmed missing tracks.")
+                     : ids.count > 3 ? (ru ? "План превышает лимит. Ничего не добавлено." : "Over the limit. Nothing added.")
+                     : (ru ? "Проверьте аккаунт YouTube." : "Check the YouTube account."))
+            }
+        }
+    }
+
+    private func label(_ outcome: AccountConnection.CSVSync.Outcome) -> String {
+        switch outcome {
+        case .accepted: return ru ? "Принято" : "Accepted"
+        case .uncertain: return ru ? "Результат неизвестен" : "Uncertain"
+        case .notSent: return ru ? "Не отправлено" : "Not sent"
+        }
+    }
+
+    private func details(_ name: String) -> some View {
+        VStack(alignment: .leading, spacing: 12) {
+            Text("YouTube · \(name)").font(.headline)
+            Text((ru ? "Плейлист: " : "Playlist: ") + draft.targetId).textSelection(.enabled)
+            Text(ru ? "Треков: \(ids.count) из 3" : "Tracks: \(ids.count) of 3")
+            ForEach(ids.keys.sorted(), id: \.self) { position in
+                VStack(alignment: .leading) {
+                    Text("#\(position) · \(rows[position - 1].title)").lineLimit(2)
+                    Text(ids[position] ?? "").monospaced()
+                    if let outcome = sync.outcomes[position] { Text(label(outcome)).bold() }
+                }.accessibilityElement(children: .combine)
+            }
+            if sync.busy {
+                ProgressView(ru ? "Подождите…" : "Please wait…").controlSize(.small)
+            } else if let issue = sync.issue {
+                if sync.submitted && sync.outcomes.isEmpty {
+                    Text(ru ? "Результат не подтверждён. Не отправляйте повторно." : "Outcome unconfirmed. Do not resubmit.")
+                }
+                if case .retryAfter(let seconds) = issue {
+                    Text(ru ? "429 · Лимит запросов. Подождите \(seconds) с." : "429 · Rate limit. Wait \(seconds) s.")
+                } else if issue == .http(429) {
+                    Text(ru ? "429 · Лимит запросов." : "429 · Rate limit reached.")
+                } else if issue == .busy || issue == .forbidden || issue == .http(401) {
+                    Text(ru ? "Проверьте доступ и получите новый план." : "Check access and request a fresh plan.")
+                } else if issue != .offline && issue != .malformed {
+                    Text(AccountPlaylists.message(issue, ru: ru))
+                } else if !sync.submitted {
+                    Text(ru ? "План не проверен. Обновите сравнение." : "Plan unverified. Refresh the comparison.")
+                }
+            }
+            HStack {
+                Button(sync.submitted ? (ru ? "Закрыть" : "Close") : (ru ? "Отмена" : "Cancel")) {
+                    showing = false
+                }.keyboardShortcut(.cancelAction)
+                Spacer()
+                if sync.canRead {
+                    Button(ru ? "Проверить статус" : "Check status") { Task { await sync.refresh(api) } }
+                } else if !sync.submitted, let expires = sync.expires, sync.issue == nil {
+                    TimelineView(.periodic(from: .now, by: 1)) { clock in
+                        if clock.date < expires {
+                            Button(ru ? "Добавить в плейлист" : "Add to playlist") { Task { await sync.confirm(api) } }
+                        } else {
+                            Text(ru ? "Срок истёк. Обновите план." : "Expired. Refresh the plan.")
+                        }
+                    }
+                }
+            }.disabled(sync.busy)
+        }.padding().frame(width: 460).interactiveDismissDisabled(sync.busy)
     }
 }
 #endif

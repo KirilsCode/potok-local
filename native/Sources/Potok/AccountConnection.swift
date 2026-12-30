@@ -1,3 +1,4 @@
+import Combine
 import AppKit
 import Foundation
 
@@ -249,13 +250,14 @@ struct AccountConnection {
     }
 
     private func deltaResponse<T: Decodable>(_ draft: Preview, rows: [AccountProcess.CSVRow],
-                                             missingOnly: Bool) async throws -> T {
+                                             missingOnly: Bool, prepare: Bool = false) async throws -> T {
         guard draft.source == "csv", draft.dest == "youtube", draft.importPartial == false,
               draft.status == "ready", draft.transfer == nil, let revision = draft.revision,
               let source = rows.first?.importId, source != draft.sourceId,
               rows.enumerated().allSatisfy({ !$0.element.partial && $0.element.importId == source &&
                   $0.element.position == $0.offset + 1 }) else { throw Failure.malformed }
         var input: [String: Any] = ["sourceId": source, "targetId": draft.targetId, "revision": revision]
+        if prepare { input["syncAction"] = "prepare" }
         if missingOnly { input["missingOnly"] = true }
         return try await request("preview/" + draft.id.uuidString.lowercased() + "/delta",
                                  post: true, body: JSONSerialization.data(withJSONObject: input))
@@ -267,12 +269,18 @@ struct AccountConnection {
         let readOnly: Bool
         let total, revision: Int
         let sourceId, targetId: String
+        let confirmation: String?
+        let expires: Double?
         let missing: [Item]
         let rows: [Row]
     }
 
     func missingPlan(_ draft: Preview, rows: [AccountProcess.CSVRow]) async throws -> [Int: String] {
         let plan: MissingDelta = try await deltaResponse(draft, rows: rows, missingOnly: true)
+        return try checkedMissing(plan, draft, rows)
+    }
+
+    private func checkedMissing(_ plan: MissingDelta, _ draft: Preview, _ rows: [AccountProcess.CSVRow]) throws -> [Int: String] {
         let ids = plan.missing.map(\.id)
         guard plan.readOnly, plan.sourceId == rows.first?.importId, plan.targetId == draft.targetId,
               plan.revision == draft.revision, plan.total == rows.count, plan.rows.count == rows.count,
@@ -569,3 +577,92 @@ extension AccountConnection {
         return result
     }
 }
+
+#if DEBUG || POTOK_PREVIEW
+extension AccountConnection {
+    @MainActor
+    final class CSVSync: ObservableObject {
+        enum Outcome: String, Decodable { case accepted, uncertain, notSent }
+        private struct Ticket: Decodable {
+            let reserved: Bool, run: String, confirmation: String, expires: Double
+        }
+        private struct Receipt: Decodable {
+            struct Row: Decodable { let position: Int, status: Outcome }
+            let targetId: String, revision: Int, rows: [Row]
+        }
+        @Published private(set) var busy = false
+        @Published private(set) var submitted = false
+        @Published private(set) var expires: Date?
+        @Published private(set) var issue: Failure?
+        @Published private(set) var outcomes: [Int: Outcome] = [:]
+        private var prepared: MissingDelta?
+        private var path = ""
+        private var reference: [String: Any] = [:]
+        var canRead: Bool { reference["run"] != nil }
+
+        func prepare(_ api: AccountConnection, _ draft: Preview, _ rows: [AccountProcess.CSVRow],
+                     ids: [Int: String]) async {
+            guard !busy, !submitted else { return }
+            busy = true
+            defer { busy = false }
+            prepared = nil
+            expires = nil
+            issue = nil
+            do {
+                guard (1...3).contains(ids.count) else { throw Failure.malformed }
+                let plan: MissingDelta = try await api.deltaResponse(draft, rows: rows, missingOnly: true, prepare: true)
+                guard try api.checkedMissing(plan, draft, rows) == ids, plan.confirmation != nil,
+                      let deadline = plan.expires else { throw Failure.busy }
+                path = "preview/" + draft.id.uuidString.lowercased() + "/delta"
+                prepared = plan
+                expires = Date(timeIntervalSince1970: deadline / 1000)
+            } catch { issue = error as? Failure ?? .offline }
+        }
+
+        func confirm(_ api: AccountConnection) async {
+            guard !busy, !submitted, let plan = prepared, let nonce = plan.confirmation else { return }
+            prepared = nil
+            guard let expires, expires > Date() else { issue = .busy; return }
+            busy = true
+            submitted = true
+            defer { busy = false }
+            let items = plan.missing.map { ["position": $0.position, "id": $0.id] as [String: Any] }
+            reference = ["sourceId": plan.sourceId, "targetId": plan.targetId, "revision": plan.revision,
+                         "missingOnly": true, "missing": items]
+            do {
+                let ticket: Ticket = try await api.request(path, post: true, body: payload("reserve", nonce))
+                guard ticket.reserved, UUID(uuidString: ticket.run) != nil else { throw Failure.malformed }
+                reference["run"] = ticket.run
+                guard expires > Date(), ticket.expires > Date().timeIntervalSince1970 * 1000 else { throw Failure.busy }
+                try await read(api, confirmation: ticket.confirmation)
+            } catch { issue = error as? Failure ?? .offline }
+        }
+
+        func refresh(_ api: AccountConnection) async {
+            guard !busy, canRead else { return }
+            busy = true
+            defer { busy = false }
+            do { try await read(api, confirmation: nil); issue = nil }
+            catch { issue = error as? Failure ?? .offline }
+        }
+
+        private func payload(_ action: String, _ nonce: String?) throws -> Data {
+            var input = reference
+            input["syncAction"] = action
+            if let nonce { input["confirmed"] = true; input["confirmation"] = nonce }
+            return try JSONSerialization.data(withJSONObject: input)
+        }
+
+        private func read(_ api: AccountConnection, confirmation: String?) async throws {
+            let receipt: Receipt = try await api.request(path, post: true,
+                body: payload(confirmation == nil ? "status" : "apply", confirmation))
+            guard receipt.targetId == (reference["targetId"] as? String),
+                  receipt.revision == (reference["revision"] as? Int),
+                  let items = reference["missing"] as? [[String: Any]],
+                  receipt.rows.map(\.position) == items.compactMap({ $0["position"] as? Int })
+            else { throw Failure.malformed }
+            outcomes = Dictionary(uniqueKeysWithValues: receipt.rows.map { ($0.position, $0.status) })
+        }
+    }
+}
+#endif

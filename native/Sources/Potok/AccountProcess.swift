@@ -111,7 +111,9 @@ final class AccountProcess {
               request.httpMethod == (read ? "GET" : "POST") else { throw Failure.unavailable }
         var command = Data(path.utf8)
         if path == "/api/config/spotify" || path == "/api/preview" || path.hasPrefix("/api/preview/") {
-            guard let body = request.httpBody, body.count <= (path.hasPrefix("/api/preview") ? 280 : 96),
+            // Include the tab and newline in the private delta command's 512-byte budget.
+            let limit = path.hasSuffix("/delta") ? 510 - command.count : (path.hasPrefix("/api/preview") ? 280 : 96)
+            guard let body = request.httpBody, body.count <= limit,
                   !body.contains(10), !body.contains(9) else { throw Failure.protocolError }
             command.append(9)
             command.append(body)

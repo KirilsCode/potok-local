@@ -4,6 +4,65 @@ import SwiftUI
 
 final class AccountConnectionTests: XCTestCase {
     @MainActor
+    func testCSVSyncSingleSubmitAndReadback() async throws {
+        let draft = try JSONDecoder().decode(AccountConnection.Preview.self, from: Data("""
+        {"id":"\(UUID())","source":"csv","sourceId":"old","dest":"youtube","targetId":"PL_ok",
+         "importPartial":false,"status":"ready","processed":1,"revision":3}
+        """.utf8))
+        let rows = [AccountProcess.CSVRow(importId: "fresh", partial: false, row: 2,
+            position: 1, title: "Fixture", artist: "", ids: [:], unavailable: false)]
+        let ids = [1: "rightvid033"]
+        var actions: [String] = []
+        var expires = Date().addingTimeInterval(120).timeIntervalSince1970 * 1000
+        let run = UUID().uuidString
+        let api = try AccountConnection(port: 4317, transport: { request in
+            let data = try XCTUnwrap(request.httpBody)
+            let body = try XCTUnwrap(JSONSerialization.jsonObject(with: data) as? [String: Any])
+            let action = try XCTUnwrap(body["syncAction"] as? String)
+            actions.append(action)
+            XCTAssertEqual(body["targetId"] as? String, "PL_ok")
+            XCTAssertEqual(body["revision"] as? Int, 3)
+            switch action {
+            case "prepare":
+                return (Data("""
+                {"readOnly":true,"sourceId":"fresh","targetId":"PL_ok","total":1,"revision":3,
+                 "confirmation":"first","expires":\(expires),"missing":[{"position":1,"id":"rightvid033"}],
+                 "rows":[{"position":1,"reason":"missing"}]}
+                """.utf8), 200)
+            case "reserve":
+                XCTAssertEqual(body["confirmation"] as? String, "first")
+                return (Data("""
+                {"reserved":true,"run":"\(run)","confirmation":"second","expires":\(expires)}
+                """.utf8), 200)
+            case "apply":
+                XCTAssertEqual(body["confirmation"] as? String, "second")
+                XCTAssertEqual(body["confirmed"] as? Bool, true)
+                throw URLError(.timedOut)
+            default:
+                XCTAssertEqual(action, "status")
+                XCTAssertEqual(body["run"] as? String, run)
+                XCTAssertNil(body["confirmation"])
+                XCTAssertNil(body["confirmed"])
+                return (Data(#"{"targetId":"PL_ok","revision":3,"rows":[{"position":1,"status":"uncertain"}]}"#.utf8), 200)
+            }
+        })
+        let sync = AccountConnection.CSVSync()
+        await sync.prepare(api, draft, rows, ids: ids)
+        await sync.confirm(api)
+        XCTAssertEqual(sync.issue, .offline)
+        await sync.confirm(api)
+        await sync.refresh(api)
+        XCTAssertEqual(sync.outcomes[1], .uncertain)
+        XCTAssertEqual(actions, ["prepare", "reserve", "apply", "status"])
+        expires = 1
+        let expired = AccountConnection.CSVSync()
+        await expired.prepare(api, draft, rows, ids: ids)
+        await expired.confirm(api)
+        XCTAssertEqual(expired.issue, .busy)
+        XCTAssertEqual(actions.count, 5)
+    }
+
+    @MainActor
     func testCSVDeltaReadOnlyStates() async throws {
         let id = UUID().uuidString.lowercased()
         let draft = try JSONDecoder().decode(AccountConnection.Preview.self, from: Data("""
