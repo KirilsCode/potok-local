@@ -5,7 +5,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { randomUUID } from 'node:crypto';
 import { reconcile } from '../lib/potok-engine.mjs';
-import { appendSyncOne, applyNativePlan, bindNativeWrite, nativeHistory, reserveNativeSuccessor, verifyNativePlan } from '../lib/native-write.mjs';
+import { appendSyncOne, appendSyncQueue, applyNativePlan, bindNativeWrite, nativeHistory, reserveNativeSuccessor, verifyNativePlan } from '../lib/native-write.mjs';
 import { appendTracks } from '../lib/operations.mjs';
 import { writeCheckpoints } from '../lib/write-checkpoint.mjs';
 
@@ -476,5 +476,47 @@ test('single sync append requires a live reservation and never replays a lost ac
       sent ? [{ id, state:mode === 'ok' ? 'accepted' : 'uncertain' }] : []);
     await assert.rejects(apply(writeCheckpoints(dir, true)));
     assert.equal(sent, ['ok','lost','disk'].includes(mode) ? 1 : 0);
+  }
+});
+
+test('short sync queue stops on drift, throttling or a lost second reply without replay', async t => {
+  const ids = ['rightvid001','rightvid002','rightvid003'];
+  for (const mode of ['ok','lost','changed','limit','revision']) {
+    const dir = mkdtempSync(join(tmpdir(), 'sync-queue-'));
+    t.after(() => rmSync(dir, { recursive:true, force:true }));
+    const plan = { parentId:randomUUID(), parentSourceId:randomUUID(), sourceId:randomUUID(),
+      account:'owner', targetId:'PL_ok', revision:3, missing:ids.map((id,i) => ({ position:2*i+1, id })) };
+    const journal = writeCheckpoints(dir, true);
+    const run = journal.reserveSync(plan, () => plan);
+    const sent = [], visible = [];
+    const grant = () => ({
+      current:() => ({ userId:'owner', grantedScope:'https://www.googleapis.com/auth/youtube.force-ssl' }),
+      playlists:async () => [{ id:plan.targetId, count:visible.length }],
+      official:{
+        async tracks() {
+          if (mode === 'limit' && sent.length) throw Object.assign(Error('429'), { status:429 });
+          return visible.map(id => ({ id }));
+        },
+        async add(target, batch, added, _, context) {
+          context.beforeWrite(...batch);
+          const [id] = batch;
+          assert.deepEqual(journal.readSync().batches.at(-1), { id, state:'intent' });
+          sent.push(id);
+          visible.push(id);
+          if (mode === 'lost' && sent.length === 2) throw Error('lost');
+          if (mode === 'changed') visible.push(ids[1]);
+          added(id);
+        }
+      }
+    });
+    const apply = store => appendSyncQueue(store, dir, run,
+      () => mode === 'revision' && visible.length ? { ...plan, revision:4 } : plan, grant);
+    if (mode === 'ok') await apply(journal);
+    else await assert.rejects(apply(journal));
+    await assert.rejects(apply(journal));
+    await assert.rejects(apply(writeCheckpoints(dir, true)));
+    assert.deepEqual(sent, ids.slice(0, mode === 'ok' ? 3 : mode === 'lost' ? 2 : 1));
+    assert.deepEqual(journal.readSync().batches, sent.map((id,i) => ({ id,
+      state:mode === 'revision' ? 'intent' : mode === 'lost' && i === 1 ? 'uncertain' : 'accepted' })));
   }
 });
