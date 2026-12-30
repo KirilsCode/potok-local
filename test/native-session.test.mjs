@@ -46,6 +46,7 @@ test('native account owner pipe, private profile, loopback and OAuth boundaries'
         if (playlistId !== 'PL_ok' || !['rightvid033','rightvid610','rightvid611'].includes(id) ||
             log.batches.at(-1)?.id !== id || log.batches.at(-1).state !== 'intent') throw Error('Bad sync intent');
         appendFileSync('sync-sent', id);
+        if (id === 'rightvid611') while (existsSync('hold')) await new Promise(resolve => setTimeout(resolve, 10));
         if (id !== 'rightvid611') {
           writeFileSync('accepted', JSON.stringify([...accepted(), id]));
           return Response.json({ id:'stub-entry' });
@@ -1002,11 +1003,28 @@ test('native account owner pipe, private profile, loopback and OAuth boundaries'
     t.diagnostic('compact reserve/apply/status bytes: ' + frames.join('/'));
     assert.ok(frames.every(size => size < 320));
     const outcomes = ['accepted','uncertain','notSent'].map((status,i) => ({ position:i+1, status }));
-    await delta(send, 429);
+    const start = { ...send, syncAction:'start' };
+    await writeFile(join(root, 'hold'), '');
+    try {
+      // A synchronous start cannot return while this reply is gated.
+      assert.deepEqual(await delta(start, 200), { run:ticket.run, running:true });
+      await until(async () => (await readFile(join(root, 'sync-sent'), 'utf8')).endsWith('rightvid611'));
+      const live = await delta(read, 200);
+      assert.equal(live.running, true);
+      assert.deepEqual(live.rows, outcomes);
+      await delta({ ...read, run:randomUUID() }, 409);
+      await delta({ ...read, revision:4 }, 409);
+      await delta(start, 409);
+      await pipeCommand('/api/disconnect/youtube', 409);
+    } finally { await unlink(join(root, 'hold')); }
+    await until(async () => (await delta(read, 200)).running === false);
+    assert.equal((await delta(read, 200)).code, 429);
+    await delta(start, 409);
     await delta(send, 409);
     assert.deepEqual((await delta(read, 200)).rows, outcomes);
     await unlink(join(root, 'sync-test'));
     await restart();
+    await delta(start, 409);
     await delta(send, 409);
     await postPipe(deltaPath, apply, 409);
     assert.deepEqual((await postPipe(deltaPath, status, 200)).rows, acceptedRows);

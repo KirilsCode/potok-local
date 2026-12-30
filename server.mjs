@@ -1286,7 +1286,7 @@ async function searchImportedPreview(id, { position, revision, query }) {
 // its decisions here, without installing a new draft or carrying over consent.
 let comparingImports = false;
 let syncReservation; // Private owner pipe, never persisted or accepted by /apply.
-let pendingSync;
+let pendingSync, syncJob;
 function syncReadback(id, input) {
   const account = nativeGrant('youtube').current().userId;
   const saved = writes.readSync(input.run);
@@ -1303,7 +1303,7 @@ async function nativeImportDelta(id, body) {
   try {
     const { syncAction, ...input } = body;
     if (syncAction === 'status') return syncReadback(id, input);
-    if (syncAction === 'apply') {
+    if (syncAction === 'apply' || syncAction === 'start') {
       const pending = pendingSync;
       reject(!pending || pending.id !== id || pending.confirmation !== input.confirmation, 'Refresh sync', 409);
       pendingSync = undefined;
@@ -1313,8 +1313,18 @@ async function nativeImportDelta(id, body) {
       const saved = writes.readSync();
       reject(saved?.run !== reference.run || saved.batches.length ||
         !isDeepStrictEqual(saved.plan, pending.current()), 'Stale sync journal', 409);
+      const done = native.applySync(writes, reference.run, pending.current, nativeGrant, pending.targetIDs);
+      if (syncAction === 'start') {
+        // The reservation is durable, consent consumed and the exclusive lock already held.
+        const job = syncJob = { run:reference.run, running:true };
+        done.catch(error => {
+          job.code = error.status || 500;
+          if (error.retryAfter) retryAt = Date.now() + error.retryAfter * 1000;
+        }).finally(() => { job.running = false; });
+        return { run:job.run, running:true };
+      }
       try {
-        await native.applySync(writes, reference.run, pending.current, nativeGrant, pending.targetIDs);
+        await done;
       } catch (error) {
         if (error.retryAfter) retryAt = Date.now() + error.retryAfter * 1000;
         throw error;
@@ -1765,6 +1775,11 @@ const server = createServer(async (request, response) => {
       reject(request.headers.origin && request.headers.origin !== origin || request.headers['sec-fetch-site'] === 'cross-site', 'Запрос с другого сайта заблокирован.', 403);
       const body = await readJson(request);
       if (native && path.endsWith('/stop')) return json(native.stop(preview, path.split('/')[3], body), 202);
+      if (native && path.endsWith('/delta') && body.syncAction === 'status' && syncJob && body.run === syncJob.run) {
+        if (!syncJob.running) native.assertMutable();
+        const { syncAction, ...reference } = body;
+        return json({ ...syncReadback(path.split('/')[3], reference), ...syncJob });
+      }
       native?.assertMutable();
       if (native && path === '/api/preview/youtube-target') {
         try { return json(await native.createTarget(check => youtubeTarget(body, check))); }
