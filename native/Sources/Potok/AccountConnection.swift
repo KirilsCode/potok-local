@@ -647,7 +647,10 @@ extension AccountConnection {
         }
 
         private func payload(_ action: String, _ nonce: String?) throws -> Data {
+            // Keep the checked positions locally for receipt validation. The nonce binds the server copy.
             var input = reference
+            input.removeValue(forKey: "missing")
+            input["compact"] = true
             input["syncAction"] = action
             if let nonce { input["confirmed"] = true; input["confirmation"] = nonce }
             return try JSONSerialization.data(withJSONObject: input)

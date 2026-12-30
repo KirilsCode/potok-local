@@ -980,16 +980,27 @@ test('native account owner pipe, private profile, loopback and OAuth boundaries'
     const delta = (body, code) => postPipe(next + '/delta', { ...deltaBase, ...body }, code);
     const prepared = await delta({ syncAction:'prepare' }, 200);
     assert.deepEqual(prepared.missing, exact);
-    const ticket = await delta({ syncAction:'reserve', confirmed:true, confirmation:prepared.confirmation, missing:exact }, 200);
-    const read = { run:ticket.run, missing:exact, syncAction:'status' };
+    const consentFor = plan => ({ syncAction:'reserve', confirmed:true, confirmation:plan.confirmation, compact:true });
+    await delta({ ...consentFor(prepared), missing:[...exact].reverse() }, 409);
+    await delta(consentFor(prepared), 409);
+    const renewed = await delta({ syncAction:'prepare' }, 200);
+    assert.deepEqual(renewed.missing, exact);
+    const ticket = await delta(consentFor(renewed), 200);
+    const read = { run:ticket.run, compact:true, syncAction:'status' };
+    await delta({ ...read, targetId:'PL_other' }, 409);
+    await delta({ ...read, missing:[...exact].reverse() }, 409);
     const send = { ...read, syncAction:'apply', confirmed:true, confirmation:ticket.confirmation };
     // Measure the exact owner command without sending oversized frames (the pipe would close).
-    const frameBytes = missing => Buffer.byteLength(next + '/delta\t' +
-      JSON.stringify({ ...deltaBase, ...send, missing }) + '\n');
+    const frameBytes = body => Buffer.byteLength(next + '/delta\t' +
+      JSON.stringify({ ...deltaBase, ...body }) + '\n');
+    const { compact, ...legacy } = send;
     const ten = Array.from({ length:10 }, (_, i) => ({ position:i+1, id:'rightvid'+(610+i) }));
-    const sizes = [exact, ten, [...ten, { position:11, id:'rightvid620' }]].map(frameBytes);
+    const sizes = [exact, ten, [...ten, { position:11, id:'rightvid620' }]].map(missing => frameBytes({ ...legacy, missing }));
     t.diagnostic('sync apply bytes (3/10/11): ' + sizes.join('/'));
     assert.ok(sizes[0] <= 512 && sizes[1] > 512 && sizes[2] > 512);
+    const frames = [consentFor(renewed), send, read].map(frameBytes);
+    t.diagnostic('compact reserve/apply/status bytes: ' + frames.join('/'));
+    assert.ok(frames.every(size => size < 320));
     const outcomes = ['accepted','uncertain','notSent'].map((status,i) => ({ position:i+1, status }));
     await delta(send, 429);
     await delta(send, 409);

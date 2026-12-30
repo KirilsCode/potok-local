@@ -20,6 +20,10 @@ final class AccountConnectionTests: XCTestCase {
             let body = try XCTUnwrap(JSONSerialization.jsonObject(with: data) as? [String: Any])
             let action = try XCTUnwrap(body["syncAction"] as? String)
             actions.append(action)
+            if action != "prepare" {
+                XCTAssertEqual(body["compact"] as? Bool, true)
+                XCTAssertNil(body["missing"])
+            }
             XCTAssertEqual(body["targetId"] as? String, "PL_ok")
             XCTAssertEqual(body["revision"] as? Int, 3)
             switch action {

@@ -1293,7 +1293,7 @@ function syncReadback(id, input) {
   reject(!saved || saved.plan.account !== account, 'Sync unavailable', 403);
   const { parentId, sourceId, targetId, revision, missing } = saved.plan;
   reject(parentId !== id || !isDeepStrictEqual(input, { run:saved.run, sourceId, targetId, revision,
-    missingOnly:true, missing }), 'Stale sync status', 409);
+    missingOnly:true, ...(input.compact === true ? { compact:true } : { missing }) }), 'Stale sync status', 409);
   return writes.syncStatus(saved.run, saved.plan);
 }
 
@@ -1309,6 +1309,10 @@ async function nativeImportDelta(id, body) {
       pendingSync = undefined;
       const { confirmation, confirmed, ...reference } = input;
       reject(confirmed !== true || !isDeepStrictEqual(reference, pending.reference), 'Refresh sync', 409);
+      // Both the one-use nonce and the journal must still identify the displayed ordered plan.
+      const saved = writes.readSync();
+      reject(saved?.run !== reference.run || saved.batches.length ||
+        !isDeepStrictEqual(saved.plan, pending.current()), 'Stale sync journal', 409);
       try {
         await native.applySync(writes, reference.run, pending.current, nativeGrant, pending.targetIDs);
       } catch (error) {
@@ -1322,9 +1326,11 @@ async function nativeImportDelta(id, body) {
       reject(!item || item.id !== id || item.confirmation !== input.confirmation, 'Refresh plan', 409);
       syncReservation = undefined; // Consume before I/O, including failed or interrupted checks.
       if (syncAction === 'cancel') return { readOnly:true, cancelled:true };
+      const selection = syncAction === 'reserve' && input.compact === true
+        ? { compact:true } : { missing:item.plan.missing };
       reject(item.job !== preview || item.expires <= Date.now() ||
         !isDeepStrictEqual(input, { ...item.input, confirmation:item.confirmation, confirmed:true,
-          missing:item.plan.missing }), 'Refresh plan', 409);
+          ...selection }), 'Refresh plan', 409);
       const current = await compareImports(id, item.input);
       reject(item.expires <= Date.now() || !isDeepStrictEqual(current, item.snapshot), 'Refresh plan', 409);
       if (syncAction === 'reserve') {
@@ -1347,7 +1353,7 @@ async function nativeImportDelta(id, body) {
           const run = writes.reserveSync(binding(item.job, item.snapshot), live, current.targetIDs);
           const confirmation = randomUUID();
           pendingSync = { id, confirmation, current:live, targetIDs:current.targetIDs,
-            reference:{ ...item.input, run, missing:current.plan.missing } };
+            reference:{ ...item.input, run, ...selection } };
           setTimeout(() => {
             if (pendingSync?.confirmation === confirmation) pendingSync = undefined;
           }, Math.max(0, item.expires - Date.now())).unref();
