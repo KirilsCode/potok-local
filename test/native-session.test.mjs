@@ -29,6 +29,8 @@ test('native account owner pipe, private profile, loopback and OAuth boundaries'
   await writeFile(join(root, 'official-stub.mjs'), `
     import { existsSync, readFileSync, writeFileSync, appendFileSync } from 'node:fs';
     const accepted = () => existsSync('accepted') ? JSON.parse(readFileSync('accepted')) : [];
+    const bench = process.env.TEST_APPLY === 'bench';
+    let active = 0;
     globalThis.fetch = async (url, options) => {
       const path = new URL(url);
       if (path.origin === 'https://music.apple.com' && path.search === '?l=ru' && options.redirect === 'error') {
@@ -105,6 +107,22 @@ test('native account owner pipe, private profile, loopback and OAuth boundaries'
       if (process.env.TEST_PREVIEW && path.origin === 'https://www.googleapis.com') {
         if (existsSync('measure')) appendFileSync('measure', path.pathname.split('/').pop() + ',');
         const page = items => Response.json({ items });
+        if (bench && ['/youtube/v3/search','/youtube/v3/videos'].includes(path.pathname)) {
+          if (++active > 1) throw Error('Parallel provider calls');
+          await new Promise(resolve => setImmediate(resolve));
+          active--;
+          if (path.pathname.endsWith('/search')) {
+            const key = path.searchParams.get('q').match(/Cut([0-9]{3})/i)?.[1];
+            if (key === '999') return Response.json({}, { status:429, headers:{ 'Retry-After':'60' } });
+            return page((key === '598' ? ['decoyvid'] : ['decoyvid','rightvid']).map(prefix => ({ id:{videoId:prefix + key} })));
+          }
+          return page(path.searchParams.get('id').split(',').map(id => {
+            const key = id.slice(-3), wrong = id.startsWith('decoy');
+            return { id, contentDetails:{ duration: wrong ? 'PT6M' : 'PT3M' }, snippet:{
+              categoryId:'10', channelTitle:wrong ? 'Unrelated' : 'Artist' + key,
+              title:(wrong ? '' : 'Artist' + key + ' - ') + 'Cut' + key + '!' } };
+          }));
+        }
         switch (path.pathname) {
           case '/youtube/v3/channels':
             if (existsSync('google-limit')) {
@@ -585,6 +603,54 @@ test('native account owner pipe, private profile, loopback and OAuth boundaries'
     }
     assert.fail('Timed out waiting for native transfer');
   }
+  // One engine session, two fresh drafts. Count provider calls separately from status polling.
+  await openPipe('bench');
+  const keys = Array.from({ length:632 }, (_, i) => String(i % 600).padStart(3, '0'));
+  const catalog = 'position,title,artist,duration_ms,spotify_id,unavailable\n' + keys.map((key, i) =>
+    [i+1, 'Cut' + key + '!', key === '599' ? '' : 'Artist' + key + (+key % 10 ? '' : ' feat. Guest'),
+      180000, key.padStart(22, 'X'), Number(key === '599')].join(',')).join('\n');
+  const [benchSnapshot] = await pipeCommand(csv(catalog, keys.length), 200);
+  const benchInput = { ...selection, source:'csv', sourceId:benchSnapshot.importId };
+  const meter = join(root, 'measure');
+  for (const pass of ['cold', 'warm']) {
+    await writeFile(meter, '');
+    const before = performance.now();
+    const draftId = (await postPipe(previewPath, benchInput, 202)).id;
+    const { data: draft } = await poll(draftId);
+    const elapsed = Math.round(performance.now() - before);
+    const calls = (await readFile(meter, 'utf8')).split(',').filter(Boolean);
+    await unlink(meter);
+    const searches = calls.filter(name => name === 'search').length;
+    t.diagnostic(pass + ' ' + elapsed + 'ms calls=' + calls.length + ' searches=' + searches + ' ' + JSON.stringify(draft.counts));
+    assert.equal(draft.status, 'ready');
+    assert.equal(searches, 599);
+    assert.deepEqual(draft.counts, { matched:566, review:65, unavailable:1 });
+    assert.equal(draft.rows.length, keys.length);
+    for (const [i, row] of draft.rows.entries()) {
+      const key = keys[i];
+      assert.equal(row.originalPosition, i+1);
+      if (key === '599') assert.equal(row.status, 'unavailable');
+      else if (key === '598') assert.equal(row.status, 'review');
+      else if (Number(key) % 10 === 0) {
+        assert.equal(row.status, 'review');
+        assert.equal(row.options[0].id, 'rightvid' + key);
+      } else assert.equal(row.match?.id, 'rightvid' + key, key);
+      if (row.status !== 'matched') assert.equal(row.match, null);
+    }
+    const review = previewPath + '/' + draftId + '/review';
+    await postPipe(review, { revision:0, position:1, candidateId:'rightvid000' }, 200);
+    await postPipe(review, { revision:1, position:599, candidateId:null }, 200);
+    assert.deepEqual((await poll(draftId)).data.review.choices, { 0:'rightvid000', 598:null });
+  }
+  const [blocked] = await pipeCommand(csv('title,artist\nCut999,Artist999\nCut001,Artist001', 2), 200);
+  await writeFile(meter, '');
+  const throttled = await poll((await postPipe(previewPath, { ...benchInput, sourceId:blocked.importId }, 202)).id);
+  assert.equal(throttled.response.status, 429);
+  assert.equal(throttled.data.retryAfter, 60);
+  assert.equal((await readFile(meter, 'utf8')).split(',').filter(x => x === 'search').length, 1);
+  await unlink(meter);
+  previewOwner.child.stdin.end();
+  await previewOwner.closed;
   for (const mode of ['changed', 'revoked', 'stop', 'cancel', 'resume', 'limited', 'success', 'csv', 'chrome', 'csv-stop']) {
     const long = mode === 'csv-stop';
     const local = mode.startsWith('csv') || mode === 'chrome';
