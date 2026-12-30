@@ -8,6 +8,7 @@ enum PreviewEntry {
             PreviewApp.main()
             return
         }
+        setbuf(stdout, nil)
         try await checkWindow("en", .darkAqua)
         let files = FileManager.default
         let root = files.temporaryDirectory.appendingPathComponent(UUID().uuidString)
@@ -25,9 +26,6 @@ enum PreviewEntry {
         let (_, code) = try await pipe(.status, probe)
         guard code == 409 else { throw AccountProcess.Failure.protocolError }
         print("Preview private continuation status rejected stale context")
-        let uiOwner = AccountProcess(port: port == 65535 ? port - 1 : port + 1)
-        let uiAPI = try await uiOwner.start(testRoot: other)
-        try await checkWindow("ru", .aqua, panel: AccountPanel(api: uiAPI, owner: uiOwner))
         let challenge = try await owner.chrome(.start(String(repeating: "a", count: 32)))
         let pending = try await owner.chrome(.status)
         let cleared = try await owner.chrome(.disconnect)
@@ -69,6 +67,9 @@ enum PreviewEntry {
               !files.fileExists(atPath: root.appendingPathComponent("PotokNativeAccounts-v1/session.lock").path)
         else { throw AccountProcess.Failure.protocolError }
         print("Preview handshake, port conflict, status and shutdown passed")
+        let uiOwner = AccountProcess(port: port)
+        let uiAPI = try await uiOwner.start(testRoot: other)
+        try await checkWindow("ru", .aqua, panel: AccountPanel(api: uiAPI, owner: uiOwner))
     }
 
     // Exercise only this app's window. No screen capture or system accessibility permissions.
@@ -133,8 +134,9 @@ enum PreviewEntry {
                     windowNumber: w.windowNumber, context: nil, eventNumber: 1, clickCount: 1, pressure: 1)!
             }
             // AppKit controls may consume mouseUp inside their tracking loop.
+            let down = mouse(.leftMouseDown)
             NSApp.postEvent(mouse(.leftMouseUp), atStart: true)
-            w.sendEvent(mouse(.leftMouseDown))
+            w.sendEvent(down)
             if let up = NSApp.nextEvent(matching: .leftMouseUp, until: .distantPast, inMode: .default, dequeue: true) {
                 w.sendEvent(up)
             }
