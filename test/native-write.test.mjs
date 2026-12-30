@@ -5,7 +5,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { randomUUID } from 'node:crypto';
 import { reconcile } from '../lib/potok-engine.mjs';
-import { applyNativePlan, bindNativeWrite, verifyNativePlan } from '../lib/native-write.mjs';
+import { applyNativePlan, bindNativeWrite, reserveNativeSuccessor, verifyNativePlan } from '../lib/native-write.mjs';
 import { appendTracks } from '../lib/operations.mjs';
 import { writeCheckpoints } from '../lib/write-checkpoint.mjs';
 
@@ -230,4 +230,41 @@ test('closing owner pipe drains one batch, restart verifies without resending', 
   assert.equal(result.saved.failed, undefined);
   assert.deepEqual(result.saved.rows.map(row => row.outcome), ['unverified', 'notSent']);
   assert.deepEqual(journal.readNative(id), saved);
+
+  // Simulate delayed visibility of A after interruption. Only B was never sent.
+  let visible = [], limited = false;
+  const currentGrant = service => service === 'spotify' ? grant(service) : {
+    current: () => ({ userId:owner }), playlists: async () => [{ id:'target', count:visible.length }],
+    official: { tracks: async () => {
+      if (limited) throw Object.assign(new Error('Retry later'), { status:429 });
+      return visible;
+    } }
+  };
+  const reserve = (changes = {}) => reserveNativeSuccessor(writeCheckpoints(profile, true), profile, id,
+    { confirmed:true, revision:2, targetId:'target', ids:['B'], ...changes }, currentGrant, () => {});
+  await assert.rejects(reserve({ confirmed:false }), { status:400 });
+  await assert.rejects(reserve({ targetId:'other' }), { status:409 });
+  await assert.rejects(reserve({ revision:1 }), { status:409 });
+  owner = 'foreign';
+  await assert.rejects(reserve(), { status:403 });
+  owner = 'owner';
+  limited = true;
+  await assert.rejects(reserve(), { status:429 });
+  limited = false;
+  await assert.rejects(reserve({ ids:['A','B'] }), { status:409 });
+  await assert.rejects(reserve({ ids:['B','B'] }), { status:409 });
+  visible = [{ id:'B' }];
+  await assert.rejects(reserve(), { status:409 });
+  visible = [];
+  assert.deepEqual(journal.readNative(id), saved);
+  const results = await Promise.allSettled([reserve(), reserve()]);
+  assert.equal(results.filter(r => r.status === 'fulfilled').length, 1);
+  assert.equal(results.find(r => r.status === 'rejected').reason.status, 409);
+  const childPlan = results.find(r => r.status === 'fulfilled').value;
+  assert.notEqual(childPlan.id, id);
+  assert.deepEqual(childPlan.ids, ['B']);
+  assert.equal(childPlan.parentId, id);
+  assert.equal(childPlan.parentRun, saved.run);
+  await assert.rejects(reserve(), { status:409 });
+  assert.deepEqual(writeCheckpoints(profile, true).readNative(id), { ...saved, successor:childPlan });
 });
