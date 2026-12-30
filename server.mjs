@@ -1105,6 +1105,7 @@ function startNativePreview(body) {
   const draft = { id: randomUUID(), source, dest, sourceId, targetId, rows: [], added: 0,
     status: 'preparing', expiresAt: Date.now() + draftLifetime };
   const check = () => {
+    reject(job.cancelled, 'Matching cancelled', 409);
     if (local) reject(native.imported(source) !== imported || preview !== job, 'Refresh import', 409);
     else from.current();
     to.current();
@@ -1310,15 +1311,20 @@ async function nativeImportDelta(id, body) {
 
 async function prepareNativePreview(job) {
   const { draft, from, to, check } = job;
+  reportProgress(draft, 'checking', draft.dest);
   const { source, target } = await checkSelection(job);
   draft.name = target.name;
   draft.sourceName = source.name;
   draft.sourceExpected = source.count;
+  reportProgress(draft, 'reading', draft.source);
   draft.tracks = job.imported ? job.imported.tracks : await readPlaylist(from.official, source);
   check();
   draft.total = draft.tracks.length;
+  reportProgress(draft, 'readingTarget', draft.dest);
   const existing = await readPlaylist(to.official, target);
   check();
+  reportProgress(draft, 'matching', draft.dest, 0, draft.total);
+  draft.searchStats = { queued: draft.total, completed: 0, startedAt: Date.now() };
   const destination = indexDestination(existing);
   const searches = new Map();
   for (const track of draft.tracks) {
@@ -1332,14 +1338,16 @@ async function prepareNativePreview(job) {
     const prior = cache && cache.until > Date.now() && cache.entries.get(version);
     if (prior && !searches.has(key)) searches.set(key, prior);
     const result = await resolveTrack(track, to.official, draft.dest, destination, undefined, searches);
+    check();
     if (cache && !prior && result.status === 'matched' && searches.get(key)?.length &&
         cache.entries.size < 800 && cache.until > Date.now()) {
-      check();
       cache.entries.set(version, searches.get(key));
     }
     draft.rows.push({ track, ...result, searchedAt: Date.now() });
+    draft.searchStats.completed = draft.rows.length;
   }
   check();
+  delete draft.progress;
   draft.status = 'ready';
 }
 

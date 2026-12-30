@@ -54,6 +54,17 @@ final class AccountPreviewTests: XCTestCase {
         let start = try await api.preview(source: .spotify, spotify: sp, youtube: yt)
         XCTAssertEqual(start.id, id)
         code = 200
+        XCTAssertNil(start.matchingETA)
+        snapshot["total"] = 10
+        for done in [1, 5] {
+            snapshot["processed"] = done
+            snapshot["progress"] = ["phase": "matching", "done": done, "total": 10, "etaSeconds": 8] as [String: Any]
+            let current = try await api.preview(source: .spotify, spotify: sp, youtube: yt, id: id)
+            XCTAssertEqual(current.matchingETA, done == 5 ? 8 : nil)
+        }
+        snapshot["progress"] = nil
+        snapshot["processed"] = 0
+        snapshot["total"] = nil
         snapshot["status"] = "partial"
         snapshot["targetReceived"] = 2
         snapshot["targetExpected"] = 3

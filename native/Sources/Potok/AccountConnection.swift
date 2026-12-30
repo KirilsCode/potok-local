@@ -100,6 +100,17 @@ struct AccountConnection {
     }
 
     struct Preview: Decodable {
+        struct Progress: Decodable {
+            let phase: String
+            let done, total, etaSeconds: Int?
+        }
+        let progress: Progress?
+        var matchingETA: Int? {
+            guard status == "preparing", progress?.phase == "matching", let total, processed >= 5,
+                  processed < total, progress?.done == processed, progress?.total == total,
+                  let seconds = progress?.etaSeconds, seconds > 0 else { return nil }
+            return seconds
+        }
         let importPartial: Bool?
         let id: UUID
         let source, dest, sourceId, targetId, status: String
@@ -459,12 +470,21 @@ extension AccountConnection {
         return current.missingUnsent
     }
 
+    func cancelMatching(_ draft: Preview) async throws {
+        guard draft.status == "preparing" else { throw Failure.busy }
+        try await stop(draft, body: JSONEncoder().encode(["phase": "matching", "targetId": draft.targetId]))
+    }
+
     func stopTransfer(_ draft: Preview) async throws {
-        struct Receipt: Decodable { let id: UUID; let stopRequested: Bool }
         guard draft.supportedDirection, draft.status == "applying",
               draft.transfer?.status == .applying, draft.stopRequested != true,
               let revision = draft.revision else { throw Failure.busy }
         let body = try JSONSerialization.data(withJSONObject: ["targetId": draft.targetId, "revision": revision] as [String: Any])
+        try await stop(draft, body: body)
+    }
+
+    private func stop(_ draft: Preview, body: Data) async throws {
+        struct Receipt: Decodable { let id: UUID; let stopRequested: Bool }
         let receipt: Receipt = try await request("preview/" + draft.id.uuidString.lowercased() + "/stop",
                                                  post: true, body: body)
         guard receipt.id == draft.id, receipt.stopRequested else { throw Failure.malformed }

@@ -37,7 +37,10 @@ struct AccountPreview: View {
             HStack {
                 Text(ru ? "Проверка переноса" : "Transfer review").font(.headline)
                 Spacer()
-                Button(ru ? "Закрыть" : "Close") { dismiss() }.keyboardShortcut(.cancelAction)
+                let matching = draft?.status == "preparing" && running
+                Button(matching ? (ru ? "Отменить поиск" : "Cancel matching") : (ru ? "Закрыть" : "Close")) {
+                    dismiss()
+                }.keyboardShortcut(.cancelAction)
                     .disabled(loading || (submitted && running))
             }
             if imported?.partial == true || draft?.importPartial == true {
@@ -172,6 +175,11 @@ struct AccountPreview: View {
                          secondaryButton: .cancel(Text(ru ? "Отмена" : "Cancel")))
         }
         .task { await load() }
+        .onDisappear {
+            if let draft, draft.status == "preparing" {
+                Task { try? await api.cancelMatching(draft) }
+            }
+        }
         .task(id: running) { if running { await preview() } }
     }
 
@@ -191,7 +199,21 @@ struct AccountPreview: View {
             Text(ru ? "Неполное чтение. Сопоставление остановлено." : "Incomplete read. Matching stopped.")
             if let received, let expected { Text("\(label) · \(received) / \(expected)") }
         } else if draft.status == "preparing" {
-            Text((ru ? "Обработано " : "Processed ") + String(draft.processed))
+            if draft.progress?.phase == "matching", let total = draft.total, total > 0 {
+                ProgressView(value: Double(draft.processed), total: Double(total)) {
+                    Text(ru ? "Сопоставление · \(draft.processed) из \(total)" : "Matching · \(draft.processed) of \(total)")
+                        .monospacedDigit()
+                }
+                if let eta = draft.matchingETA {
+                    Text(ru ? "Осталось около \(eta) с" : "About \(eta) s remaining").foregroundStyle(.secondary)
+                }
+            } else {
+                switch draft.progress?.phase {
+                case "reading": Text(ru ? "Чтение источника…" : "Reading source…")
+                case "readingTarget": Text(ru ? "Чтение цели…" : "Reading target…")
+                default: Text(ru ? "Проверка плейлистов…" : "Checking playlists…")
+                }
+            }
         } else if let rows = draft.rows {
             if rows.isEmpty { Text(ru ? "Нет треков" : "No tracks") }
             List(rows, id: \.position) { row in

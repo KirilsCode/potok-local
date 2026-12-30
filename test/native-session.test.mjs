@@ -18,6 +18,7 @@ test('native account owner pipe, private profile, loopback and OAuth boundaries'
   const children = [];
   t.after(async () => {
     await rm(join(root, 'hold'), { force: true });
+    await rm(join(root, 'search-waiting'), { force: true });
     foreign.close();
     for (const { child, closed } of children) {
       if (child.exitCode === null) child.kill();
@@ -128,6 +129,12 @@ test('native account owner pipe, private profile, loopback and OAuth boundaries'
           active--;
           if (path.pathname.endsWith('/search')) {
             const key = path.searchParams.get('q').match(/Cut([0-9]{3})/i)?.[1];
+            if (key === '998') {
+              writeFileSync('search-waiting', '');
+              while (existsSync('search-waiting')) await new Promise(resolve => setTimeout(resolve, 10));
+              setImmediate(() => writeFileSync('search-released', ''));
+              return page([]);
+            }
             if (key === '999') return Response.json({}, { status:429, headers:{ 'Retry-After':'60' } });
             return page((key === '598' ? ['decoyvid'] : ['decoyvid','rightvid']).map(prefix => ({ id:{videoId:prefix + key} })));
           }
@@ -685,6 +692,28 @@ test('native account owner pipe, private profile, loopback and OAuth boundaries'
   await writeFile(file, JSON.stringify(db));
   // One engine session, four fresh drafts. Count provider calls separately from status polling.
   await openPipe('bench');
+  const [delayed] = await pipeCommand(csv('title,artist\n' +
+    ['991','992','993','994','995','998','999'].map(k => 'Cut' + k + ',Artist' + k).join('\n'), 7), 200);
+  const delayedInput = { ...selection, source:'csv', sourceId:delayed.importId };
+  const initial = await postPipe(previewPath, delayedInput, 202);
+  assert.equal(initial.progress.phase, 'checking');
+  assert.equal(initial.progress.etaSeconds, undefined);
+  const currentPath = previewPath + '/' + initial.id;
+  const waiting = join(root, 'search-waiting');
+  await until(async () => (await readFile(waiting, 'utf8').catch(() => null)) === '');
+  await writeFile(join(root, 'advance-clock'), '');
+  const current = await pipeCommand(currentPath, 200);
+  await unlink(join(root, 'advance-clock'));
+  assert.equal(current.progress.phase, 'matching');
+  assert.deepEqual([current.processed, current.progress.done, current.progress.total], [5, 5, 7]);
+  assert.ok(current.progress.etaSeconds > 0);
+  await postPipe(previewPath, delayedInput, 409);
+  const stopMatch = { phase:'matching', targetId:selection.targetId };
+  await postPipe(currentPath + '/stop', { ...stopMatch, targetId:'PL_other' }, 409);
+  await postPipe(currentPath + '/stop', stopMatch, 202);
+  await unlink(waiting);
+  await until(async () => (await readFile(join(root, 'search-released'), 'utf8').catch(() => null)) === '');
+  await pipeCommand(currentPath, 409);
   const keys = Array.from({ length:632 }, (_, i) => String(i % 600).padStart(3, '0'));
   const catalog = 'position,title,artist,duration_ms,spotify_id,unavailable\n' + keys.map((key, i) =>
     [i+1, 'Cut' + key + '!', key === '599' ? '' : 'Artist' + key + (+key % 10 ? '' : ' feat. Guest'),
