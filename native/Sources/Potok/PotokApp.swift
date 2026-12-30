@@ -8,7 +8,6 @@ enum PreviewEntry {
             PreviewApp.main()
             return
         }
-        try await checkWindow("ru", .aqua)
         try await checkWindow("en", .darkAqua)
         let files = FileManager.default
         let root = files.temporaryDirectory.appendingPathComponent(UUID().uuidString)
@@ -26,6 +25,9 @@ enum PreviewEntry {
         let (_, code) = try await pipe(.status, probe)
         guard code == 409 else { throw AccountProcess.Failure.protocolError }
         print("Preview private continuation status rejected stale context")
+        let uiOwner = AccountProcess(port: port == 65535 ? port - 1 : port + 1)
+        let uiAPI = try await uiOwner.start(testRoot: other)
+        try await checkWindow("ru", .aqua, panel: AccountPanel(api: uiAPI, owner: uiOwner))
         let challenge = try await owner.chrome(.start(String(repeating: "a", count: 32)))
         let pending = try await owner.chrome(.status)
         let cleared = try await owner.chrome(.disconnect)
@@ -70,9 +72,9 @@ enum PreviewEntry {
     }
 
     // Exercise only this app's window. No screen capture or system accessibility permissions.
-    @MainActor private static func checkWindow(_ language: String, _ appearance: NSAppearance.Name) async throws {
+    @MainActor private static func checkWindow(_ language: String, _ appearance: NSAppearance.Name, panel supplied: AccountPanel? = nil) async throws {
         _ = NSApplication.shared
-        let panel = AccountPanel()
+        let panel = supplied ?? AccountPanel()
         let host = NSHostingView(rootView: AccountScreen(panel: panel).environment(\.locale, Locale(identifier: language)))
         let window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 900, height: 620),
                               styleMask: [.titled, .resizable], backing: .buffered, defer: false)
@@ -116,6 +118,51 @@ enum PreviewEntry {
         panel.showingCSV = false
         try await waitFor("dismissal") { window.attachedSheet == nil }
         print("Preview window CSV presentation, keyboard focus and dismissal passed (\(language))")
+        guard supplied != nil else { return }
+        func target(_ name: String) -> SmokeMarker? {
+            guard let view = (window.attachedSheet ?? window).contentView else { return nil }
+            return find(view) { (m: SmokeMarker) in m.name == name && !m.visibleRect.isEmpty }
+        }
+        func click(_ name: String) async throws {
+            try await waitFor(name) { target(name)?.enabled == true }
+            guard let marker = target(name), let w = marker.window else { throw AccountProcess.Failure.unavailable }
+            let rect = marker.convert(marker.visibleRect, to: nil)
+            func mouse(_ type: NSEvent.EventType) -> NSEvent {
+                NSEvent.mouseEvent(with: type, location: NSPoint(x: rect.midX, y: rect.midY),
+                    modifierFlags: [], timestamp: ProcessInfo.processInfo.systemUptime,
+                    windowNumber: w.windowNumber, context: nil, eventNumber: 1, clickCount: 1, pressure: 1)!
+            }
+            // AppKit controls may consume mouseUp inside their tracking loop.
+            NSApp.postEvent(mouse(.leftMouseUp), atStart: true)
+            w.sendEvent(mouse(.leftMouseDown))
+            if let up = NSApp.nextEvent(matching: .leftMouseUp, until: .distantPast, inMode: .default, dequeue: true) {
+                w.sendEvent(up)
+            }
+            print("Preview GUI dispatched mouse events: \(name)")
+        }
+        try await click("accounts")
+        try await waitFor("accounts heading") { target("heading") != nil }
+        try await click("transfer")
+        try await click("chrome")
+        try await waitFor("disabled pairing button") { target("issue")?.enabled == false && !panel.busy }
+        let board = NSPasteboard.withUniqueName()
+        defer { board.releaseGlobally() }
+        let id = "abcdefghijklmnopabcdefghijklmnop"
+        guard let sheet = window.attachedSheet, let content = sheet.contentView,
+              let field = find(content, { (f: NSTextField) in f.isEditable }),
+              sheet.makeFirstResponder(field), let editor = field.currentEditor() as? NSTextView,
+              board.setString(id + "\n", forType: .string), editor.readSelection(from: board, type: .string)
+        else { throw AccountProcess.Failure.protocolError }
+        print("Preview GUI pasted synthetic ID with LF via field editor")
+        try await click("issue")
+        try await waitFor("code displayed") { target("issued") != nil && !panel.busy }
+        let result = try await panel.chrome(.status)
+        guard result.code?.hasPrefix("preview:http://127.0.0.1:") == true, result.linked == nil,
+              (result.until ?? 0) > Date().timeIntervalSince1970 * 1000 else { throw AccountProcess.Failure.protocolError }
+        print("Preview GUI confirmed code display and pending engine challenge")
+        _ = try await panel.chrome(.disconnect)
+        await panel.stop()
+
     }
 }
 private struct PreviewApp: App {
@@ -344,3 +391,34 @@ private struct PlaylistSelection: View {
         }
     }
 }
+
+
+// Non-interactive geometry probes for the packaged window smoke only.
+extension View {
+    @ViewBuilder func smokeTarget(_ name: String) -> some View {
+        #if POTOK_PREVIEW
+        if Array(CommandLine.arguments.dropFirst()) == ["--smoke-preview"] {
+            background(SmokeProbe(name: name).allowsHitTesting(false))
+        } else { self }
+        #else
+        self
+        #endif
+    }
+}
+
+#if POTOK_PREVIEW
+private final class SmokeMarker: NSView {
+    var name = ""
+    var enabled = false
+    override func hitTest(_ point: NSPoint) -> NSView? { nil }
+}
+private struct SmokeProbe: NSViewRepresentable {
+    let name: String
+    @Environment(\.isEnabled) var enabled
+    func makeNSView(context: Context) -> SmokeMarker { SmokeMarker() }
+    func updateNSView(_ view: SmokeMarker, context: Context) {
+        view.name = name
+        view.enabled = enabled
+    }
+}
+#endif

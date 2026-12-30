@@ -14,7 +14,7 @@ final class AccountPanel: ObservableObject {
     private var owner: AccountProcess?
     private(set) var api: AccountConnection?
 
-    init(api: AccountConnection? = nil) { self.api = api }
+    init(api: AccountConnection? = nil, owner: AccountProcess? = nil) { self.api = api; self.owner = owner }
 
     func account(_ service: Service) -> AccountConnection.Status.Account? {
         service == .spotify ? status?.accounts.spotify : status?.accounts.youtube
@@ -156,9 +156,9 @@ struct AccountScreen: View {
     var body: some View {
         NavigationSplitView {
             List(selection: $page) {
-                Label(ru ? "Перенос" : "Transfer", systemImage: "arrow.left.arrow.right").tag(Page.transfer)
+                Label(ru ? "Перенос" : "Transfer", systemImage: "arrow.left.arrow.right").tag(Page.transfer).smokeTarget("transfer")
                 Label(ru ? "История" : "History", systemImage: "clock").tag(Page.history)
-                Label(ru ? "Аккаунты" : "Accounts", systemImage: "person.crop.circle").tag(Page.accounts)
+                Label(ru ? "Аккаунты" : "Accounts", systemImage: "person.crop.circle").tag(Page.accounts).smokeTarget("accounts")
             }
             .listStyle(.sidebar)
             .navigationSplitViewColumnWidth(min: 150, ideal: 180, max: 230)
@@ -262,7 +262,7 @@ struct AccountScreen: View {
                                 chrome = panel.status != nil
                             }
                         }
-                        .keyboardShortcut("o", modifiers: [.command, .shift])
+                        .keyboardShortcut("o", modifiers: [.command, .shift]).smokeTarget("chrome")
                         .sheet(isPresented: $chrome) { ChromePairing(panel: panel, reverse: reverse, ru: ru) }
                     }
                     Text(ru ? "Нужны привязка расширения и открытая вкладка плейлиста."
@@ -286,7 +286,7 @@ struct AccountScreen: View {
     }
 
     @ViewBuilder private var accounts: some View {
-        Text(ru ? "Аккаунты и профиль" : "Accounts and profile").font(.title2.bold())
+        Text(ru ? "Аккаунты и профиль" : "Accounts and profile").font(.title2.bold()).smokeTarget("heading")
         YouTubeGuide(ru: ru)
         if panel.status != nil {
             row(.spotify, "Spotify · OAuth")
@@ -473,7 +473,7 @@ struct ChromeIDEntry: View {
         }
         Button(ru ? "Получить код на 2 минуты" : "Get a two-minute code") {
             if let id { start(id) }
-        }.disabled(id == nil)
+        }.smokeTarget("issue").disabled(id == nil)
     }
 }
 
@@ -637,7 +637,7 @@ private struct ChromePairing: View {
                         board.setString(code, forType: .string)
                     }
                 }
-                Text(code).font(.body.monospaced()).textSelection(.enabled).fixedSize(horizontal: false, vertical: true)
+                Text(code).smokeTarget("issued").font(.body.monospaced()).textSelection(.enabled).fixedSize(horizontal: false, vertical: true)
                 Text(Date(timeIntervalSince1970: until / 1000), style: .timer)
             } else if link != nil {
                 Text(ru ? "1. Откройте расширение Потока в Chrome и нажмите «Preview · Скопировать ID»."
