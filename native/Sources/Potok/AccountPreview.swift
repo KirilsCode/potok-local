@@ -24,6 +24,7 @@ struct AccountPreview: View {
     @State private var failure: AccountConnection.Failure?
     @State private var running = false
 
+    @State private var creating = false
     @State private var confirmation: AccountConnection.Confirmation?
     @State private var submitted = false
     @State private var stopTask: Task<Void, Never>?
@@ -42,6 +43,33 @@ struct AccountPreview: View {
             if imported?.partial == true || draft?.importPartial == true {
                 Text(ru ? "Неполный импорт. Запись заблокирована."
                         : "Partial import. Writing is blocked.")
+            }
+            if !submitted && draft == nil && failure == nil && !loading && !running &&
+                (imported?.dest == .youtube || (imported == nil && !reverse && !spotify.isEmpty)) {
+                HStack {
+                    if !missing {
+                        Button(ru ? "Обновить списки" : "Refresh lists") {
+                            target = ""
+                            yt = ""
+                            sp = ""
+                            Task { await load() }
+                        }
+                    }
+                    Button(ru ? "Новый закрытый плейлист YouTube…" : "New private YouTube playlist…") { creating = true }
+                }
+                .sheet(isPresented: $creating) {
+                    YouTubeTargetDialog(api: api, ru: ru) { item in
+                        if imported != nil {
+                            targets.removeAll { $0.id == item.id }
+                            targets.append(item)
+                            target = item.id
+                        } else {
+                            youtube.removeAll { $0.id == item.id }
+                            youtube.append(item)
+                            yt = item.id
+                        }
+                    }
+                }
             }
             if missing {
                 if !loading {
@@ -359,6 +387,67 @@ struct AccountPreview: View {
                 if stopFailed { stopTask = nil }
             } while true
         } catch { failure = error as? AccountConnection.Failure ?? .offline }
+    }
+}
+
+@MainActor
+private struct YouTubeTargetDialog: View {
+    let api: AccountConnection
+    let ru: Bool
+    let select: (AccountConnection.Playlist) -> Void
+    @Environment(\.dismiss) private var dismiss
+    @State private var name = ""
+    @State private var plan: AccountConnection.TargetTicket?
+    @State private var busy = false
+    @State private var attempted = false
+    @State private var failure: AccountConnection.Failure?
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 12) {
+            Text(ru ? "Закрытый плейлист YouTube" : "Private YouTube playlist").font(.headline)
+            if let plan {
+                Text("«\(plan.name)» · \(plan.channel)")
+                if !attempted {
+                    Text(ru ? "Создать пустой плейлист на этом канале? Подтвердите в течение двух минут. Добавление треков потребует отдельного подтверждения."
+                            : "Create an empty playlist on this channel? Confirm within two minutes. Adding tracks requires separate approval.")
+                }
+            } else {
+                TextField(ru ? "Название" : "Name", text: $name)
+            }
+            if let failure {
+                if failure == .busy || (attempted && [AccountConnection.Failure.offline, .malformed, .http(502), .http(503), .http(504)].contains(failure)) {
+                    Text(ru ? "Создание не подтверждено. Закройте окно и обновите списки. Не повторяйте запрос."
+                            : "Creation unconfirmed. Close this dialog and refresh lists. Do not resubmit.")
+                } else if failure == .malformed && !attempted {
+                    Text(ru ? "Проверьте или сократите название." : "Check or shorten the name.")
+                } else {
+                    Text(AccountPlaylists.message(failure, ru: ru))
+                }
+            }
+            HStack {
+                if busy { ProgressView().controlSize(.small) }
+                Spacer()
+                Button(ru ? "Закрыть" : "Close") { dismiss() }.keyboardShortcut(.cancelAction)
+                if !attempted {
+                    Button(plan == nil ? (ru ? "Проверить канал" : "Check channel") : (ru ? "Создать" : "Create")) {
+                        guard !busy else { return }
+                        busy = true
+                        failure = nil
+                        Task {
+                            defer { busy = false }
+                            do {
+                                if let plan {
+                                    attempted = true
+                                    let item = try await api.createTarget(plan)
+                                    select(item)
+                                    dismiss()
+                                } else { plan = try await api.prepareTarget(name) }
+                            } catch { failure = error as? AccountConnection.Failure ?? .offline }
+                        }
+                    }.disabled(name.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
+                }
+            }
+        }.padding().frame(width: 400).disabled(busy).interactiveDismissDisabled(busy)
     }
 }
 #endif

@@ -47,6 +47,29 @@ struct AccountConnection {
         try await request("playlists?provider=\(service.rawValue)")
     }
 
+    struct TargetTicket: Decodable {
+        let ticket: UUID
+        let name, channel: String
+    }
+
+    func prepareTarget(_ name: String) async throws -> TargetTicket {
+        let title = name.trimmingCharacters(in: .whitespacesAndNewlines)
+        let body = try JSONEncoder().encode(["name": title])
+        guard !title.isEmpty, title.unicodeScalars.count <= 150, body.count <= 280 else { throw Failure.malformed }
+        let plan: TargetTicket = try await request("preview/youtube-target", post: true, body: body)
+        guard plan.name == title, !plan.channel.isEmpty else { throw Failure.malformed }
+        return plan
+    }
+
+    func createTarget(_ plan: TargetTicket) async throws -> Playlist {
+        let body = try JSONSerialization.data(withJSONObject: [
+            "ticket": plan.ticket.uuidString.lowercased(), "confirmed": true
+        ])
+        let item: Playlist = try await request("preview/youtube-target", post: true, body: body)
+        guard Self.validTrackPath("/api/tracks?provider=youtube&id=" + item.id) else { throw Failure.malformed }
+        return item
+    }
+
     struct Track: Decodable, Identifiable {
         let position: Int
         let title: String

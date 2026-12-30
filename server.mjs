@@ -7,7 +7,7 @@ import { writingProgress, matchingProgress, timedSearch, resolvePosition, search
 import { reconcileSelections, verifyDestination, readPlaylist, snapshotRows, transferReport, diagnosticSummary } from './lib/potok-engine.mjs';
 import { applePlaylist, appleLink } from './lib/apple-music.mjs';
 import { createServer } from 'node:http';
-import { randomUUID } from 'node:crypto';
+import { createHash, randomUUID } from 'node:crypto';
 import { mkdirSync, readFileSync, renameSync, writeFileSync } from 'node:fs';
 import { resolve, dirname } from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -950,6 +950,50 @@ async function nativePlaylists(provider, selectedId = null) {
   return tracks.map(({ position, title, artist, unavailable }) => ({ position, title, artist, unavailable }));
 }
 
+// One owner-pipe confirmation, bound to the grant that listed this channel.
+let targetTicket;
+async function youtubeTarget(body, check) {
+  checkPreviewLimit();
+  const ticket = targetTicket;
+  targetTicket = undefined;
+  const preparing = Object.hasOwn(body, 'name');
+  if (preparing) reject(Object.keys(body).length !== 1, 'Invalid name');
+  else reject(!ticket || body.ticket !== ticket.id || body.confirmed !== true ||
+    Object.keys(body).length !== 2 || ticket.until <= Date.now(), 'Refresh confirmation', 409);
+  const grant = preparing ? nativeGrant('youtube') : ticket.grant;
+  const name = preparing ? validateName(body.name, 'youtube') : ticket.name;
+  const account = grant.current();
+  const normalized = name.normalize('NFC').toLowerCase();
+  const key = createHash('sha256').update(JSON.stringify([account.userId, normalized])).digest('hex');
+  const attempts = db.nativeTargetAttempts ?? {};
+  reject(Object.hasOwn(attempts, key), 'Check existing playlists', 409);
+  const lists = await grant.playlists();
+  check();
+  reject(lists.some(item => item.name.trim().normalize('NFC').toLowerCase() === normalized),
+    'Select the existing playlist', 409);
+  if (preparing) {
+    targetTicket = { id:randomUUID(), grant, name, until:Date.now() + 120000 };
+    return { ticket:targetTicket.id, name, channel:account.name || account.userId };
+  }
+  reject(ticket.until <= Date.now(), 'Refresh confirmation', 409);
+  // Persist before POST. A missing reply (including process exit) cannot be replayed.
+  db.nativeTargetAttempts = attempts;
+  attempts[key] = true;
+  save();
+  try {
+    const created = await grant.official.create(name);
+    grant.current();
+    reject(!/^[a-zA-Z0-9_-]{2,100}$/.test(created.id ?? ''), 'Check playlist creation', 502);
+    return { id:created.id, name:created.name };
+  } catch (error) {
+    if ([401, 403, 429].includes(error.status)) {
+      delete attempts[key];
+      save();
+    }
+    throw error;
+  }
+}
+
 let preview;
 let retryAt = 0;
 
@@ -1035,6 +1079,7 @@ function reuseNativeSearches(job) {
 }
 
 function replaceNativePreview(job) {
+  targetTicket = undefined;
   const cache = preview?.searchCache;
   if (cache && cache !== job?.searchCache) {
     clearTimeout(cache.timer);
@@ -1566,6 +1611,13 @@ const server = createServer(async (request, response) => {
       const body = await readJson(request);
       if (native && path.endsWith('/stop')) return json(native.stop(preview, path.split('/')[3], body), 202);
       native?.assertMutable();
+      if (native && path === '/api/preview/youtube-target') {
+        try { return json(await native.createTarget(check => youtubeTarget(body, check))); }
+        catch (error) {
+          if (error.retryAfter) retryAt = Date.now() + error.retryAfter * 1000;
+          throw error;
+        }
+      }
       if (native && path === '/api/preview') return json(startNativePreview(body), 202);
       if (native && path.endsWith('/delta')) return json(await nativeImportDelta(path.split('/')[3], body));
       if (native && path.endsWith('/search')) return json(await searchImportedPreview(path.split('/')[3], body));

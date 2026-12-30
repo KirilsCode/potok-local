@@ -72,6 +72,17 @@ test('native account owner pipe, private profile, loopback and OAuth boundaries'
           throw Error('Lost reply');
         }
       }
+      if (process.env.TEST_APPLY === 'target' && options.method === 'POST' &&
+          path.origin + path.pathname === 'https://www.googleapis.com/youtube/v3/playlists') {
+        const { snippet, status } = JSON.parse(options.body);
+        const saved = JSON.parse(readFileSync('PotokNativeAccounts-v1/state.json'));
+        if (status.privacyStatus !== 'private' || !Object.keys(saved.nativeTargetAttempts).length) throw Error('Unsafe create');
+        appendFileSync('creates', snippet.title + ',');
+        if (snippet.title === 'Lost') throw Error('Lost response');
+        if (snippet.title === 'Denied') return Response.json({}, { status:403 });
+        writeFileSync('new-target', '');
+        return Response.json({ id:'PL_created', snippet });
+      }
       if (process.env.TEST_APPLY && options.method === 'POST' &&
           path.origin + path.pathname === 'https://www.googleapis.com/youtube/v3/playlistItems') {
         const { playlistId, resourceId } = JSON.parse(options.body).snippet;
@@ -134,7 +145,7 @@ test('native account owner pipe, private profile, loopback and OAuth boundaries'
               return Response.json({ error:{ errors:[{reason}] } }, { status:reason === 'quotaExceeded' ? 403 : 429 });
             }
             return page([{ id: existsSync('other-channel') ? 'foreign' : 'synthetic', snippet: { title: 'Owner' } }]);
-          case '/youtube/v3/playlists': return existsSync('revoked') ? page([]) : page(['PL_ok', 'PL_limit', 'PL_short'].map(id =>
+          case '/youtube/v3/playlists': return existsSync('revoked') ? page([]) : page(['PL_ok', 'PL_limit', 'PL_short', ...(existsSync('new-target') ? ['PL_created'] : [])].map(id =>
             ({ id, snippet: { title: id }, contentDetails: { itemCount: id === 'PL_short' ? 2 : existsSync('stale-count') ? 0 : accepted().length } })));
           case '/youtube/v3/playlistItems':
             if (path.searchParams.get('playlistId') === 'PL_ok')
@@ -607,6 +618,39 @@ test('native account owner pipe, private profile, loopback and OAuth boundaries'
     }
     assert.fail('Timed out waiting for native transfer');
   }
+  // Create only through the owner pipe, with no Spotify account.
+  await writeFile(file, JSON.stringify({ ...db, accounts:{ youtube:db.accounts.youtube } }));
+  await openPipe('target');
+  const create = (body, status = 200) => postPipe('/api/preview/youtube-target', body, status);
+  const accept = ({ ticket }, code) => create({ ticket, confirmed:true }, code);
+  await create({ name:' ' }, 400);
+  await create({ name:'PL_ok' }, 409);
+  const cancelledTicket = await create({ name:'Cancel' });
+  await create({ ticket:cancelledTicket.ticket, confirmed:false }, 409);
+  await accept(cancelledTicket, 409);
+  const staleTicket = await create({ name:'Stale' });
+  await writeFile(join(root, 'other-channel'), '');
+  await accept(staleTicket, 403);
+  await unlink(join(root, 'other-channel'));
+  const ticket = await create({ name:' Fresh ' });
+  assert.equal(ticket.channel, 'Owner');
+  assert.equal((await accept(ticket, 200)).id, 'PL_created');
+  await accept(ticket, 409);
+  await create({ name:'fresh' }, 409);
+  const [csvSource] = await pipeCommand(csv('title,artist,position\nFixture,Artist,1', 1), 200);
+  const newDraft = await postPipe(previewPath, { ...selection, source:'csv', sourceId:csvSource.importId, targetId:'PL_created' }, 202);
+  assert.equal((await poll(newDraft.id)).data.status, 'ready');
+  await accept(await create({ name:'Denied' }), 403);
+  await accept(await create({ name:'Lost' }), 503);
+  previewOwner.child.stdin.end();
+  await previewOwner.closed;
+  await openPipe('target');
+  await create({ name:'Lost' }, 409);
+  assert.equal(await readFile(join(root, 'creates'), 'utf8'), 'Fresh,Denied,Lost,');
+  previewOwner.child.stdin.end();
+  await previewOwner.closed;
+  await unlink(join(root, 'new-target'));
+  await writeFile(file, JSON.stringify(db));
   // One engine session, four fresh drafts. Count provider calls separately from status polling.
   await openPipe('bench');
   const keys = Array.from({ length:632 }, (_, i) => String(i % 600).padStart(3, '0'));

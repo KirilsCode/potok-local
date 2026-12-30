@@ -387,6 +387,40 @@ extension AccountConnectionTests {
 
 extension AccountConnectionTests {
     @MainActor
+    func testPrivateYouTubeTargetRequiresSeparateConfirmation() async throws {
+        let ticket = UUID().uuidString.lowercased()
+        var posts = 0
+        var lost = false
+        let api = try AccountConnection(port: 4317, transport: { req in
+            XCTAssertEqual(req.url?.path, "/api/preview/youtube-target")
+            XCTAssertEqual(req.httpMethod, "POST")
+            let body = try XCTUnwrap(JSONSerialization.jsonObject(with: XCTUnwrap(req.httpBody)) as? [String: Any])
+            if body["name"] as? String == "Fixture" {
+                XCTAssertNil(body["confirmed"])
+                return (Data("""
+                {"ticket":"\(ticket)","name":"Fixture","channel":"Channel"}
+                """.utf8), 200)
+            }
+            XCTAssertEqual(body["ticket"] as? String, ticket)
+            XCTAssertEqual(body["confirmed"] as? Bool, true)
+            posts += 1
+            if lost { throw URLError(.timedOut) }
+            return (Data(#"{"id":"PL_created","name":"Fixture"}"#.utf8), 200)
+        })
+        _ = try await api.prepareTarget(" Fixture ") // Cancel before confirmation.
+        XCTAssertEqual(posts, 0)
+        let plan = try await api.prepareTarget("Fixture")
+        XCTAssertEqual(plan.channel, "Channel")
+        let item = try await api.createTarget(plan)
+        XCTAssertEqual(item.id, "PL_created")
+        lost = true
+        let uncertain = try await api.prepareTarget("Fixture")
+        do { _ = try await api.createTarget(uncertain); XCTFail() }
+        catch AccountConnection.Failure.offline {}
+        XCTAssertEqual(posts, 2)
+    }
+
+    @MainActor
     func testOfficialPlaylistReads() async throws {
         let replies: [(Int, String, AccountConnection.Failure?)] = [
             (200, #"[{"id":"one","name":"Fixture","count":null}]"#, nil),
