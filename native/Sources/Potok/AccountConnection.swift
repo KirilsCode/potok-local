@@ -169,12 +169,14 @@ struct AccountConnection {
         return try await snapshot(selection, id)
     }
 
-    func preview(imported: LocalSource, target: String, id: UUID?) async throws -> Preview {
+    func preview(imported: LocalSource, target: String, id: UUID?, resumeId: String? = nil) async throws -> Preview {
         guard ["chrome", "csv"].contains(imported.kind), UUID(uuidString: imported.id) != nil,
               Self.validTrackPath("/api/tracks?provider=" + imported.dest.rawValue + "&id=" + target)
         else { throw Failure.malformed }
-        return try await snapshot(["source": imported.kind, "sourceId": imported.id,
-                                   "dest": imported.dest.rawValue, "targetId": target], id)
+        var selection = ["source": imported.kind, "sourceId": imported.id,
+                         "dest": imported.dest.rawValue, "targetId": target]
+        if id == nil { selection["resumeId"] = resumeId }
+        return try await snapshot(selection, id)
     }
 
     private func snapshot(_ selection: [String: String], _ id: UUID?) async throws -> Preview {
@@ -470,9 +472,27 @@ extension AccountConnection {
         return current.missingUnsent
     }
 
-    func cancelMatching(_ draft: Preview) async throws {
+    struct MatchingPause: Decodable {
+        let id: UUID
+        let stopRequested: Bool
+        let saved, remaining: Int?
+        let expires: Double?
+
+        func available(at date: Date) -> Bool {
+            guard stopRequested, let saved, saved > 0, let remaining, remaining >= 0,
+                  let expires else { return false }
+            let seconds = expires / 1000 - date.timeIntervalSince1970
+            return seconds > 0 && seconds <= 300
+        }
+    }
+
+    func cancelMatching(_ draft: Preview) async throws -> MatchingPause {
         guard draft.status == "preparing" else { throw Failure.busy }
-        try await stop(draft, body: JSONEncoder().encode(["phase": "matching", "targetId": draft.targetId]))
+        let body = try JSONEncoder().encode(["phase": "matching", "targetId": draft.targetId])
+        let receipt: MatchingPause = try await request("preview/" + draft.id.uuidString.lowercased() + "/stop",
+                                                       post: true, body: body)
+        guard receipt.id == draft.id, receipt.stopRequested else { throw Failure.malformed }
+        return receipt
     }
 
     func stopTransfer(_ draft: Preview) async throws {

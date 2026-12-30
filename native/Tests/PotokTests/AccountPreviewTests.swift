@@ -3,6 +3,40 @@ import XCTest
 
 final class AccountPreviewTests: XCTestCase {
     @MainActor
+    func testMatchingPause() async throws {
+        let id = UUID(), sourceID = UUID().uuidString
+        let input = AccountConnection.LocalSource(kind: "csv", id: sourceID, dest: .youtube, partial: false)
+        let snapshot: [String: Any] = ["id": id.uuidString, "source": "csv", "dest": "youtube",
+            "sourceId": sourceID, "targetId": "PL_fixture", "status": "preparing", "processed": 201]
+        let draft = try JSONDecoder().decode(AccountConnection.Preview.self,
+                                              from: JSONSerialization.data(withJSONObject: snapshot))
+        var posts = 0
+        let api = try AccountConnection(port: 4317, transport: { req in
+            XCTAssertEqual(req.httpMethod, "POST")
+            let body = try JSONDecoder().decode([String: String].self, from: XCTUnwrap(req.httpBody))
+            if req.url?.path.hasSuffix("/stop") == true {
+                XCTAssertEqual(body, ["targetId": "PL_fixture", "phase": "matching"])
+                let receipt: [String: Any] = ["id": id.uuidString, "stopRequested": true,
+                    "saved": 200, "remaining": 432, "expires": 300000]
+                return (try JSONSerialization.data(withJSONObject: receipt), 202)
+            }
+            posts += 1
+            XCTAssertEqual(body["resumeId"], id.uuidString.lowercased())
+            throw URLError(.timedOut)
+        })
+        let pause = try await api.cancelMatching(draft)
+        XCTAssertTrue(pause.available(at: Date(timeIntervalSince1970: 1)))
+        XCTAssertFalse(pause.available(at: Date(timeIntervalSince1970: 300)))
+        XCTAssertEqual(pause.saved, 200)
+        XCTAssertEqual(pause.remaining, 432)
+        do {
+            _ = try await api.preview(imported: input, target: draft.targetId, id: nil,
+                                      resumeId: pause.id.uuidString.lowercased())
+            XCTFail("Timeout must not start another search")
+        } catch { XCTAssertEqual(posts, 1) }
+    }
+
+    @MainActor
     func testImportedReview() async throws {
         let id = UUID(), sourceID = UUID().uuidString
         let input = AccountConnection.LocalSource(kind: "chrome", id: sourceID, dest: .youtube, partial: true)

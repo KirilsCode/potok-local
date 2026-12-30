@@ -29,6 +29,9 @@ struct AccountPreview: View {
     @State private var submitted = false
     @State private var stopTask: Task<Void, Never>?
     @State private var stopFailed = false
+    @State private var paused = false
+    @State private var checkpoint: AccountConnection.MatchingPause?
+    @State private var nextSearch: String?
     @State private var verifying = false
     @State private var conflict = false
 
@@ -39,7 +42,16 @@ struct AccountPreview: View {
                 Spacer()
                 let matching = draft?.status == "preparing" && running
                 Button(matching ? (ru ? "Отменить поиск" : "Cancel matching") : (ru ? "Закрыть" : "Close")) {
-                    dismiss()
+                    if matching, imported != nil, let draft {
+                        guard stopTask == nil else { return }
+                        loading = true
+                        stopTask = Task {
+                            do { checkpoint = try await api.cancelMatching(draft) }
+                            catch { failure = error as? AccountConnection.Failure ?? .offline }
+                            self.draft = nil
+                            paused = true
+                        }
+                    } else { dismiss() }
                 }.keyboardShortcut(.cancelAction)
                     .disabled(loading || (submitted && running))
             }
@@ -99,7 +111,7 @@ struct AccountPreview: View {
                     }
                 }
                 .disabled(running || loading || submitted)
-                .onChange(of: [sp, yt, target, String(reverse)]) { _ in searching = nil; draft = nil; failure = nil; conflict = false }
+                .onChange(of: [sp, yt, target, String(reverse)]) { _ in searching = nil; draft = nil; failure = nil; conflict = false; checkpoint = nil }
                 if submitted {
                     if let draft {
                         Text(draft.id.uuidString + " · " + draft.targetId).font(.caption).textSelection(.enabled)
@@ -132,6 +144,8 @@ struct AccountPreview: View {
                     }
                     Button(ru ? "Обновить черновик" : "Refresh draft") { running = true }
                         .disabled(loading || running)
+                } else if !running && paused {
+                    matchingRestart
                 } else if !running {
                     Button(ru ? "Проверить совпадения" : "Preview matches") { running = true }
                         .disabled(imported == nil ? sp.isEmpty || yt.isEmpty : target.isEmpty)
@@ -176,8 +190,8 @@ struct AccountPreview: View {
         }
         .task { await load() }
         .onDisappear {
-            if let draft, draft.status == "preparing" {
-                Task { try? await api.cancelMatching(draft) }
+            if stopTask == nil, let draft, draft.status == "preparing" {
+                Task { _ = try? await api.cancelMatching(draft) }
             }
         }
         .task(id: running) { if running { await preview() } }
@@ -386,7 +400,38 @@ struct AccountPreview: View {
         else if let code = state.code { Text("HTTP " + String(code)) }
     }
 
+    private var matchingRestart: some View {
+        TimelineView(.periodic(from: .now, by: 1)) { clock in
+            VStack(alignment: .leading) {
+                if let checkpoint, checkpoint.available(at: clock.date),
+                   let saved = checkpoint.saved, let remaining = checkpoint.remaining,
+                   let expires = checkpoint.expires {
+                    let time = Date(timeIntervalSince1970: expires / 1000).formatted(date: .omitted, time: .standard)
+                    Text(ru ? "Уверенных совпадений сохранено: \(saved). Осталось проверить: \(remaining)."
+                            : "Confident matches saved: \(saved). Still to check: \(remaining).")
+                    Text(ru ? "До \(time) · 5 минут с начала поиска" : "Until \(time) · 5 minutes from search start").font(.caption)
+                    Button(ru ? "Продолжить сопоставление" : "Continue matching") {
+                        nextSearch = checkpoint.id.uuidString.lowercased()
+                        running = true
+                    }.keyboardShortcut(.defaultAction)
+                } else {
+                    Text(ru ? "Продолжение недоступно. Проверьте импорт, аккаунт и цель. Срок хранения — 5 минут."
+                            : "Cannot continue. Check the import, account and target. Results expire after 5 minutes.")
+                    Button(ru ? "Начать заново" : "Start over") {
+                        nextSearch = "fresh"
+                        running = true
+                    }.keyboardShortcut(.defaultAction)
+                }
+            }
+            .disabled(loading || running || target.isEmpty)
+        }
+    }
+
     private func preview() async {
+        let restart = nextSearch
+        nextSearch = nil
+        paused = false
+        checkpoint = nil
         if !submitted && draft?.status != "ready" { draft = nil }
         conflict = false
         failure = nil
@@ -396,7 +441,7 @@ struct AccountPreview: View {
                 try Task.checkCancellation()
                 loading = true
                 if let imported {
-                    draft = try await api.preview(imported: imported, target: target, id: draft?.id)
+                    draft = try await api.preview(imported: imported, target: target, id: draft?.id, resumeId: restart)
                 } else {
                     draft = try await api.preview(source: reverse ? .youtube : .spotify,
                                                   spotify: sp, youtube: yt, id: draft?.id)
@@ -406,9 +451,16 @@ struct AccountPreview: View {
                 try await Task.sleep(for: .seconds(1))
                 // Serialize the next poll behind a user-initiated stop on the same pipe.
                 await stopTask?.value
+                if paused { stopTask = nil; return }
                 if stopFailed { stopTask = nil }
             } while true
-        } catch { failure = error as? AccountConnection.Failure ?? .offline }
+        } catch {
+            if imported != nil && !submitted && draft?.status != "ready" {
+                paused = true
+                draft = nil
+            }
+            failure = error as? AccountConnection.Failure ?? .offline
+        }
     }
 }
 

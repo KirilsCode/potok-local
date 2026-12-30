@@ -1064,7 +1064,7 @@ async function continuationCommand(action, body) {
 
 // Only consecutive previews of the same local snapshot and YouTube grant.
 // The official search uses the provider's default region (no regionCode).
-function reuseNativeSearches(job) {
+function reuseNativeSearches(job, resumeId) {
   const { imported, draft, to } = job;
   if (!imported || draft.dest !== 'youtube' || imported.partial) return;
   const { userId, regionCode } = to.current();
@@ -1072,13 +1072,14 @@ function reuseNativeSearches(job) {
   const previous = preview?.searchCache;
   // A stopped search has no review edits. Only completed, confident searches
   // reached entries after check(). Re-rank them against the freshly read target.
-  const cancelled = preview?.cancelled && preview.draft.status === 'failed' &&
+  const cancelled = resumeId && preview?.draft.id === resumeId && preview.cancelled && preview.saved && preview.draft.status === 'failed' &&
     preview.failure?.status === 409 && !preview.draft.review?.sequence;
-  if ((preview?.draft.status === 'ready' || cancelled) && preview.imported === imported &&
+  if ((resumeId ? cancelled : preview?.draft.status === 'ready') && preview.imported === imported &&
       preview.profile === job.profile && previous?.scope === scope && previous.until > Date.now()) {
     preview.to.current(); // Reject an obsolete grant even for the same user ID.
     return previous;
   }
+  reject(resumeId && resumeId !== 'fresh', 'Matching checkpoint expired', 409);
   const entries = new Map();
   const ttl = 5 * 60_000;
   const timer = setTimeout(() => entries.clear(), ttl).unref();
@@ -1100,7 +1101,12 @@ function startNativePreview(body) {
   const valid = (provider, id) => typeof id === 'string' && (provider === 'spotify'
     ? /^[a-zA-Z0-9]{22}$/.test(id) : /^[a-zA-Z0-9_-]{2,100}$/.test(id));
   const local = source === 'csv' || source === 'chrome';
-  reject(Object.keys(body).length !== 4 || !providers.includes(dest) || !valid(dest, targetId) ||
+  const { resumeId, ...selection } = body;
+  if (Object.hasOwn(body, 'resumeId')) {
+    reject(!local || typeof resumeId !== 'string' || !resumeId, 'Invalid restart');
+    reject(resumeId !== 'fresh' && (dest !== 'youtube' || native.imported(source)?.partial), 'Cannot resume', 409);
+  }
+  reject(Object.keys(selection).length !== 4 || !providers.includes(dest) || !valid(dest, targetId) ||
     (local ? source === 'chrome' && dest !== 'youtube' :
       !providers.includes(source) || dest !== other(source) || !valid(source, sourceId)), 'Invalid selection');
   const imported = local && native.imported(source);
@@ -1118,7 +1124,7 @@ function startNativePreview(body) {
     to.current();
   };
   const job = { draft, check, from, to, imported, profile: native.profile };
-  job.searchCache = reuseNativeSearches(job);
+  job.searchCache = reuseNativeSearches(job, resumeId);
   replaceNativePreview(job);
   prepareNativePreview(job).catch(error => {
     draft.status = error.partial ? 'partial' : 'failed';
@@ -1350,6 +1356,7 @@ async function prepareNativePreview(job) {
         cache.entries.size < 800 && cache.until > Date.now()) {
       cache.entries.set(version, searches.get(key));
     }
+    if (result.status === 'matched' && cache?.entries.has(version)) job.saved = (job.saved ?? 0) + 1;
     draft.rows.push({ track, ...result, searchedAt: Date.now() });
     draft.searchStats.completed = draft.rows.length;
   }

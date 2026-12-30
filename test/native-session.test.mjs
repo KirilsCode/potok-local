@@ -711,10 +711,18 @@ test('native account owner pipe, private profile, loopback and OAuth boundaries'
   await postPipe(previewPath, delayedInput, 409);
   const stopMatch = { phase:'matching', targetId:selection.targetId };
   await postPipe(currentPath + '/stop', { ...stopMatch, targetId:'PL_other' }, 409);
-  await postPipe(currentPath + '/stop', stopMatch, 202);
+  const paused = await postPipe(currentPath + '/stop', stopMatch, 202);
+  assert.deepEqual([paused.id, paused.saved, paused.remaining], [initial.id, 200, 432]);
+  assert.ok(paused.expires > Date.now() && paused.expires <= Date.now() + 300000);
   await unlink(waiting);
   await until(async () => (await readFile(join(root, 'search-released'), 'utf8').catch(() => null)) === '');
   await pipeCommand(currentPath, 409);
+  const resumeInput = { ...delayedInput, resumeId: paused.id };
+  await postPipe(previewPath, { ...resumeInput, targetId:'PL_other' }, 409);
+  await postPipe(previewPath, { ...resumeInput, resumeId:randomUUID() }, 409);
+  await writeFile(join(root, 'advance-clock'), '');
+  await postPipe(previewPath, resumeInput, 409);
+  await unlink(join(root, 'advance-clock'));
   const meter = join(root, 'measure');
   for (const pass of ['resume', 'fresh']) {
     if (pass === 'fresh') {
@@ -723,7 +731,7 @@ test('native account owner pipe, private profile, loopback and OAuth boundaries'
       delayedInput.sourceId = fresh.importId;
     }
     await writeFile(meter, '');
-    const { data } = await poll((await postPipe(previewPath, delayedInput, 202)).id);
+    const { data } = await poll((await postPipe(previewPath, pass === 'resume' ? resumeInput : delayedInput, 202)).id);
     const calls = (await readFile(meter, 'utf8')).split(',').filter(Boolean);
     await unlink(meter);
     const searches = calls.filter(name => name === 'search').length;
