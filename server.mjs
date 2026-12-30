@@ -1070,8 +1070,15 @@ function reuseNativeSearches(job) {
   const { userId, regionCode } = to.current();
   const scope = JSON.stringify([draft.dest, userId, regionCode ?? 'default', draft.sourceId, draft.targetId]);
   const previous = preview?.searchCache;
-  if (preview?.draft.status === 'ready' && preview.imported === imported &&
-      previous?.scope === scope && previous.until > Date.now()) return previous;
+  // A stopped search has no review edits. Only completed, confident searches
+  // reached entries after check(). Re-rank them against the freshly read target.
+  const cancelled = preview?.cancelled && preview.draft.status === 'failed' &&
+    preview.failure?.status === 409 && !preview.draft.review?.sequence;
+  if ((preview?.draft.status === 'ready' || cancelled) && preview.imported === imported &&
+      preview.profile === job.profile && previous?.scope === scope && previous.until > Date.now()) {
+    preview.to.current(); // Reject an obsolete grant even for the same user ID.
+    return previous;
+  }
   const entries = new Map();
   const ttl = 5 * 60_000;
   const timer = setTimeout(() => entries.clear(), ttl).unref();

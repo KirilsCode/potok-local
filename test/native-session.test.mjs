@@ -129,15 +129,15 @@ test('native account owner pipe, private profile, loopback and OAuth boundaries'
           active--;
           if (path.pathname.endsWith('/search')) {
             const key = path.searchParams.get('q').match(/Cut([0-9]{3})/i)?.[1];
-            if (key === '998') {
+            if (key === '998' && !existsSync('search-released')) {
               writeFileSync('search-waiting', '');
               while (existsSync('search-waiting')) await new Promise(resolve => setTimeout(resolve, 10));
-              setImmediate(() => writeFileSync('search-released', ''));
-              return page([]);
             }
             if (key === '999') return Response.json({}, { status:429, headers:{ 'Retry-After':'60' } });
             return page((key === '598' ? ['decoyvid'] : ['decoyvid','rightvid']).map(prefix => ({ id:{videoId:prefix + key} })));
           }
+          if (path.searchParams.get('id').includes('rightvid998') && !existsSync('search-released'))
+            setImmediate(() => writeFileSync('search-released', ''));
           return page(path.searchParams.get('id').split(',').map(id => {
             const key = id.slice(-3), wrong = id.startsWith('decoy');
             return { id, contentDetails:{ duration: wrong ? 'PT6M' : 'PT3M' }, snippet:{
@@ -692,8 +692,9 @@ test('native account owner pipe, private profile, loopback and OAuth boundaries'
   await writeFile(file, JSON.stringify(db));
   // One engine session, four fresh drafts. Count provider calls separately from status polling.
   await openPipe('bench');
-  const [delayed] = await pipeCommand(csv('title,artist\n' +
-    ['991','992','993','994','995','998','999'].map(k => 'Cut' + k + ',Artist' + k).join('\n'), 7), 200);
+  const resumeKeys = Array.from({ length:632 }, (_, i) => String(i === 200 ? 998 : i).padStart(3, '0'));
+  const resumeCSV = 'title,artist,duration_ms\n' + resumeKeys.map(k => 'Cut' + k + '!,Artist' + k + ',180000').join('\n');
+  const [delayed] = await pipeCommand(csv(resumeCSV, 632), 200);
   const delayedInput = { ...selection, source:'csv', sourceId:delayed.importId };
   const initial = await postPipe(previewPath, delayedInput, 202);
   assert.equal(initial.progress.phase, 'checking');
@@ -705,7 +706,7 @@ test('native account owner pipe, private profile, loopback and OAuth boundaries'
   const current = await pipeCommand(currentPath, 200);
   await unlink(join(root, 'advance-clock'));
   assert.equal(current.progress.phase, 'matching');
-  assert.deepEqual([current.processed, current.progress.done, current.progress.total], [5, 5, 7]);
+  assert.deepEqual([current.processed, current.progress.done, current.progress.total], [200, 200, 632]);
   assert.ok(current.progress.etaSeconds > 0);
   await postPipe(previewPath, delayedInput, 409);
   const stopMatch = { phase:'matching', targetId:selection.targetId };
@@ -714,12 +715,32 @@ test('native account owner pipe, private profile, loopback and OAuth boundaries'
   await unlink(waiting);
   await until(async () => (await readFile(join(root, 'search-released'), 'utf8').catch(() => null)) === '');
   await pipeCommand(currentPath, 409);
+  const meter = join(root, 'measure');
+  for (const pass of ['resume', 'fresh']) {
+    if (pass === 'fresh') {
+      const [fresh] = await pipeCommand(csv(resumeCSV, 632), 200);
+      await postPipe(previewPath, delayedInput, 409);
+      delayedInput.sourceId = fresh.importId;
+    }
+    await writeFile(meter, '');
+    const { data } = await poll((await postPipe(previewPath, delayedInput, 202)).id);
+    const calls = (await readFile(meter, 'utf8')).split(',').filter(Boolean);
+    await unlink(meter);
+    const searches = calls.filter(name => name === 'search').length;
+    t.diagnostic(pass + ' after stop at 200/632: searches=' + searches + ' calls=' + calls.length);
+    assert.equal(data.status, 'ready');
+    assert.equal(searches, pass === 'resume' ? 432 : 632);
+    assert.deepEqual(data.rows.map(row => row.originalPosition), resumeKeys.map((_, i) => i + 1));
+    assert.equal(data.rows[200].match.id, 'rightvid998');
+  }
+  await writeFile(join(root, 'other-channel'), '');
+  assert.equal((await poll((await postPipe(previewPath, delayedInput, 202)).id)).response.status, 403);
+  await unlink(join(root, 'other-channel'));
   const keys = Array.from({ length:632 }, (_, i) => String(i % 600).padStart(3, '0'));
   const catalog = 'position,title,artist,duration_ms,spotify_id,unavailable\n' + keys.map((key, i) =>
     [i+1, 'Cut' + key + '!', key === '599' ? '' : 'Artist' + key + (+key % 10 ? '' : ' feat. Guest'),
       180000, key.padStart(22, 'X'), Number(key === '599')].join(',')).join('\n');
   let benchInput;
-  const meter = join(root, 'measure');
   for (const pass of ['cold', 'warm', 'reimport', 'expired']) {
     if (pass === 'expired') await writeFile(join(root, 'advance-clock'), '');
     if (pass === 'cold' || pass === 'reimport') {
