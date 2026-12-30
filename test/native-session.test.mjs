@@ -9,7 +9,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 
-test('native account owner pipe, private profile, loopback and OAuth boundaries', { timeout: 15000 }, async t => {
+test('native account owner pipe, private profile, loopback and OAuth boundaries', { timeout: 30000 }, async t => {
   const root = await mkdtemp(join(tmpdir(), 'potok-accounts-'));
   const profile = join(root, 'PotokNativeAccounts-v1');
   const foreign = createServer().listen(0, '127.0.0.1');
@@ -71,7 +71,7 @@ test('native account owner pipe, private profile, loopback and OAuth boundaries'
         const { playlistId, resourceId } = JSON.parse(options.body).snippet;
         const id = resourceId.videoId;
         const log = JSON.parse(readFileSync('PotokNativeAccounts-v1/write-' + readFileSync('draft', 'utf8') + '.json'));
-        if (playlistId !== 'PL_ok' || log.plan.targetId !== playlistId || log.plan.revision !== 3 ||
+        if (playlistId !== 'PL_ok' || log.plan.targetId !== playlistId || log.plan.revision !== (process.env.TEST_APPLY === 'csv-stop' ? 632 : 3) ||
             !(log.successor ? log.successor.batches.at(-1).state === 'intent' && log.successor.batches.at(-1).ids.includes(id) : log.attempted.includes(id))) throw Error('Missing journal');
         appendFileSync('sent', id + ',');
         if (log.successor && process.env.TEST_APPLY === 'csv-stop') throw Error('Lost reply');
@@ -103,6 +103,7 @@ test('native account owner pipe, private profile, loopback and OAuth boundaries'
         ] });
       }
       if (process.env.TEST_PREVIEW && path.origin === 'https://www.googleapis.com') {
+        if (existsSync('measure')) appendFileSync('measure', path.pathname.split('/').pop() + ',');
         const page = items => Response.json({ items });
         switch (path.pathname) {
           case '/youtube/v3/channels':
@@ -585,6 +586,7 @@ test('native account owner pipe, private profile, loopback and OAuth boundaries'
     assert.fail('Timed out waiting for native transfer');
   }
   for (const mode of ['changed', 'revoked', 'stop', 'cancel', 'resume', 'limited', 'success', 'csv', 'chrome', 'csv-stop']) {
+    const long = mode === 'csv-stop';
     const local = mode.startsWith('csv') || mode === 'chrome';
     if (local) await writeFile(file, JSON.stringify({ ...db, accounts: { youtube: db.accounts.youtube } }));
     await openPipe(mode);
@@ -592,7 +594,7 @@ test('native account owner pipe, private profile, loopback and OAuth boundaries'
     await writeFile(join(root, 'sent'), '');
     let input = selection;
     if (mode.startsWith('csv')) {
-      const [first] = await pipeCommand(csv('position,title,artist\n1,Fixture,Artist\n2,Second,Artist\n3,Fixture,Artist', 3), 200);
+      const [first] = await pipeCommand(long ? csv(longCSV, 632) : csv('position,title,artist\n1,Fixture,Artist\n2,Second,Artist\n3,Fixture,Artist', 3), 200);
       input = { ...selection, source: 'csv', sourceId: first.importId };
     } else if (mode === 'chrome') {
       const code = await pipeCommand('chrome/start\t' + extension, 200);
@@ -603,19 +605,39 @@ test('native account owner pipe, private profile, loopback and OAuth boundaries'
       assert.equal((await upload(extension, seal(key, { id: 'P'.repeat(22), name: 'Stub', total: 3, rows }))).status, 200);
       input = { ...selection, source: 'chrome', sourceId: (await pipeCommand('chrome/status', 200)).playlist.importId };
     }
+    const measure = join(root, 'measure');
+    if (long) await writeFile(measure, '');
+    const started = performance.now();
     const current = (await postPipe(previewPath, input, 202)).id;
-    await poll(current);
+    const { data: draft } = await poll(current);
+    if (long) {
+      const elapsed = Math.round(performance.now() - started);
+      const calls = (await readFile(measure, 'utf8')).split(',').filter(Boolean);
+      await unlink(measure);
+      const searches = calls.filter(name => name === 'search').length;
+      t.diagnostic(`632 CSV positions, 2 distinct tracks: ${calls.length} stub requests including ${searches} searches in ${elapsed} ms (preview to ready)`);
+      assert.equal(searches, 2);
+      assert.deepEqual(draft.rows.map(r => r.source.ids.spotify), ids);
+      assert.equal(draft.sourceUnavailable, 1);
+      assert.equal(draft.importPartial, false);
+    }
     const path = previewPath + '/' + current;
     await writeFile(join(root, 'draft'), current);
     const remaining = mode === 'cancel' ? ['secondvideo','thirdvideo1'] : ['secondvideo'];
-    const choices = ['abcdefghijk', 'secondvideo', mode === 'cancel' ? 'thirdvideo1' : mode === 'chrome' ? 'abcdefghijk' : null];
+    const choices = long ? ids.map((_, i) => i === 2 || i === 500 ? null : i % 2 ? 'secondvideo' : 'abcdefghijk')
+      : ['abcdefghijk', 'secondvideo', mode === 'cancel' ? 'thirdvideo1' : mode === 'chrome' ? 'abcdefghijk' : null];
+    const confirm = { revision: choices.length, targetId: selection.targetId, confirmed: true };
     for (const [revision, candidateId] of choices.entries()) {
+      if (long && revision === 3) {
+        await postPipe(path + '/preflight', { ...confirm, revision }, 409);
+        await postPipe(path + '/review', { revision: 2, position: 3, candidateId: 'abcdefghijk' }, 409);
+      }
       await postPipe(path + '/review', { revision, position: revision + 1, candidateId }, 200);
     }
     if (local) {
       const counts = await postPipe(path + '/preflight', confirm, 200);
       assert.equal(counts.unique, 2);
-      assert.equal(counts.selected, mode === 'chrome' ? 3 : 2);
+      assert.equal(counts.selected, long ? 630 : mode === 'chrome' ? 3 : 2);
       for (const flag of ['revoked', 'other-channel']) {
         await writeFile(join(root, flag), '');
         await postPipe(path + '/preflight', confirm, 403);
@@ -656,7 +678,7 @@ test('native account owner pipe, private profile, loopback and OAuth boundaries'
     }
     const stopped = ['stop','cancel','csv-stop','resume'].includes(mode);
     const stop = path + '/stop';
-    const context = { targetId: selection.targetId, revision: 3 };
+    const context = { targetId: selection.targetId, revision: confirm.revision };
     if (stopped && mode !== 'stop') {
       assert.equal((await call(stop, next.auth, context)).status, 403);
       await postPipe(reviewPath.replace('/review', '/stop'), context, 409);
@@ -709,13 +731,14 @@ test('native account owner pipe, private profile, loopback and OAuth boundaries'
     if (mode !== 'limited') {
       assert.equal(result.saved.status, stopped ? 'unverified' : 'done');
       assert.equal(result.selected, mode === 'cancel' ? 3 : 2);
-      assert.deepEqual(result.saved.rows.map(row => row.position), [1, 2, 3]);
+      const positions = choices.map((_, i) => i + 1);
+      assert.deepEqual(result.saved.rows.map(row => row.position), positions);
       assert.deepEqual(result.saved.rows.map(row => row.candidateId), choices);
-      if (local) assert.deepEqual(result.saved.rows.map(row => row.originalPosition),
-        [1, 2, 3]);
+      if (local) assert.deepEqual(result.saved.rows.map(row => row.originalPosition), positions);
       assert.deepEqual(result.saved.rows.map(row => row.outcome),
+        long ? choices.map((id, i) => !id ? 'skipped' : i === 0 ? 'unverified' : i === 1 ? 'notSent' : 'duplicate') :
         stopped ? ['unverified', 'notSent', mode === 'cancel' ? 'notSent' : 'skipped'] : ['added', 'added', mode === 'chrome' ? 'duplicate' : 'skipped']);
-      assert.equal(result.saved.skipped, mode === 'cancel' || mode === 'chrome' ? 0 : 1);
+      assert.equal(result.saved.skipped, long ? 2 : mode === 'cancel' || mode === 'chrome' ? 0 : 1);
       assert.equal(result.saved.failed, stopped ? undefined : 0);
       assert.equal(result.saved.added, stopped ? undefined : 2);
       assert.ok(!JSON.stringify(result).includes('synthetic'));
