@@ -7,6 +7,7 @@ final class AccountPanel: ObservableObject {
     typealias Service = AccountConnection.Service
     enum Action { case refresh, connect(Service), disconnect(Service), configure(String, replacing: Bool) }
     enum Notice { case browser, denied, unavailable, failed, saved, conflict, invalidGoogle, googleReady, resetDone, resetBusy, resetFailed }
+    @Published var showingCSV = false
     @Published private(set) var status: AccountConnection.Status?
     @Published private(set) var notice: Notice?
     @Published private(set) var busy = false
@@ -138,10 +139,9 @@ final class AccountPanel: ObservableObject {
 }
 
 struct AccountScreen: View {
-    @StateObject private var panel = AccountPanel()
+    @StateObject var panel = AccountPanel()
     @Environment(\.locale) private var locale
     @State private var chrome = false
-    @State private var csv = false
     @State private var preview = false
     @State private var verify = false
     @State private var confirmingReset = false
@@ -238,10 +238,10 @@ struct AccountScreen: View {
                     HStack {
                         Label(ru ? "Файл CSV" : "CSV file", systemImage: "doc.text")
                         Spacer()
-                        Button(ru ? "Импорт без входа…" : "Import without sign-in…") { csv = true }
+                        Button(ru ? "Импорт без входа…" : "Import without sign-in…") { panel.showingCSV = true }
                             .accessibilityIdentifier("transfer.csv")
                             .keyboardShortcut("o")
-                            .sheet(isPresented: $csv) { CSVImport(panel: panel, reverse: reverse, ru: ru) }
+                            .sheet(isPresented: $panel.showingCSV) { CSVImport(panel: panel, reverse: reverse, ru: ru) }
                     }
                     Divider()
                     HStack {

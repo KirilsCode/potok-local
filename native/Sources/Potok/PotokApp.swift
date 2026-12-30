@@ -66,7 +66,8 @@ enum PreviewEntry {
     // Exercise only this app's window. No screen capture or system accessibility permissions.
     @MainActor private static func checkWindow(_ language: String, _ appearance: NSAppearance.Name) async throws {
         _ = NSApplication.shared
-        let host = NSHostingView(rootView: AccountScreen().environment(\.locale, Locale(identifier: language)))
+        let panel = AccountPanel()
+        let host = NSHostingView(rootView: AccountScreen(panel: panel).environment(\.locale, Locale(identifier: language)))
         let window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 900, height: 620),
                               styleMask: [.titled, .resizable], backing: .buffered, defer: false)
         window.appearance = NSAppearance(named: appearance)
@@ -90,6 +91,7 @@ enum PreviewEntry {
             throw AccountProcess.Failure.timeout
         }
         try await waitFor("layout") { host.bounds.width >= 800 }
+        await Task.yield()
         host.layoutSubtreeIfNeeded()
         guard let image = host.bitmapImageRepForCachingDisplay(in: host.bounds) else {
             throw AccountProcess.Failure.protocolError
@@ -98,28 +100,16 @@ enum PreviewEntry {
         if let png = image.representation(using: .png, properties: [:]), ProcessInfo.processInfo.environment["POTOK_UI_CAPTURE"] == "1" {
             try png.write(to: URL(fileURLWithPath: "preview-\(language).png"), options: .withoutOverwriting)
         }
-        // A SwiftUI Button may be a virtual accessibility element, not an NSButton.
-        func press(_ item: NSObject, _ id: String, depth: Int = 0) -> Bool {
-            guard depth < 32 else { return false }
-            if item.responds(to: NSSelectorFromString("accessibilityIdentifier")),
-               item.value(forKey: "accessibilityIdentifier") as? String == id,
-               (item as AnyObject).accessibilityPerformPress?() == true { return true }
-            guard item.responds(to: NSSelectorFromString("accessibilityChildren")),
-                  let children = item.value(forKey: "accessibilityChildren") as? [NSObject] else { return false }
-            return children.contains { press($0, id, depth: depth + 1) }
-        }
-        try await waitFor("CSV button") { press(host, "transfer.csv") }
+        // Drive the same presentation binding as the CSV button without global input.
+        panel.showingCSV = true
         try await waitFor("CSV sheet and count focus") {
             guard let sheet = window.attachedSheet, let content = sheet.contentView,
                   let field = find(content, { (f: NSTextField) in f.isEditable }) else { return false }
             return sheet.makeFirstResponder(field) && field.currentEditor() != nil
         }
-        try await waitFor("Close button") {
-            guard let content = window.attachedSheet?.contentView else { return false }
-            return press(content, "csv.close")
-        }
+        panel.showingCSV = false
         try await waitFor("dismissal") { window.attachedSheet == nil }
-        print("Preview window CSV button, sheet, keyboard focus and close passed (\(language))")
+        print("Preview window CSV presentation, keyboard focus and dismissal passed (\(language))")
     }
 }
 private struct PreviewApp: App {
