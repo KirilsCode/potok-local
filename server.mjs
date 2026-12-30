@@ -1318,6 +1318,7 @@ async function nativeImportDelta(id, body) {
         // The reservation is durable, consent consumed and the exclusive lock already held.
         const job = syncJob = { run:reference.run, running:true };
         done.catch(error => {
+          if (job.stopRequested && error.message === 'Inactive sync') return;
           job.code = error.status || 500;
           if (error.retryAfter) retryAt = Date.now() + error.retryAfter * 1000;
         }).finally(() => { job.running = false; });
@@ -1775,6 +1776,17 @@ const server = createServer(async (request, response) => {
       reject(request.headers.origin && request.headers.origin !== origin || request.headers['sec-fetch-site'] === 'cross-site', 'Запрос с другого сайта заблокирован.', 403);
       const body = await readJson(request);
       if (native && path.endsWith('/stop')) return json(native.stop(preview, path.split('/')[3], body), 202);
+      if (native && path.endsWith('/delta') && body.syncAction === 'stop') {
+        const { syncAction, ...reference } = body;
+        reject(!syncJob?.running || reference.run !== syncJob.run, 'Inactive sync', 409);
+        syncReadback(path.split('/')[3], reference);
+        if (!syncJob.stopRequested) {
+          try { writes.stopSync(reference.run, writes.readSync().plan); }
+          catch { reject(true, 'Stale sync stop', 409); }
+          syncJob.stopRequested = true;
+        }
+        return json({ run:reference.run, stopRequested:true });
+      }
       if (native && path.endsWith('/delta') && body.syncAction === 'status' && syncJob && body.run === syncJob.run) {
         if (!syncJob.running) native.assertMutable();
         const { syncAction, ...reference } = body;

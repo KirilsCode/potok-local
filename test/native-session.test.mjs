@@ -1004,6 +1004,7 @@ test('native account owner pipe, private profile, loopback and OAuth boundaries'
     assert.ok(frames.every(size => size < 320));
     const outcomes = ['accepted','uncertain','notSent'].map((status,i) => ({ position:i+1, status }));
     const start = { ...send, syncAction:'start' };
+    const stop = { ...read, syncAction:'stop' };
     await writeFile(join(root, 'hold'), '');
     try {
       // A synchronous start cannot return while this reply is gated.
@@ -1014,17 +1015,26 @@ test('native account owner pipe, private profile, loopback and OAuth boundaries'
       assert.deepEqual(live.rows, outcomes);
       await delta({ ...read, run:randomUUID() }, 409);
       await delta({ ...read, revision:4 }, 409);
+      await delta({ ...stop, run:randomUUID() }, 409);
+      await delta({ ...stop, targetId:'other' }, 409);
+      await delta({ ...stop, revision:4 }, 409);
+      assert.equal((await delta(read, 200)).stopRequested, undefined);
+      for (let i = 0; i < 2; i++)
+        assert.deepEqual(await delta(stop, 200), { run:ticket.run, stopRequested:true });
+      assert.equal((await delta(read, 200)).stopRequested, true);
       await delta(start, 409);
       await pipeCommand('/api/disconnect/youtube', 409);
     } finally { await unlink(join(root, 'hold')); }
     await until(async () => (await delta(read, 200)).running === false);
     assert.equal((await delta(read, 200)).code, 429);
     await delta(start, 409);
+    await delta(stop, 409);
     await delta(send, 409);
     assert.deepEqual((await delta(read, 200)).rows, outcomes);
     await unlink(join(root, 'sync-test'));
     await restart();
     await delta(start, 409);
+    await delta(stop, 409);
     await delta(send, 409);
     await postPipe(deltaPath, apply, 409);
     assert.deepEqual((await postPipe(deltaPath, status, 200)).rows, acceptedRows);
