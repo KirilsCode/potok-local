@@ -1,5 +1,4 @@
 import test from 'node:test';
-import { parseCsv } from '../lib/tracks.mjs';
 import assert from 'node:assert/strict';
 import { createCipheriv, randomUUID, randomBytes } from 'node:crypto';
 import { once } from 'node:events';
@@ -402,7 +401,8 @@ test('native account owner pipe, private profile, loopback and OAuth boundaries'
   async function checkExport(list, provider) {
     const { csv, partial } = await exportCSV(list.importId);
     assert.equal(partial, list.partial);
-    const rows = parseCsv(csv, { strictPosition: true });
+    const rows = await pipeCommand('csv\t' + list.total + ':' + Buffer.from(csv).toString('base64'), 200);
+    await pipeCommand("csv\t" + Buffer.from("title\n").toString("base64"), 400);
     assert.deepEqual(rows.map(r => [r.position, r.ids[provider], r.unavailable, !!r.partial]),
       list.tracks.map(t => [t.position, t.id, !!t.unavailable, list.partial]));
   }
