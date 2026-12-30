@@ -43,9 +43,13 @@ test('native account owner pipe, private profile, loopback and OAuth boundaries'
         const { playlistId, resourceId } = JSON.parse(options.body).snippet;
         const log = JSON.parse(readFileSync('PotokNativeAccounts-v1/sync.json'));
         const id = resourceId.videoId;
-        if (playlistId !== 'PL_ok' || id !== 'rightvid033' || log.batches[0]?.id !== id ||
-            log.batches[0].state !== 'intent') throw Error('Bad sync intent');
+        if (playlistId !== 'PL_ok' || !['rightvid033','rightvid610','rightvid611'].includes(id) ||
+            log.batches.at(-1)?.id !== id || log.batches.at(-1).state !== 'intent') throw Error('Bad sync intent');
         appendFileSync('sync-sent', id);
+        if (id !== 'rightvid611') {
+          writeFileSync('accepted', JSON.stringify([...accepted(), id]));
+          return Response.json({ id:'stub-entry' });
+        }
         return Response.json({}, { status:429, headers:{ 'Retry-After':'60' } });
       }
       if (bench && options.method && options.method !== 'GET') writeFileSync('unexpected-write', options.method);
@@ -950,18 +954,49 @@ test('native account owner pipe, private profile, loopback and OAuth boundaries'
     assert.equal(await readFile(join(root, 'accepted'), 'utf8'), existing);
     await postPipe(previewPath + '/' + draftId + '/apply', { targetId:'PL_ok', revision:4, confirmed:true }, 409);
     await writeFile(join(root, 'sync-test'), '');
-    await postPipe(deltaPath, apply, 429);
+    const acceptedRows = [{ position:34, status:'accepted' }];
+    assert.deepEqual((await postPipe(deltaPath, apply, 200)).rows, acceptedRows);
     await postPipe(deltaPath, apply, 409);
-    assert.deepEqual((await postPipe(deltaPath, status, 200)).rows, [{ position:34, status:'uncertain' }]);
+    const restart = async () => {
+      previewOwner.child.stdin.end();
+      await previewOwner.closed;
+      await openPipe('bench');
+    };
+    await restart();
+    assert.deepEqual((await postPipe(deltaPath, status, 200)).rows, acceptedRows);
+    assert.deepEqual(JSON.parse(await readFile(join(root, 'accepted'))), [...JSON.parse(existing), 'rightvid033']);
+
+    // Fresh review after restart. Exercise rollover and a partial second queue.
+    const small = 'position,title,artist,spotify_id\n' + [610,611,612].map((key, i) =>
+      [i+1, 'Cut'+key, 'Artist'+key, String(key).padStart(22, 'X')].join(',')).join('\n');
+    const [base] = await pipeCommand(csv(small, 3), 200);
+    const next = previewPath + '/' + (await postPipe(previewPath, { ...benchInput, sourceId:base.importId }, 202)).id;
+    assert.equal((await poll(next.split('/').pop())).data.status, 'ready');
+    const exact = [610,611,612].map((key,i) => ({ position:i+1, id:'rightvid'+key }));
+    for (const { position, id } of exact)
+      await postPipe(next + '/review', { position, revision:position-1, candidateId:id }, 200);
+    const [update] = await pipeCommand(csv(small, 3), 200);
+    const delta = (body, code) => postPipe(next + '/delta', {
+      sourceId:update.importId, targetId:'PL_ok', revision:3, missingOnly:true, ...body
+    }, code);
+    const prepared = await delta({ syncAction:'prepare' }, 200);
+    assert.deepEqual(prepared.missing, exact);
+    const ticket = await delta({ syncAction:'reserve', confirmed:true, confirmation:prepared.confirmation, missing:exact }, 200);
+    const read = { run:ticket.run, missing:exact, syncAction:'status' };
+    const send = { ...read, syncAction:'apply', confirmed:true, confirmation:ticket.confirmation };
+    const outcomes = ['accepted','uncertain','notSent'].map((status,i) => ({ position:i+1, status }));
+    await delta(send, 429);
+    await delta(send, 409);
+    assert.deepEqual((await delta(read, 200)).rows, outcomes);
     await unlink(join(root, 'sync-test'));
-    previewOwner.child.stdin.end();
-    await previewOwner.closed;
-    await openPipe('bench');
+    await restart();
+    await delta(send, 409);
     await postPipe(deltaPath, apply, 409);
-    assert.deepEqual((await postPipe(deltaPath, status, 200)).rows, [{ position:34, status:'uncertain' }]);
-    assert.deepEqual((await pipeCommand('history', 200)).sync,
-      { targetId:'PL_ok', revision:4, rows:[{ position:34, status:'uncertain' }] });
-    assert.equal(await readFile(join(root, 'sync-sent'), 'utf8'), 'rightvid033');
+    assert.deepEqual((await postPipe(deltaPath, status, 200)).rows, acceptedRows);
+    assert.deepEqual((await delta(read, 200)).rows, outcomes);
+    assert.deepEqual((await pipeCommand('history', 200)).sync, { targetId:'PL_ok', revision:3, rows:outcomes });
+    assert.equal(await readFile(join(root, 'sync-sent'), 'utf8'), 'rightvid033rightvid610rightvid611');
+    await assert.rejects(stat(join(root, 'unexpected-write')), { code:'ENOENT' });
     await writeFile(join(root, 'accepted'), '[]');
   }
   const [blocked] = await pipeCommand(csv('title,artist\nCut999,Artist999\nCut001,Artist001', 2), 200);
