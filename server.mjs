@@ -14,7 +14,7 @@ import { fileURLToPath } from 'node:url';
 import { AppError, youtubePlaylistId, spotifyId, youtubeId, encodeCsv, matchReason, other, parseCsv, providers, rankCandidates, serviceNames, trackUrl } from './lib/tracks.mjs';
 import { configureGoogleDesktop, spotifyErrorEnglish, authorize, cancelAuthorization, configured, exchange, makeProvider } from './lib/providers.mjs';
 import { defaultDemo, demoProvider } from './lib/demo.mjs';
-import { readWithRetry, appendTracks, indexDestination, primeSearches, resolveTrack, summarize, validateName } from './lib/operations.mjs';
+import { readWithRetry, appendTracks, indexDestination, primeSearches, resolveTrack, searchKey, summarize, validateName } from './lib/operations.mjs';
 import { spotifyBrowser } from './lib/spotify-browser.mjs';
 import { youtubeMusic } from './lib/youtube-music.mjs';
 import { youtubePairing } from './lib/youtube-pairing.mjs';
@@ -1018,6 +1018,31 @@ async function continuationCommand(action, body) {
   return { id, state: item.state, code: item.code, retryAfter: item.retryAfter };
 }
 
+// Only consecutive previews of the same local snapshot and YouTube grant.
+// The official search uses the provider's default region (no regionCode).
+function reuseNativeSearches(job) {
+  const { imported, draft, to } = job;
+  if (!imported || draft.dest !== 'youtube' || imported.partial) return;
+  const { userId, regionCode } = to.current();
+  const scope = JSON.stringify([draft.dest, userId, regionCode ?? 'default', draft.sourceId, draft.targetId]);
+  const previous = preview?.searchCache;
+  if (preview?.draft.status === 'ready' && preview.imported === imported &&
+      previous?.scope === scope && previous.until > Date.now()) return previous;
+  const entries = new Map();
+  const ttl = 5 * 60_000;
+  const timer = setTimeout(() => entries.clear(), ttl).unref();
+  return { entries, scope, until: Date.now() + ttl, timer };
+}
+
+function replaceNativePreview(job) {
+  const cache = preview?.searchCache;
+  if (cache && cache !== job?.searchCache) {
+    clearTimeout(cache.timer);
+    cache.entries.clear();
+  }
+  preview = job;
+}
+
 function startNativePreview(body) {
   const { source, dest, sourceId, targetId } = body;
   const valid = (provider, id) => typeof id === 'string' && (provider === 'spotify'
@@ -1040,7 +1065,8 @@ function startNativePreview(body) {
     to.current();
   };
   const job = { draft, check, from, to, imported, profile: native.profile };
-  preview = job;
+  job.searchCache = reuseNativeSearches(job);
+  replaceNativePreview(job);
   prepareNativePreview(job).catch(error => {
     draft.status = error.partial ? 'partial' : 'failed';
     if (error.partial) {
@@ -1190,7 +1216,20 @@ async function prepareNativePreview(job) {
   const searches = new Map();
   for (const track of draft.tracks) {
     check();
+    const cache = job.searchCache;
+    const key = cache && searchKey(track);
+    // The same normalized query may refer to different editions. Re-rank raw
+    // candidates on every hit, never store review choices or manual searches.
+    const version = cache && JSON.stringify([key, track.title, track.artist, track.album,
+      track.duration, track.isrc, track.explicit, track.unavailable]);
+    const prior = cache && cache.until > Date.now() && cache.entries.get(version);
+    if (prior && !searches.has(key)) searches.set(key, prior);
     const result = await resolveTrack(track, to.official, draft.dest, destination, undefined, searches);
+    if (cache && !prior && result.status === 'matched' && searches.get(key)?.length &&
+        cache.entries.size < 800 && cache.until > Date.now()) {
+      check();
+      cache.entries.set(version, searches.get(key));
+    }
     draft.rows.push({ track, ...result, searchedAt: Date.now() });
   }
   check();
@@ -1341,7 +1380,7 @@ const server = createServer(async (request, response) => {
         if (!account.refreshToken) account.refreshToken = db.accounts[provider]?.refreshToken;
         if (provider === 'spotify' && db.accounts.spotify?.kind === 'browser') { webSpotify.cancel(); delete db.spotifyBrowser; }
         if (provider === 'youtube' && db.youtubeMusic) { webYoutube.close(); delete db.youtubeMusic; }
-        if (native) preview = undefined;
+        if (native) replaceNativePreview();
         db.accounts[provider] = account;
         save();
         message = `${serviceNames[provider]} подключён.`;
@@ -1567,7 +1606,7 @@ const server = createServer(async (request, response) => {
         reject(active.has(false), 'Дождитесь завершения текущей операции.', 409);
         if (native && id === 'spotify') invalidateSpotifyLogin();
         if (native && id === 'youtube') invalidateGoogleLogin();
-        if (native) preview = undefined;
+        if (native) replaceNativePreview();
         delete db.accounts[providerKey(id)];
         if (id === 'spotify') { webSpotify.cancel(); delete db.spotifyBrowser; }
         if (id === 'youtube') { webYoutube.close(); delete db.youtubeMusic; }

@@ -30,6 +30,10 @@ test('native account owner pipe, private profile, loopback and OAuth boundaries'
     import { existsSync, readFileSync, writeFileSync, appendFileSync } from 'node:fs';
     const accepted = () => existsSync('accepted') ? JSON.parse(readFileSync('accepted')) : [];
     const bench = process.env.TEST_APPLY === 'bench';
+    if (bench) {
+      const now = Date.now;
+      Date.now = () => now() + (existsSync('advance-clock') ? 301000 : 0);
+    }
     let active = 0;
     globalThis.fetch = async (url, options) => {
       const path = new URL(url);
@@ -603,16 +607,20 @@ test('native account owner pipe, private profile, loopback and OAuth boundaries'
     }
     assert.fail('Timed out waiting for native transfer');
   }
-  // One engine session, two fresh drafts. Count provider calls separately from status polling.
+  // One engine session, four fresh drafts. Count provider calls separately from status polling.
   await openPipe('bench');
   const keys = Array.from({ length:632 }, (_, i) => String(i % 600).padStart(3, '0'));
   const catalog = 'position,title,artist,duration_ms,spotify_id,unavailable\n' + keys.map((key, i) =>
     [i+1, 'Cut' + key + '!', key === '599' ? '' : 'Artist' + key + (+key % 10 ? '' : ' feat. Guest'),
       180000, key.padStart(22, 'X'), Number(key === '599')].join(',')).join('\n');
-  const [benchSnapshot] = await pipeCommand(csv(catalog, keys.length), 200);
-  const benchInput = { ...selection, source:'csv', sourceId:benchSnapshot.importId };
+  let benchInput;
   const meter = join(root, 'measure');
-  for (const pass of ['cold', 'warm']) {
+  for (const pass of ['cold', 'warm', 'reimport', 'expired']) {
+    if (pass === 'expired') await writeFile(join(root, 'advance-clock'), '');
+    if (pass === 'cold' || pass === 'reimport') {
+      const [snapshot] = await pipeCommand(csv(catalog, keys.length), 200);
+      benchInput = { ...selection, source:'csv', sourceId:snapshot.importId };
+    }
     await writeFile(meter, '');
     const before = performance.now();
     const draftId = (await postPipe(previewPath, benchInput, 202)).id;
@@ -623,7 +631,9 @@ test('native account owner pipe, private profile, loopback and OAuth boundaries'
     const searches = calls.filter(name => name === 'search').length;
     t.diagnostic(pass + ' ' + elapsed + 'ms calls=' + calls.length + ' searches=' + searches + ' ' + JSON.stringify(draft.counts));
     assert.equal(draft.status, 'ready');
-    assert.equal(searches, 599);
+    assert.equal(draft.revision, 0);
+    assert.equal(searches, pass === 'warm' ? 61 : 599);
+    assert.equal(calls.length, 3 + 2 * searches);
     assert.deepEqual(draft.counts, { matched:566, review:65, unavailable:1 });
     assert.equal(draft.rows.length, keys.length);
     for (const [i, row] of draft.rows.entries()) {
@@ -647,6 +657,7 @@ test('native account owner pipe, private profile, loopback and OAuth boundaries'
   const throttled = await poll((await postPipe(previewPath, { ...benchInput, sourceId:blocked.importId }, 202)).id);
   assert.equal(throttled.response.status, 429);
   assert.equal(throttled.data.retryAfter, 60);
+  await postPipe(previewPath, { ...benchInput, sourceId:blocked.importId }, 429);
   assert.equal((await readFile(meter, 'utf8')).split(',').filter(x => x === 'search').length, 1);
   await unlink(meter);
   previewOwner.child.stdin.end();
