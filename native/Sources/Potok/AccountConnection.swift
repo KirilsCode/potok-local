@@ -248,17 +248,44 @@ struct AccountConnection {
         }
     }
 
-    func delta(_ draft: Preview, rows: [AccountProcess.CSVRow]) async throws -> Delta {
+    private func deltaResponse<T: Decodable>(_ draft: Preview, rows: [AccountProcess.CSVRow],
+                                             missingOnly: Bool) async throws -> T {
         guard draft.source == "csv", draft.dest == "youtube", draft.importPartial == false,
               draft.status == "ready", draft.transfer == nil, let revision = draft.revision,
               let source = rows.first?.importId, source != draft.sourceId,
               rows.enumerated().allSatisfy({ !$0.element.partial && $0.element.importId == source &&
                   $0.element.position == $0.offset + 1 }) else { throw Failure.malformed }
-        let body = try JSONSerialization.data(withJSONObject: [
-            "sourceId": source, "targetId": draft.targetId, "revision": revision
-        ])
-        let plan: Delta = try await request("preview/" + draft.id.uuidString.lowercased() + "/delta",
-                                            post: true, body: body)
+        var input: [String: Any] = ["sourceId": source, "targetId": draft.targetId, "revision": revision]
+        if missingOnly { input["missingOnly"] = true }
+        return try await request("preview/" + draft.id.uuidString.lowercased() + "/delta",
+                                 post: true, body: JSONSerialization.data(withJSONObject: input))
+    }
+
+    private struct MissingDelta: Decodable {
+        struct Item: Decodable { let position: Int; let id: String }
+        struct Row: Decodable { let position: Int; let reason: String }
+        let readOnly: Bool
+        let total, revision: Int
+        let sourceId, targetId: String
+        let missing: [Item]
+        let rows: [Row]
+    }
+
+    func missingPlan(_ draft: Preview, rows: [AccountProcess.CSVRow]) async throws -> [Int: String] {
+        let plan: MissingDelta = try await deltaResponse(draft, rows: rows, missingOnly: true)
+        let ids = plan.missing.map(\.id)
+        guard plan.readOnly, plan.sourceId == rows.first?.importId, plan.targetId == draft.targetId,
+              plan.revision == draft.revision, plan.total == rows.count, plan.rows.count == rows.count,
+              plan.rows.enumerated().allSatisfy({ $0.element.position == $0.offset + 1 }),
+              plan.rows.filter({ $0.reason == "missing" }).map(\.position) == plan.missing.map(\.position),
+              Set(ids).count == ids.count,
+              ids.allSatisfy({ $0.range(of: #"^[a-zA-Z0-9_-]{11}\z"#, options: .regularExpression) != nil })
+        else { throw Failure.malformed }
+        return Dictionary(uniqueKeysWithValues: plan.missing.map { ($0.position, $0.id) })
+    }
+
+    func delta(_ draft: Preview, rows: [AccountProcess.CSVRow]) async throws -> Delta {
+        let plan: Delta = try await deltaResponse(draft, rows: rows, missingOnly: false)
         guard plan.readOnly, plan.total == rows.count, plan.states.count == rows.count else { throw Failure.malformed }
         return plan
     }

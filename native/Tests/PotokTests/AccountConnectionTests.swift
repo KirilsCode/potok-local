@@ -14,6 +14,8 @@ final class AccountConnectionTests: XCTestCase {
             position: $0, title: "Fixture", artist: "", ids: [:], unavailable: false) }
         var calls = 0
         var code = 200
+        var target = "PL_ok"
+        var empty = false
         let api = try AccountConnection(port: 4317, transport: { request in
             calls += 1
             XCTAssertEqual(request.url?.path, "/api/preview/\(id)/delta")
@@ -23,6 +25,15 @@ final class AccountConnectionTests: XCTestCase {
             XCTAssertEqual(body["targetId"] as? String, "PL_ok")
             XCTAssertEqual(body["revision"] as? Int, 3)
             if code != 200 { return (Data(#"{"error":"Rate limited","retryAfter":60}"#.utf8), code) }
+            if body["missingOnly"] as? Bool == true {
+                let reasons = [empty ? "existing" : "missing", "existing", "unknown", "repeated", "skipped"]
+                let states = reasons.enumerated().map { ["position": $0.offset + 1, "reason": $0.element] as [String: Any] }
+                let missing: [[String: Any]] = empty ? [] : [["position": 1, "id": "rightvid033"]]
+                return (try JSONSerialization.data(withJSONObject: [
+                    "readOnly": true, "total": 5, "targetId": target, "revision": 3, "sourceId": "fresh",
+                    "rows": states, "missing": missing
+                ]), 200)
+            }
             return (Data(#"{"readOnly":true,"total":5,"states":["new","existing","unknown","repeated","skipped"]}"#.utf8), 200)
         })
         let plan = try await api.delta(draft, rows: rows)
@@ -49,6 +60,21 @@ final class AccountConnectionTests: XCTestCase {
         do { _ = try await api.delta(draft, rows: Array(rows.dropFirst())); XCTFail() }
         catch AccountConnection.Failure.malformed {}
         XCTAssertEqual(calls, 3)
+        code = 200
+        let confirmed = try await api.missingPlan(draft, rows: rows)
+        XCTAssertEqual(confirmed, [1: "rightvid033"])
+        empty = true
+        let none = try await api.missingPlan(draft, rows: rows)
+        XCTAssertTrue(none.isEmpty)
+        target = "PL_other"
+        do { _ = try await api.missingPlan(draft, rows: rows); XCTFail() }
+        catch AccountConnection.Failure.malformed {}
+        for (status, error) in [(409, AccountConnection.Failure.busy), (403, AccountConnection.Failure.forbidden), (429, AccountConnection.Failure.retryAfter(60))] {
+            code = status
+            do { _ = try await api.missingPlan(draft, rows: rows); XCTFail() }
+            catch let failure as AccountConnection.Failure { XCTAssertEqual(failure, error) }
+        }
+        XCTAssertEqual(calls, 9)
     }
 
     @MainActor

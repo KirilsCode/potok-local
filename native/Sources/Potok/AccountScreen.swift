@@ -761,6 +761,7 @@ private struct CSVImport: View {
 
     @State private var baseline: AccountConnection.Preview?
     @State private var plan: AccountConnection.Delta?
+    @State private var missingIDs: [Int: String]?
     @State private var exporting = false
     @State private var exportFailed = false
     @State private var comparing = false
@@ -772,13 +773,19 @@ private struct CSVImport: View {
         rows = []
     }
 
-    private func compare(_ draft: AccountConnection.Preview, api: AccountConnection) {
+    private func compare(_ draft: AccountConnection.Preview, api: AccountConnection, missingOnly: Bool = false) {
+        guard !comparing else { return }
+        plan = nil
+        missingIDs = nil
         comparing = true
         exportFailed = false
         issue = nil
         Task {
             defer { comparing = false }
-            do { plan = try await api.delta(draft, rows: rows) }
+            do {
+                if missingOnly { missingIDs = try await api.missingPlan(draft, rows: rows) }
+                else { plan = try await api.delta(draft, rows: rows) }
+            }
             catch { issue = error as? AccountConnection.Failure ?? .offline }
         }
     }
@@ -818,7 +825,7 @@ private struct CSVImport: View {
             Text(ru ? "Локальная проверка CSV · UTF-8 до 256 КиБ" : "Local CSV review · UTF-8 up to 256 KiB")
             HStack {
                 TextField(ru ? "Всего в источнике" : "Source track count", text: $count)
-                    .frame(width: 155).onChange(of: count) { _ in rows = []; plan = nil; issue = nil }
+                    .frame(width: 155).onChange(of: count) { _ in rows = []; plan = nil; missingIDs = nil; issue = nil }
                 Button(ru ? "Выбрать файл…" : "Choose file…") {
                     let picker = NSOpenPanel()
                     picker.allowedContentTypes = [.commaSeparatedText]
@@ -827,6 +834,7 @@ private struct CSVImport: View {
                     linkFailed = false
                     link = ""
                     plan = nil
+                    missingIDs = nil
                     issue = nil
                     rows = []
                     Task {
@@ -874,15 +882,31 @@ private struct CSVImport: View {
                             if case .failure = result { exportFailed = true }
                         }
                         if exportFailed { Text(ru ? "Не удалось сохранить сравнение." : "Could not save comparison.") }
-                    } else if !partial {
-                        Button(ru ? "Обновить цель и сравнить" : "Refresh target and compare") {
-                            compare(baseline, api: api)
-                        }.keyboardShortcut(.defaultAction)
+                    }
+                    if !partial {
+                        HStack {
+                            Button(ru ? "Обновить сравнение" : "Refresh comparison") {
+                                compare(baseline, api: api)
+                            }.keyboardShortcut(.defaultAction)
+                            Button(missingIDs == nil ? (ru ? "Показать план" : "Show missing tracks")
+                                                     : (ru ? "Обновить план" : "Refresh plan")) {
+                                compare(baseline, api: api, missingOnly: true)
+                            }
+                        }
+                    }
+                    if let missingIDs {
+                        Text(ru ? "Только план · ничего не добавлено" : "Plan only · nothing added").bold()
+                        Text(ru ? "Подтверждённых отсутствующих треков: \(missingIDs.count) · \(baseline.targetId)"
+                                : "Confirmed missing tracks: \(missingIDs.count) · \(baseline.targetId)")
+                        Text(ru ? "Только ручной выбор. Неясные результаты и прошлые попытки исключены."
+                                : "Manual selections only. Uncertain results and prior attempts are excluded.").font(.caption)
                     }
                     if let issue {
-                        if issue == .busy {
-                            Text(ru ? "409 · Черновик устарел или цель изменилась. Начните проверку заново."
-                                    : "409 · Stale draft or changed target. Start a fresh review.")
+                        if issue == .forbidden || issue == .http(401) || issue == .http(404) {
+                            Text(ru ? "Цель недоступна. Проверьте аккаунт и плейлист." : "Target unavailable. Check the account and playlist.")
+                        } else if issue == .busy {
+                            Text(ru ? "409 · Данные устарели или не проверены. Повторите проверку."
+                                    : "409 · Stale or unverified data. Start a fresh review.")
                         } else { Text(AccountPlaylists.message(issue, ru: ru)) }
                     }
                 } else {
@@ -890,9 +914,10 @@ private struct CSVImport: View {
                                  reverse: reverse, compareCSV: apple || reverse ? nil : beginComparison)
                 }
             }
-            List(rows) { track in
+            List(rows.filter { missingIDs == nil || missingIDs?[$0.position] != nil }) { track in
                 HStack {
                     Text(String(track.position)).monospacedDigit()
+                    if let id = missingIDs?[track.position] { Text(id).monospaced().textSelection(.enabled) }
                     if let plan, plan.states.indices.contains(track.position - 1) {
                         Text(plan.states[track.position - 1].label(ru)).font(.caption.bold())
                     }
