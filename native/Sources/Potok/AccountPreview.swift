@@ -6,6 +6,7 @@ struct AccountPreview: View {
     let api: AccountConnection
     let ru: Bool
     var imported: AccountConnection.LocalSource? = nil
+    var compareCSV: ((AccountConnection.Preview) -> Void)? = nil
     @State private var targets: [AccountConnection.Playlist] = []
     @State private var target = ""
     @State private var searching: Int?
@@ -84,6 +85,12 @@ struct AccountPreview: View {
                         Text(ru ? "Владельцу приложения Personal нужен Premium, аккаунту — права на запись."
                                 : "The Personal app owner needs Premium. Your account needs write access.")
                             .font(.caption)
+                    }
+                    if let compareCSV, draft.importPartial == false, draft.dest == "youtube" {
+                        Button(ru ? "Сравнить с обновлённым CSV…" : "Compare updated CSV…") {
+                            compareCSV(draft)
+                            dismiss()
+                        }.disabled(loading || running || failure != nil)
                     }
                     if imported?.partial != true && draft.selectedIDs != nil {
                         Button(ru ? "Проверить перенос…" : "Check transfer…") { prepare(draft) }

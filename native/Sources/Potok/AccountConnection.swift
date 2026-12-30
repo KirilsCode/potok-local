@@ -166,6 +166,49 @@ struct AccountConnection {
                             "dest": draft.dest, "targetId": draft.targetId], draft.id)
     }
 
+    #if DEBUG || POTOK_PREVIEW
+    struct Delta: Decodable {
+        enum Outcome: String, Decodable, CaseIterable {
+            case existing, new, repeated, unknown, skipped
+
+            func label(_ ru: Bool) -> String {
+                switch self {
+                case .existing: return ru ? "Уже есть" : "Existing"
+                case .new: return ru ? "Новые" : "New"
+                case .repeated: return ru ? "Повторы" : "Duplicates"
+                case .unknown: return ru ? "Проверить" : "Unknown"
+                case .skipped: return ru ? "Пропущено" : "Skipped"
+                }
+            }
+        }
+        let readOnly: Bool
+        let total: Int
+        let states: [Outcome]
+
+        func summary(_ ru: Bool) -> String {
+            Outcome.allCases.map { item in
+                item.label(ru) + " " + String(states.filter { $0 == item }.count)
+            }.joined(separator: " · ")
+        }
+    }
+
+    func delta(_ draft: Preview, rows: [AccountProcess.CSVRow]) async throws -> Delta {
+        guard draft.source == "csv", draft.dest == "youtube", draft.importPartial == false,
+              draft.status == "ready", draft.transfer == nil, let revision = draft.revision,
+              let source = rows.first?.importId, source != draft.sourceId,
+              rows.enumerated().allSatisfy({ !$0.element.partial && $0.element.importId == source &&
+                  $0.element.position == $0.offset + 1 }) else { throw Failure.malformed }
+        let body = try JSONSerialization.data(withJSONObject: [
+            "sourceId": source, "targetId": draft.targetId, "revision": revision
+        ])
+        let plan: Delta = try await request("preview/" + draft.id.uuidString.lowercased() + "/delta",
+                                            post: true, body: body)
+        guard plan.readOnly, plan.total == rows.count, plan.states.count == rows.count else { throw Failure.malformed }
+        return plan
+    }
+
+    #endif
+
     func searchImport(_ draft: Preview, position: Int, query: String) async throws -> (Preview, [String]) {
         struct Results: Decodable { let ids: [String] }
         guard draft.importPartial != nil, draft.status == "ready", let revision = draft.revision,

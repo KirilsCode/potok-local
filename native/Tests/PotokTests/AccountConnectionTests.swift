@@ -4,6 +4,42 @@ import SwiftUI
 
 final class AccountConnectionTests: XCTestCase {
     @MainActor
+    func testCSVDeltaReadOnlyStates() async throws {
+        let id = UUID().uuidString.lowercased()
+        let draft = try JSONDecoder().decode(AccountConnection.Preview.self, from: Data("""
+        {"id":"\(id)","source":"csv","sourceId":"old","dest":"youtube","targetId":"PL_ok",
+         "importPartial":false,"status":"ready","processed":5,"revision":3}
+        """.utf8))
+        let rows = (1...5).map { AccountProcess.CSVRow(importId: "fresh", partial: false, row: $0 + 1,
+            position: $0, title: "Fixture", artist: "", ids: [:], unavailable: false) }
+        var calls = 0
+        var code = 200
+        let api = try AccountConnection(port: 4317, transport: { request in
+            calls += 1
+            XCTAssertEqual(request.url?.path, "/api/preview/\(id)/delta")
+            XCTAssertEqual(request.httpMethod, "POST")
+            let body = try XCTUnwrap(JSONSerialization.jsonObject(with: XCTUnwrap(request.httpBody)) as? [String: Any])
+            XCTAssertEqual(body["sourceId"] as? String, "fresh")
+            XCTAssertEqual(body["targetId"] as? String, "PL_ok")
+            XCTAssertEqual(body["revision"] as? Int, 3)
+            if code != 200 { return (Data(#"{"error":"Rate limited","retryAfter":60}"#.utf8), code) }
+            return (Data(#"{"readOnly":true,"total":5,"states":["new","existing","unknown","repeated","skipped"]}"#.utf8), 200)
+        })
+        let plan = try await api.delta(draft, rows: rows)
+        XCTAssertEqual(plan.states, [.new, .existing, .unknown, .repeated, .skipped])
+        XCTAssertTrue(plan.summary(true).contains("Повторы 1"))
+        XCTAssertTrue(plan.summary(false).contains("Unknown 1"))
+        for (status, error) in [(409, AccountConnection.Failure.busy), (429, AccountConnection.Failure.retryAfter(60))] {
+            code = status
+            do { _ = try await api.delta(draft, rows: rows); XCTFail() }
+            catch let failure as AccountConnection.Failure { XCTAssertEqual(failure, error) }
+        }
+        do { _ = try await api.delta(draft, rows: Array(rows.dropFirst())); XCTFail() }
+        catch AccountConnection.Failure.malformed {}
+        XCTAssertEqual(calls, 3)
+    }
+
+    @MainActor
     func testTransferHelpOpensOnlyDestinationSupport() {
         for ru in [true, false] {
             XCTAssertEqual(TransferHelp(reverse: true, ru: ru).helpURL.absoluteString,

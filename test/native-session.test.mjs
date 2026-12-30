@@ -682,7 +682,10 @@ test('native account owner pipe, private profile, loopback and OAuth boundaries'
     await compare(fresh, 429);
     await unlink(join(root, 'google-limit'));
     await writeFile(meter, '');
-    const plan = await compare(fresh, 200);
+    const { states, ...plan } = await compare(fresh, 200);
+    assert.equal(states.length, updated.length);
+    assert.deepEqual([1,34,598,599,600,633,642].map(i => states[i-1]),
+      ['existing','unknown','skipped','unknown','repeated','new','repeated']);
     assert.deepEqual(plan, { readOnly:true, total:642, existing:597, repeated:33, skipped:1, rows:[
       { position:34, reason:'unknown' }, { position:599, reason:'unknown' },
       ...Array.from({ length:9 }, (_, i) => ({ position:633+i, reason:'new' }))

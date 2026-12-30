@@ -676,6 +676,7 @@ private struct ImportTarget: View {
     let source, id: String
     let partial: Bool
     var reverse = false
+    var compareCSV: ((AccountConnection.Preview) -> Void)? = nil
     @State private var selected: AccountConnection.LocalSource?
 
     var body: some View {
@@ -692,7 +693,7 @@ private struct ImportTarget: View {
                     .disabled(status?.accounts.spotify == nil)
             }
         }
-        .sheet(item: $selected) { input in AccountPreview(api: api, ru: ru, imported: input) }
+        .sheet(item: $selected) { input in AccountPreview(api: api, ru: ru, imported: input, compareCSV: compareCSV) }
     }
 }
 
@@ -707,6 +708,27 @@ private struct CSVImport: View {
     @State private var count = ""
     @State private var rows: [AccountProcess.CSVRow] = []
     @State private var failed = false
+
+    @State private var baseline: AccountConnection.Preview?
+    @State private var plan: AccountConnection.Delta?
+    @State private var comparing = false
+    @State private var issue: AccountConnection.Failure?
+
+    private func beginComparison(_ draft: AccountConnection.Preview) {
+        baseline = draft
+        count = ""
+        rows = []
+    }
+
+    private func compare(_ draft: AccountConnection.Preview, api: AccountConnection) {
+        comparing = true
+        issue = nil
+        Task {
+            defer { comparing = false }
+            do { plan = try await api.delta(draft, rows: rows) }
+            catch { issue = error as? AccountConnection.Failure ?? .offline }
+        }
+    }
 
     var body: some View {
         VStack(alignment: .leading) {
@@ -735,10 +757,15 @@ private struct CSVImport: View {
                 Text(ru ? "Одна полная страница. Доступность треков не проверяется. Для CSV укажите число позиций. Столбцы: title, artist, position, apple_id."
                         : "One complete page only. Track availability is unverified. For CSV, enter the track count. Columns: title, artist, position, apple_id.").font(.caption)
             }
+            if let baseline {
+                Text("YouTube · \(baseline.targetId)").font(.headline)
+                Text(ru ? "Укажите новое число позиций и выберите CSV того же плейлиста. Сравнение только по ID. Ничего не добавляется и не удаляется."
+                        : "Enter the updated count and choose a CSV of the same playlist. ID comparison only. Nothing is added or removed.")
+            }
             Text(ru ? "Локальная проверка CSV · UTF-8 до 256 КиБ" : "Local CSV review · UTF-8 up to 256 KiB")
             HStack {
                 TextField(ru ? "Всего в источнике" : "Source track count", text: $count)
-                    .frame(width: 155).onChange(of: count) { _ in rows = [] }
+                    .frame(width: 155).onChange(of: count) { _ in rows = []; plan = nil; issue = nil }
                 Button(ru ? "Выбрать файл…" : "Choose file…") {
                     let picker = NSOpenPanel()
                     picker.allowedContentTypes = [.commaSeparatedText]
@@ -746,14 +773,16 @@ private struct CSVImport: View {
                     failed = false
                     linkFailed = false
                     link = ""
+                    plan = nil
+                    issue = nil
                     rows = []
                     Task {
                         do { rows = try await panel.importMetadata { try await $0.importCSV(file, expected: Int(count)) } }
                         catch { failed = true }
                     }
                 }
-                .disabled(!count.isEmpty && !(1...10000).contains(Int(count) ?? 0))
-                if panel.busy { ProgressView().controlSize(.small) }
+                .disabled((baseline != nil || !count.isEmpty) && !(1...10000).contains(Int(count) ?? 0))
+                if panel.busy || comparing { ProgressView().controlSize(.small) }
                 Spacer()
                 Button(ru ? "Закрыть" : "Close") { dismiss() }.keyboardShortcut(.cancelAction)
                     .accessibilityIdentifier("csv.close")
@@ -776,18 +805,39 @@ private struct CSVImport: View {
                     Text(ru ? "Только просмотр. Укажите размер источника и проверьте позиции 1…N и данные строк."
                             : "Review only. Enter the source count and check positions 1…N and row data.")
                 }
-                ImportTarget(api: api, status: panel.status, ru: ru, source: "csv", id: id, partial: partial, reverse: reverse)
+                if let baseline {
+                    if let plan {
+                        Text(plan.summary(ru)).font(.callout)
+                    } else if !partial {
+                        Button(ru ? "Обновить цель и сравнить" : "Refresh target and compare") {
+                            compare(baseline, api: api)
+                        }.keyboardShortcut(.defaultAction)
+                    }
+                    if let issue {
+                        if issue == .busy {
+                            Text(ru ? "409 · Черновик устарел или цель изменилась. Начните проверку заново."
+                                    : "409 · Stale draft or changed target. Start a fresh review.")
+                        } else { Text(AccountPlaylists.message(issue, ru: ru)) }
+                    }
+                } else {
+                    ImportTarget(api: api, status: panel.status, ru: ru, source: "csv", id: id, partial: partial,
+                                 reverse: reverse, compareCSV: apple || reverse ? nil : beginComparison)
+                }
             }
             List(rows) { track in
                 HStack {
                     Text(String(track.position)).monospacedDigit()
+                    if let plan, plan.states.indices.contains(track.position - 1) {
+                        Text(plan.states[track.position - 1].label(ru)).font(.caption.bold())
+                    }
                     Text(track.title.isEmpty ? track.ids.values.sorted().joined(separator: " · ") : track.title)
                     Text(track.artist).foregroundStyle(.secondary)
                     if track.unavailable { Text(ru ? "Недоступно" : "Unavailable") }
                 }
             }
         }
-        .padding().frame(width: 520, height: apple ? 490 : 360).disabled(panel.busy)
+        .padding().frame(width: 520, height: apple || baseline != nil ? 490 : 360)
+        .disabled(panel.busy || comparing).interactiveDismissDisabled(comparing || panel.busy)
     }
 }
 #endif

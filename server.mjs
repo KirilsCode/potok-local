@@ -1241,22 +1241,25 @@ async function nativeImportDelta(id, body) {
     previous.get(key).add(draft.review?.choices?.[i]);
   });
   const seen = new Set();
-  const delta = { readOnly:true, total:fresh.total, existing:0, skipped:0, repeated:0, rows:[] };
-  for (const track of fresh.tracks) {
+  const delta = { readOnly:true, total:fresh.total, existing:0, skipped:0, repeated:0, rows:[], states:[] };
+  delta.states = fresh.tracks.map(track => {
     const key = track.ids.spotify;
     const choices = previous.get(key);
     const chosen = choices?.size === 1 ? choices.values().next().value : undefined;
     const known = track.ids.youtube || chosen;
     if (!key || track.unavailable || (chosen && track.ids.youtube && chosen !== track.ids.youtube)) {
-      delta.rows.push({ position:track.position, reason:'unknown' });
-      continue;
+      return 'unknown';
     }
-    if (seen.has(key)) { delta.repeated++; continue; }
+    if (seen.has(key)) return 'repeated';
     seen.add(key);
-    if (chosen === null) delta.skipped++;
-    else if (known && destination.get(known)) delta.existing++;
-    else delta.rows.push({ position:track.position, reason:choices ? 'unknown' : 'new' });
-  }
+    if (chosen === null) return 'skipped';
+    if (known && destination.get(known)) return 'existing';
+    return choices ? 'unknown' : 'new';
+  });
+  delta.states.forEach((reason, i) => {
+    if (reason === 'new' || reason === 'unknown') delta.rows.push({ position:i+1, reason });
+    else delta[reason]++;
+  });
   return delta;
 }
 
