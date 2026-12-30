@@ -142,23 +142,38 @@ enum PreviewEntry {
             guard let view = (window.attachedSheet ?? window).contentView else { return nil }
             return find(view) { (m: SmokeMarker) in m.name == name && !m.visibleRect.isEmpty }
         }
-        func click(_ name: String) async throws {
-            try await waitFor(name) { target(name)?.enabled == true }
-            guard let marker = target(name), let w = marker.window else { throw AccountProcess.Failure.unavailable }
-            let rect = marker.convert(marker.visibleRect, to: nil)
-            func mouse(_ type: NSEvent.EventType) -> NSEvent {
-                NSEvent.mouseEvent(with: type, location: NSPoint(x: rect.midX, y: rect.midY),
-                    modifierFlags: [], timestamp: ProcessInfo.processInfo.systemUptime,
-                    windowNumber: w.windowNumber, context: nil, eventNumber: 1, clickCount: 1, pressure: 1)!
+        // Background probes can span an entire SwiftUI group. Never use their
+        // coordinates for input. Address only a real button in our own window.
+        func press(_ name: String, title: String) async throws {
+            try await waitFor(name) { target(name)?.enabled == true && !panel.busy }
+            guard let w = target(name)?.window, let content = w.contentView else {
+                throw AccountProcess.Failure.unavailable
             }
-            // AppKit controls may consume mouseUp inside their tracking loop.
-            print("Preview GUI target \(name) enabled, key window: \(w.isKeyWindow), frame: \(rect)")
-            let down = mouse(.leftMouseDown)
-            let up = mouse(.leftMouseUp)
-            NSApp.postEvent(up, atStart: true)
-            NSApp.sendEvent(down)
-            try await Task.sleep(for: .milliseconds(150))
-            print("Preview GUI dispatched mouse events: \(name)")
+            if let button = find(content, { (b: NSButton) in (b.title == title || b.accessibilityIdentifier() == "pairing." + name) && !b.visibleRect.isEmpty }) {
+                guard button.isEnabled else { throw AccountProcess.Failure.unavailable }
+                button.performClick(nil)
+                print("Preview GUI NSButton.performClick: \(name)")
+                return
+            }
+            // SwiftUI can expose a virtual accessibility button instead of NSButton.
+            var stack: [NSObject] = [content]
+            var visited = Set<ObjectIdentifier>()
+            while let item = stack.popLast(), visited.count < 1500 {
+                guard visited.insert(ObjectIdentifier(item)).inserted else { continue }
+                if item.responds(to: NSSelectorFromString("accessibilityIdentifier")),
+                   item.value(forKey: "accessibilityIdentifier") as? String == "pairing." + name,
+                   (item as AnyObject).accessibilityPerformPress?() == true {
+                    print("Preview GUI accessibility press: \(name)")
+                    return
+                }
+                if let view = item as? NSView { stack.append(contentsOf: view.subviews) }
+                if item.responds(to: NSSelectorFromString("accessibilityChildren")),
+                   let children = item.value(forKey: "accessibilityChildren") as? [NSObject] {
+                    stack.append(contentsOf: children)
+                }
+            }
+            print("Preview GUI no actionable button: \(name), nodes: \(visited.count), key: \(w.isKeyWindow)")
+            throw AccountProcess.Failure.unavailable
         }
         // Drive the actual sidebar control. SwiftUI owns its selection binding.
         guard let sidebar = find(host, { (table: NSTableView) in table.numberOfRows == 3 }) else {
@@ -172,8 +187,9 @@ enum PreviewEntry {
         sidebar.selectRowIndexes(IndexSet(integer: 0), byExtendingSelection: false)
         try await waitFor("transfer content") { target("heading") == nil && target("chrome") != nil }
         try await Task.sleep(for: .milliseconds(350))
-        try await click("chrome")
+        try await press("chrome", title: "Привязка и импорт…")
         try await waitFor("disabled pairing button") { target("issue")?.enabled == false && !panel.busy }
+        print("Preview GUI verified disabled pairing button")
         let board = NSPasteboard.withUniqueName()
         defer { board.releaseGlobally() }
         let id = "abcdefghijklmnopabcdefghijklmnop"
@@ -183,7 +199,7 @@ enum PreviewEntry {
               board.setString(id + "\n", forType: .string), editor.readSelection(from: board, type: .string)
         else { throw AccountProcess.Failure.protocolError }
         print("Preview GUI pasted synthetic ID with LF via field editor")
-        try await click("issue")
+        try await press("issue", title: "Получить код на 2 минуты")
         try await waitFor("code displayed") { target("issued") != nil && !panel.busy }
         let result = try await panel.chrome(.status)
         guard result.code?.hasPrefix("preview:http://127.0.0.1:") == true, result.linked == nil,

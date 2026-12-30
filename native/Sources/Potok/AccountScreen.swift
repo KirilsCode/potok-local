@@ -262,7 +262,7 @@ struct AccountScreen: View {
                                 chrome = panel.status != nil
                             }
                         }
-                        .keyboardShortcut("o", modifiers: [.command, .shift]).smokeTarget("chrome")
+                        .keyboardShortcut("o", modifiers: [.command, .shift]).accessibilityIdentifier("pairing.chrome").smokeTarget("chrome")
                         .sheet(isPresented: $chrome) { ChromePairing(panel: panel, reverse: reverse, ru: ru) }
                     }
                     Text(ru ? "Нужны привязка расширения и открытая вкладка плейлиста."
@@ -473,7 +473,7 @@ struct ChromeIDEntry: View {
         }
         Button(ru ? "Получить код на 2 минуты" : "Get a two-minute code") {
             if let id { start(id) }
-        }.smokeTarget("issue").disabled(id == nil)
+        }.accessibilityIdentifier("pairing.issue").smokeTarget("issue").disabled(id == nil)
     }
 }
 
