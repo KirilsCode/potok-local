@@ -144,88 +144,63 @@ struct AccountScreen: View {
     @State private var csv = false
     @State private var preview = false
     @State private var verify = false
-    @State private var history = false
     @State private var confirmingReset = false
     @State private var pending: AccountConnection.Service?
     private var ru: Bool { locale.language.languageCode?.identifier == "ru" }
 
+    private enum Page { case transfer, history, accounts }
+    @State private var page: Page? = .transfer
+    @State private var reverse = false
+
     var body: some View {
-        VStack(alignment: .leading, spacing: 16) {
-            HStack {
-                Text(ru ? "Источники" : "Sources").font(.headline)
-                Spacer()
-                if panel.busy { ProgressView().controlSize(.small) }
-                #if POTOK_PREVIEW
-                if panel.status != nil {
-                    Button(ru ? "Сбросить Preview…" : "Reset Preview…", role: .destructive) { confirmingReset = true }
-                        .alert(ru ? "Сбросить Potok Preview?" : "Reset Potok Preview?", isPresented: $confirmingReset) {
-                            Button(ru ? "Удалить данные" : "Delete data", role: .destructive) {
-                                Task { await panel.resetProfile() }
-                            }
-                            Button(ru ? "Отмена" : "Cancel", role: .cancel) {}
-                        } message: {
-                            Text(ru ? "Движок остановится. Удалятся локальные входы, настройки, кеш, привязка расширения, черновики и история Preview. Плейлисты, Chrome, Electron и экспортированные файлы сохранятся."
-                                    : "The engine will stop. Local sign-ins, settings, cache, extension pairing, drafts and Preview history will be deleted. Playlists, Chrome, Electron and exported files stay intact.")
-                        }
-                    Button(ru ? "Остановить" : "Stop engine") { Task { await panel.stop() } }
+        NavigationSplitView {
+            List(selection: $page) {
+                Label(ru ? "Перенос" : "Transfer", systemImage: "arrow.left.arrow.right").tag(Page.transfer)
+                Label(ru ? "История" : "History", systemImage: "clock").tag(Page.history)
+                Label(ru ? "Аккаунты" : "Accounts", systemImage: "person.crop.circle").tag(Page.accounts)
+            }
+            .listStyle(.sidebar)
+            .navigationSplitViewColumnWidth(min: 150, ideal: 180, max: 230)
+        } detail: {
+            VStack(alignment: .leading, spacing: 12) {
+                notice
+                if page == .history, let api = panel.api, panel.account(.youtube) != nil {
+                    Button(ru ? "Сверить по ID…" : "Verify by ID…") { verify = true }
+                        .sheet(isPresented: $verify) { AccountVerification(api: api, ru: ru) }
+                    AccountHistory(panel: panel, api: api, ru: ru)
                 } else {
-                    Button(ru ? "Запустить" : "Start engine") { Task { await panel.perform(.refresh) } }
-                }
-                #endif
-                Button(ru ? "Обновить" : "Refresh") { Task { await panel.perform(.refresh) } }
-                    .keyboardShortcut("r")
-                    .disabled(panel.status == nil && Bundle.main.bundleIdentifier == "app.potok.native.preview")
-            }
-            Button(ru ? "Импорт CSV без входа…" : "Import CSV without signing in…") { csv = true }
-                .sheet(isPresented: $csv) { CSVImport(panel: panel, ru: ru) }
-            if panel.status != nil {
-                Button(ru ? "Расширение Chrome…" : "Chrome extension…") { chrome = true }
-                    .sheet(isPresented: $chrome) { ChromePairing(panel: panel, ru: ru) }
-                row(.spotify, "Spotify · OAuth")
-                SpotifyConfig(panel: panel, ru: ru)
-                row(.youtube, "YouTube")
-                if panel.account(.youtube) == nil { googleSetup }
-                if let api = panel.api, panel.account(.youtube) != nil {
-                    if panel.account(.spotify) != nil {
-                        Button(ru ? "Предпросмотр…" : "Preview…") { preview = true }
-                            .sheet(isPresented: $preview) { AccountPreview(api: api, ru: ru) }
-                    }
-                    HStack {
-                        Button(ru ? "История…" : "History…") { history = true }
-                            .sheet(isPresented: $history) { AccountHistory(panel: panel, api: api, ru: ru) }
-                        Button(ru ? "Сверить по ID…" : "Verify by ID…") { verify = true }
-                            .sheet(isPresented: $verify) { AccountVerification(api: api, ru: ru) }
+                    ScrollView {
+                        VStack(alignment: .leading, spacing: 18) {
+                            switch page ?? .transfer {
+                            case .transfer: transfer
+                            case .accounts: accounts
+                            case .history:
+                                Text(ru ? "Для отчётов и сверки подключите тот же аккаунт YouTube."
+                                        : "Connect the same YouTube account to view reports and verify transfers.")
+                                Button(ru ? "Аккаунты" : "Accounts") { page = .accounts }
+                            }
+                        }.frame(maxWidth: .infinity, alignment: .leading).padding(4)
                     }
                 }
             }
-            #if POTOK_PREVIEW
-            if panel.status == nil {
-                Text(ru ? "Отдельный профиль Preview. Владельцу приложения Spotify Personal нужен Premium."
-                        : "Separate Preview profile. The Spotify Personal app owner needs Premium.")
+            .padding().frame(minWidth: 520, minHeight: 410)
+            .disabled(panel.busy)
+            .toolbar {
+                ToolbarItemGroup(placement: .primaryAction) {
+                    if panel.busy { ProgressView().controlSize(.small) }
+                    if panel.status == nil {
+                        Button(ru ? "Запустить движок" : "Start engine") { Task { await panel.perform(.refresh) } }
+                            .disabled(panel.busy)
+                    } else {
+                        Button(ru ? "Остановить движок" : "Stop engine") { Task { await panel.stop() } }
+                            .disabled(panel.busy)
+                        Button { Task { await panel.perform(.refresh) } } label: {
+                            Label(ru ? "Обновить" : "Refresh", systemImage: "arrow.clockwise")
+                        }.keyboardShortcut("r").disabled(panel.busy)
+                    }
+                }
             }
-            #endif
-            switch panel.notice {
-            case .resetDone: Text(ru ? "Профиль очищен. Нажмите «Запустить»." : "Profile cleared. Choose Start engine.")
-            case .resetBusy: Text(ru ? "Сброс недоступен до завершения операции." : "Finish the active operation before resetting.")
-            case .resetFailed: Text(ru ? "Не удалось подтвердить очистку профиля." : "Could not confirm profile cleanup.")
-            case .invalidGoogle: Text(ru ? "Нужен JSON клиента Google типа Desktop app." : "Select a Google Desktop app client JSON file.")
-            case .googleReady: Text(ru ? "Клиент загружен до остановки движка. Нажмите «Войти в браузере»."
-                                       : "Client loaded until the engine stops. Choose Sign in via browser.")
-            case .browser: Text(ru ? "Завершите вход в браузере и обновите статус." : "Finish in your browser, then refresh.")
-            case .denied: Text(ru ? "Доступ запрещён." : "Access denied.")
-            case .unavailable: Text(ru ? "Движок недоступен. Проверьте Node, профиль и порт 4317." : "Engine unavailable. Check Node, the profile and port 4317.")
-            case .saved: Text(ru ? "Client ID сохранён." : "Client ID saved.")
-            case .conflict: Text(ru ? "Обновите статус и проверьте подключение." : "Refresh status and check the connection.")
-            case .failed: Text(ru ? "Операция не выполнена. Обновите статус." : "Operation failed. Refresh status.")
-            case nil: EmptyView()
-            }
-            Spacer()
         }
-        .padding().frame(minWidth: 530, minHeight: 410)
-        .disabled(panel.busy)
-        #if !POTOK_PREVIEW
-        .task { await panel.perform(.refresh) }
-        #endif
         .onDisappear { Task { await panel.stop() } }
         .alert(ru ? "Отключить аккаунт?" : "Disconnect account?",
                isPresented: Binding(get: { pending != nil }, set: { if !$0 { pending = nil } }),
@@ -238,6 +213,110 @@ struct AccountScreen: View {
             let name = service == .spotify ? "Spotify" : "YouTube"
             Text(ru ? "Удалятся локальный доступ к \(name), все рабочие связки и черновики этого профиля. Плейлисты сохранятся."
                     : "Remove local \(name) access and all non-demo pairs and drafts in this profile. Playlists will remain.")
+        }
+    }
+
+    private var transfer: some View {
+        let ready = panel.account(.spotify) != nil && panel.account(.youtube) != nil
+        return VStack(alignment: .leading, spacing: 16) {
+            Text(ru ? "Новый перенос" : "New transfer").font(.title2.bold())
+            Picker(ru ? "Направление" : "Direction", selection: $reverse) {
+                Text("Spotify → YouTube").tag(false)
+                Text("YouTube Music → Spotify").tag(true)
+            }.pickerStyle(.segmented).labelsHidden()
+            if reverse {
+                Text(ru ? "Spotify Free · Сверка и ручное добавление в Spotify."
+                        : "Spotify Free · Compare tracks and add them manually in Spotify.")
+            } else {
+                Text(panel.account(.youtube) == nil
+                     ? (ru ? "Для сопоставления и переноса подключите YouTube в разделе «Аккаунты»."
+                           : "Connect YouTube in Accounts to match and transfer tracks.")
+                     : (ru ? "YouTube подключён. После сверки подтвердите запись." : "YouTube connected. Confirm writing after review."))
+            }
+            GroupBox {
+                VStack(alignment: .leading, spacing: 14) {
+                    HStack {
+                        Label(ru ? "Файл CSV" : "CSV file", systemImage: "doc.text")
+                        Spacer()
+                        Button(ru ? "Импорт без входа…" : "Import without sign-in…") { csv = true }
+                            .keyboardShortcut("o")
+                            .sheet(isPresented: $csv) { CSVImport(panel: panel, reverse: reverse, ru: ru) }
+                    }
+                    Divider()
+                    HStack {
+                        Label("Chrome · " + (reverse ? "YouTube Music" : "Spotify"), systemImage: "globe")
+                        Spacer()
+                        Button(ru ? "Привязка и импорт…" : "Extension setup and import…") {
+                            Task {
+                                if panel.status == nil { await panel.perform(.refresh) }
+                                chrome = panel.status != nil
+                            }
+                        }
+                        .keyboardShortcut("o", modifiers: [.command, .shift])
+                        .sheet(isPresented: $chrome) { ChromePairing(panel: panel, reverse: reverse, ru: ru) }
+                    }
+                    Text(ru ? "Нужны привязка расширения и открытая вкладка плейлиста."
+                            : "Pair the extension and open the playlist in a tab.").font(.callout).foregroundStyle(.secondary)
+                    Divider()
+                    HStack {
+                        Label(ru ? "Официальные аккаунты" : "Official accounts", systemImage: "person.2")
+                        Spacer()
+                        if ready, let api = panel.api {
+                            Button(ru ? "Выбрать плейлисты…" : "Select playlists…") { preview = true }
+                                .sheet(isPresented: $preview) { AccountPreview(api: api, ru: ru, reverse: reverse) }
+                        } else {
+                            Button(ru ? "Настроить…" : "Set up…") { page = .accounts }
+                        }
+                    }
+                    Text(ru ? "Spotify Personal требует Premium у владельца приложения."
+                            : "Spotify Personal requires Premium for the app owner.").font(.callout).foregroundStyle(.secondary)
+                }.padding(10)
+            }
+        }
+    }
+
+    @ViewBuilder private var accounts: some View {
+        Text(ru ? "Аккаунты и профиль" : "Accounts and profile").font(.title2.bold())
+        if panel.status != nil {
+            row(.spotify, "Spotify · OAuth")
+            SpotifyConfig(panel: panel, ru: ru)
+            Divider()
+            row(.youtube, "YouTube")
+            if panel.account(.youtube) == nil { googleSetup }
+            #if POTOK_PREVIEW
+            Divider()
+            Button(ru ? "Сбросить Preview…" : "Reset Preview…", role: .destructive) { confirmingReset = true }
+                .alert(ru ? "Сбросить Potok Preview?" : "Reset Potok Preview?", isPresented: $confirmingReset) {
+                    Button(ru ? "Удалить данные" : "Delete data", role: .destructive) {
+                        Task { await panel.resetProfile() }
+                    }
+                    Button(ru ? "Отмена" : "Cancel", role: .cancel) {}
+                } message: {
+                    Text(ru ? "Движок остановится. Удалятся локальные входы, настройки, кеш, привязка расширения, черновики и история Preview. Плейлисты, Chrome, Electron и экспортированные файлы сохранятся."
+                            : "The engine will stop. Local sign-ins, settings, cache, extension pairing, drafts and Preview history will be deleted. Playlists, Chrome, Electron and exported files stay intact.")
+                }
+            #endif
+        } else {
+            Text(ru ? "Запустите движок в панели инструментов для входа и управления профилем Preview."
+                    : "Start the engine in the toolbar to sign in and manage the Preview profile.")
+        }
+    }
+
+    @ViewBuilder private var notice: some View {
+        switch panel.notice {
+        case .resetDone: Text(ru ? "Профиль очищен. Нажмите «Запустить движок»." : "Profile cleared. Choose Start engine.")
+        case .resetBusy: Text(ru ? "Сброс недоступен до завершения операции." : "Finish the active operation before resetting.")
+        case .resetFailed: Text(ru ? "Не удалось подтвердить очистку профиля." : "Could not confirm profile cleanup.")
+        case .invalidGoogle: Text(ru ? "Нужен JSON клиента Google типа Desktop app." : "Select a Google Desktop app client JSON file.")
+        case .googleReady: Text(ru ? "Клиент загружен до остановки движка. Нажмите «Войти в браузере»."
+                                   : "Client loaded until the engine stops. Choose Sign in via browser.")
+        case .browser: Text(ru ? "Завершите вход в браузере и обновите статус." : "Finish in your browser, then refresh.")
+        case .denied: Text(ru ? "Доступ запрещён." : "Access denied.")
+        case .unavailable: Text(ru ? "Движок недоступен. Проверьте Node, профиль и порт 4317." : "Engine unavailable. Check Node, the profile and port 4317.")
+        case .saved: Text(ru ? "Client ID сохранён." : "Client ID saved.")
+        case .conflict: Text(ru ? "Обновите статус и проверьте подключение." : "Refresh status and check the connection.")
+        case .failed: Text(ru ? "Операция не выполнена. Обновите статус." : "Operation failed. Refresh status.")
+        case nil: EmptyView()
         }
     }
 
@@ -369,6 +448,7 @@ struct ChromeIDEntry: View {
 
 private struct ChromePairing: View {
     @ObservedObject var panel: AccountPanel
+    let reverse: Bool
     let ru: Bool
     @Environment(\.dismiss) private var dismiss
     @State private var extensionID = ""
@@ -476,11 +556,14 @@ private struct ChromePairing: View {
             } else if let id = link?.linked {
                 Text((ru ? "Связано: " : "Linked: ") + id)
                 if link?.playlist == nil && link?.youtube == nil && link?.comparison == nil {
-                    Button(ru ? "Импорт из активной вкладки Spotify…" : "Import from active Spotify tab…") {
-                        Task { await update(.importRows) }
-                    }
-                    Button(ru ? "Видимые строки YouTube Music…" : "Visible YouTube Music rows…") {
-                        Task { await update(.youtubeRows) }
+                    if reverse {
+                        Button(ru ? "Видимые строки YouTube Music…" : "Visible YouTube Music rows…") {
+                            Task { await update(.youtubeRows) }
+                        }
+                    } else {
+                        Button(ru ? "Импорт из активной вкладки Spotify…" : "Import from active Spotify tab…") {
+                            Task { await update(.importRows) }
+                        }
                     }
                 }
                 if link?.playlist == nil, let source = link?.youtube?.importId ?? link?.csvId {
@@ -561,17 +644,19 @@ private struct ImportTarget: View {
     let ru: Bool
     let source, id: String
     let partial: Bool
+    var reverse = false
     @State private var selected: AccountConnection.LocalSource?
 
     var body: some View {
-        if status?.configured.youtube == false && status?.accounts.youtube == nil {
+        if !reverse && status?.configured.youtube == false && status?.accounts.youtube == nil {
             Text(ru ? "Цель YouTube недоступна. Google OAuth не настроен."
                     : "YouTube target unavailable. Google OAuth is not configured.").font(.caption)
         }
         Menu(ru ? "Сопоставить…" : "Match tracks…") {
-            Button("→ YouTube") { selected = .init(kind: source, id: id, dest: .youtube, partial: partial) }
-                .disabled(status?.accounts.youtube == nil)
-            if source == "csv" {
+            if !reverse {
+                Button("→ YouTube") { selected = .init(kind: source, id: id, dest: .youtube, partial: partial) }
+                    .disabled(status?.accounts.youtube == nil)
+            } else if source == "csv" {
                 Button("→ Spotify (Personal)") { selected = .init(kind: source, id: id, dest: .spotify, partial: partial) }
                     .disabled(status?.accounts.spotify == nil)
             }
@@ -582,6 +667,7 @@ private struct ImportTarget: View {
 
 private struct CSVImport: View {
     @ObservedObject var panel: AccountPanel
+    let reverse: Bool
     let ru: Bool
     @Environment(\.dismiss) private var dismiss
     @State private var count = ""
@@ -615,7 +701,7 @@ private struct CSVImport: View {
             }
             HStack {
                 Text(ru ? "Позиций: \(rows.count)" : "Rows: \(rows.count)")
-                if !rows.isEmpty {
+                if reverse && !rows.isEmpty {
                     ManualSpotifyButton(ru: ru, items: rows.map {
                         .init(id: $0.row - 1, title: $0.title, artist: $0.artist, spotifyID: $0.ids["spotify"],
                               youtubeID: $0.ids["youtube"], unavailable: $0.unavailable)
@@ -628,7 +714,7 @@ private struct CSVImport: View {
                     Text(ru ? "Только просмотр. Укажите размер источника и проверьте позиции 1…N и данные строк."
                             : "Review only. Enter the source count and check positions 1…N and row data.")
                 }
-                ImportTarget(api: api, status: panel.status, ru: ru, source: "csv", id: id, partial: partial)
+                ImportTarget(api: api, status: panel.status, ru: ru, source: "csv", id: id, partial: partial, reverse: reverse)
             }
             List(rows) { track in
                 HStack {

@@ -92,6 +92,27 @@ extension AccountConnectionTests {
     }
 
     @MainActor
+    func testPreviewStartWindowWithoutEngine() async throws {
+        _ = NSApplication.shared
+        let bounds = NSRect(x: 0, y: 0, width: 900, height: 620)
+        for (language, appearance) in [("ru", NSAppearance.Name.aqua), ("en", NSAppearance.Name.darkAqua)] {
+            let host = NSHostingView(rootView: AccountScreen().environment(\.locale, Locale(identifier: language)))
+            let window = NSWindow(contentRect: bounds, styleMask: [.titled, .resizable], backing: .buffered, defer: false)
+            window.appearance = NSAppearance(named: appearance)
+            window.contentView = host
+            window.makeKeyAndOrderFront(nil)
+            defer { window.orderOut(nil) }
+            await Task.yield()
+            host.layoutSubtreeIfNeeded()
+            XCTAssertLessThanOrEqual(host.fittingSize.width, bounds.width)
+            let image = try XCTUnwrap(host.bitmapImageRepForCachingDisplay(in: host.bounds))
+            host.cacheDisplay(in: host.bounds, to: image)
+            XCTAssertGreaterThanOrEqual(image.pixelsWide, Int(bounds.width))
+            XCTAssertFalse(host.hasAmbiguousLayout)
+        }
+    }
+
+    @MainActor
     func testChromeIDFieldPaste() async throws {
         _ = NSApplication.shared
         var value = ""

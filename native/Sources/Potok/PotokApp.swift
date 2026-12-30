@@ -64,7 +64,8 @@ enum PreviewEntry {
 private struct PreviewApp: App {
     var body: some Scene {
         Window("Potok Preview", id: "accounts") { AccountScreen() }
-            .defaultSize(width: 620, height: 540)
+            .defaultSize(width: 900, height: 620)
+            .commands { SidebarCommands() }
     }
 }
 #else

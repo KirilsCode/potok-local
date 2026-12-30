@@ -111,7 +111,6 @@ struct AccountHistory: View {
     let panel: AccountPanel
     let api: AccountConnection
     let ru: Bool
-    @Environment(\.dismiss) private var dismiss
     @State private var history: AccountProcess.History?
     @State private var selected: AccountProcess.History.Entry?
     @State private var failed = false
@@ -150,14 +149,13 @@ struct AccountHistory: View {
                                     : "Added \(added) · Existing \(entry.already) · Skipped \(entry.skipped) · Unverified \(entry.unverified) · Not sent \(entry.notSent)")
                                 .font(.caption)
                         }.padding(.vertical, 4)
-                    }.frame(height: 280)
+                    }.frame(minHeight: 180)
                 }
             } else if failed {
                 Text(ru ? "История недоступна. Дождитесь завершения операции и повторите." : "History unavailable. Wait for the operation to finish and retry.")
             } else { ProgressView() }
-            Button(ru ? "Закрыть" : "Close") { dismiss() }.keyboardShortcut(.cancelAction)
         }
-        .padding().frame(width: 540)
+        .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
         .task {
             do { history = try await panel.history() }
             catch { failed = true }

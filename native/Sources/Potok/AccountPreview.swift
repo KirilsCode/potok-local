@@ -17,7 +17,7 @@ struct AccountPreview: View {
     @State private var youtube: [AccountConnection.Playlist] = []
     @State private var sp = ""
     @State private var yt = ""
-    @State private var reverse = false
+    @State var reverse = false
     @State private var loading = true
     @State private var draft: AccountConnection.Preview?
     @State private var failure: AccountConnection.Failure?
