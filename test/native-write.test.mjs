@@ -481,11 +481,12 @@ test('single sync append requires a live reservation and never replays a lost ac
 
 test('short sync queue stops on drift, throttling or a lost second reply without replay', async t => {
   const ids = ['rightvid001','rightvid002','rightvid003'];
-  for (const mode of ['ok','lost','changed','limit','revision']) {
+  for (const mode of ['ok','lost','changed','limit','revision','over-limit']) {
     const dir = mkdtempSync(join(tmpdir(), 'sync-queue-'));
     t.after(() => rmSync(dir, { recursive:true, force:true }));
     const plan = { parentId:randomUUID(), parentSourceId:randomUUID(), sourceId:randomUUID(),
       account:'owner', targetId:'PL_ok', revision:3, missing:ids.map((id,i) => ({ position:2*i+1, id })) };
+    if (mode === 'over-limit') plan.missing.push({ position:7, id:'rightvid004' });
     const journal = writeCheckpoints(dir, true);
     const run = journal.reserveSync(plan, () => plan);
     const sent = [], visible = [];
@@ -526,7 +527,7 @@ test('short sync queue stops on drift, throttling or a lost second reply without
         assert.throws(() => reopened.syncStatus(run, { ...plan, ...patch }));
       assert.throws(() => reopened.syncStatus(randomUUID(), plan));
     }
-    assert.deepEqual(sent, ids.slice(0, mode === 'ok' ? 3 : mode === 'lost' ? 2 : 1));
+    assert.deepEqual(sent, ids.slice(0, mode === 'ok' ? 3 : mode === 'lost' ? 2 : mode === 'over-limit' ? 0 : 1));
     assert.deepEqual(journal.readSync().batches, sent.map((id,i) => ({ id,
       state:mode === 'revision' ? 'intent' : mode === 'lost' && i === 1 ? 'uncertain' : 'accepted' })));
   }

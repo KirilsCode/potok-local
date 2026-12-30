@@ -1286,11 +1286,37 @@ async function searchImportedPreview(id, { position, revision, query }) {
 // its decisions here, without installing a new draft or carrying over consent.
 let comparingImports = false;
 let syncReservation; // Private owner pipe, never persisted or accepted by /apply.
+let pendingSync;
+function syncReadback(id, input) {
+  const account = nativeGrant('youtube').current().userId;
+  const saved = writes.readSync();
+  reject(!saved || saved.plan.account !== account, 'Sync unavailable', 403);
+  const { parentId, sourceId, targetId, revision, missing } = saved.plan;
+  reject(parentId !== id || !isDeepStrictEqual(input, { run:saved.run, sourceId, targetId, revision,
+    missingOnly:true, missing }), 'Stale sync status', 409);
+  return writes.syncStatus(saved.run, saved.plan);
+}
+
 async function nativeImportDelta(id, body) {
   reject(comparingImports, 'Comparison in progress', 409);
   comparingImports = true;
   try {
     const { syncAction, ...input } = body;
+    if (syncAction === 'status') return syncReadback(id, input);
+    if (syncAction === 'apply') {
+      const pending = pendingSync;
+      reject(!pending || pending.id !== id || pending.confirmation !== input.confirmation, 'Refresh sync', 409);
+      pendingSync = undefined;
+      const { confirmation, confirmed, ...reference } = input;
+      reject(confirmed !== true || !isDeepStrictEqual(reference, pending.reference), 'Refresh sync', 409);
+      try {
+        await native.applySync(writes, reference.run, pending.current, nativeGrant, pending.targetIDs);
+      } catch (error) {
+        if (error.retryAfter) retryAt = Date.now() + error.retryAfter * 1000;
+        throw error;
+      }
+      return syncReadback(id, reference);
+    }
     const item = syncReservation;
     if (syncAction === 'cancel' || syncAction === 'confirm' || syncAction === 'reserve') {
       reject(!item || item.id !== id || item.confirmation !== input.confirmation, 'Refresh plan', 409);
@@ -1307,20 +1333,32 @@ async function nativeImportDelta(id, body) {
           targetId:job.draft.targetId, account:snapshot.account, revision:job.draft.review?.sequence ?? 0,
           missing:snapshot.plan.missing
         });
+        reject(current.plan.missing.length > 3, 'Sync limit exceeded', 409);
+        const live = () => {
+          checkPreviewLimit();
+          reject(preview !== item.job || preview.profile !== native.profile || preview.transfer ||
+            preview.draft.status !== 'ready' || preview.draft.expiresAt <= Date.now() || item.expires <= Date.now() ||
+            native.imported('csv')?.importId !== current.plan.sourceId ||
+            preview.to.current().userId !== current.account, 'Stale sync', 409);
+          return binding(preview, current);
+        };
+        native.assertMutable();
         try {
-          const run = writes.reserveSync(binding(item.job, item.snapshot), () => {
-            native.assertMutable();
-            reject(preview !== item.job || native.imported('csv')?.importId !== current.plan.sourceId ||
-              preview.to.current().userId !== current.account, 'Stale sync', 409);
-            return binding(preview, current);
-          });
-          return { readOnly:true, reserved:true, run };
+          const run = writes.reserveSync(binding(item.job, item.snapshot), live);
+          const confirmation = randomUUID();
+          pendingSync = { id, confirmation, current:live, targetIDs:current.targetIDs,
+            reference:{ ...item.input, run, missing:current.plan.missing } };
+          setTimeout(() => {
+            if (pendingSync?.confirmation === confirmation) pendingSync = undefined;
+          }, Math.max(0, item.expires - Date.now())).unref();
+          return { readOnly:true, reserved:true, run, confirmation, expires:item.expires };
         } catch { throw new AppError('Cannot reserve sync', 409); }
       }
       return { readOnly:true, checked:true, missing:current.plan.missing };
     }
     syncReservation = undefined;
     reject(syncAction !== undefined && (syncAction !== 'prepare' || input.missingOnly !== true), 'Invalid plan');
+    if (syncAction) pendingSync = undefined;
     const snapshot = await compareImports(id, input);
     if (input.missingOnly !== true) return snapshot;
     const { plan } = snapshot;

@@ -38,6 +38,16 @@ test('native account owner pipe, private profile, loopback and OAuth boundaries'
     let active = 0;
     globalThis.fetch = async (url, options) => {
       const path = new URL(url);
+      if (bench && existsSync('sync-test') && options.method === 'POST' &&
+          path.origin + path.pathname === 'https://www.googleapis.com/youtube/v3/playlistItems') {
+        const { playlistId, resourceId } = JSON.parse(options.body).snippet;
+        const log = JSON.parse(readFileSync('PotokNativeAccounts-v1/sync.json'));
+        const id = resourceId.videoId;
+        if (playlistId !== 'PL_ok' || id !== 'rightvid033' || log.batches[0]?.id !== id ||
+            log.batches[0].state !== 'intent') throw Error('Bad sync intent');
+        appendFileSync('sync-sent', id);
+        return Response.json({}, { status:429, headers:{ 'Retry-After':'60' } });
+      }
       if (bench && options.method && options.method !== 'GET') writeFileSync('unexpected-write', options.method);
       if (path.origin === 'https://music.apple.com' && path.search === '?l=ru' && options.redirect === 'error') {
         const id = path.pathname.split('/').at(-1);
@@ -925,6 +935,13 @@ test('native account owner pipe, private profile, loopback and OAuth boundaries'
     assert.equal(savedSync.plan.sourceId, fresh.importId);
     assert.deepEqual(savedSync.plan.missing, missing.missing);
     assert.deepEqual(savedSync.batches, []);
+    const reference = { run:reserved.run, sourceId:fresh.importId, targetId:'PL_ok', revision:4,
+      missingOnly:true, missing:missing.missing };
+    const status = { ...reference, syncAction:'status' };
+    const apply = { ...reference, syncAction:'apply', confirmation:reserved.confirmation, confirmed:true };
+    assert.deepEqual((await postPipe(deltaPath, status, 200)).rows, [{ position:34, status:'notSent' }]);
+    await postPipe(deltaPath, { ...status, revision:5 }, 409);
+    await postPipe(deltaPath, { ...apply, confirmation:consent.confirmation }, 409);
     await prepareMissing(fresh, 409, consent);
     assert.deepEqual((await prepareMissing(fresh, 200)).missing, []);
     await assert.rejects(stat(join(root, 'unexpected-write')), { code:'ENOENT' });
@@ -932,6 +949,17 @@ test('native account owner pipe, private profile, loopback and OAuth boundaries'
     await unlink(meter);
     assert.equal(await readFile(join(root, 'accepted'), 'utf8'), existing);
     await postPipe(previewPath + '/' + draftId + '/apply', { targetId:'PL_ok', revision:4, confirmed:true }, 409);
+    await writeFile(join(root, 'sync-test'), '');
+    await postPipe(deltaPath, apply, 429);
+    await postPipe(deltaPath, apply, 409);
+    assert.deepEqual((await postPipe(deltaPath, status, 200)).rows, [{ position:34, status:'uncertain' }]);
+    await unlink(join(root, 'sync-test'));
+    previewOwner.child.stdin.end();
+    await previewOwner.closed;
+    await openPipe('bench');
+    await postPipe(deltaPath, apply, 409);
+    assert.deepEqual((await postPipe(deltaPath, status, 200)).rows, [{ position:34, status:'uncertain' }]);
+    assert.equal(await readFile(join(root, 'sync-sent'), 'utf8'), 'rightvid033');
     await writeFile(join(root, 'accepted'), '[]');
   }
   const [blocked] = await pipeCommand(csv('title,artist\nCut999,Artist999\nCut001,Artist001', 2), 200);
