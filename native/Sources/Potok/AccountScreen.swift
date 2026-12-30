@@ -239,6 +239,7 @@ struct AccountScreen: View {
                         Label(ru ? "Файл CSV" : "CSV file", systemImage: "doc.text")
                         Spacer()
                         Button(ru ? "Импорт без входа…" : "Import without sign-in…") { csv = true }
+                            .accessibilityIdentifier("transfer.csv")
                             .keyboardShortcut("o")
                             .sheet(isPresented: $csv) { CSVImport(panel: panel, reverse: reverse, ru: ru) }
                     }
@@ -695,6 +696,7 @@ private struct CSVImport: View {
                 if panel.busy { ProgressView().controlSize(.small) }
                 Spacer()
                 Button(ru ? "Закрыть" : "Close") { dismiss() }.keyboardShortcut(.cancelAction)
+                    .accessibilityIdentifier("csv.close")
             }
             if failed {
                 Text(ru ? "Проверьте файл, заголовки CSV и запуск движка." : "Check the file, CSV headers and engine startup.")

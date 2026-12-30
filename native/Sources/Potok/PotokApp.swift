@@ -98,21 +98,26 @@ enum PreviewEntry {
         if let png = image.representation(using: .png, properties: [:]), ProcessInfo.processInfo.environment["POTOK_UI_CAPTURE"] == "1" {
             try png.write(to: URL(fileURLWithPath: "preview-\(language).png"), options: .withoutOverwriting)
         }
-        let title = language == "ru" ? "Импорт без входа…" : "Import without sign-in…"
-        try await waitFor("CSV button") {
-            guard let button = find(host, { (b: NSButton) in b.title == title && b.isEnabled }) else { return false }
-            button.performClick(nil)
-            return true
+        // A SwiftUI Button may be a virtual accessibility element, not an NSButton.
+        func press(_ item: NSObject, _ id: String, depth: Int = 0) -> Bool {
+            guard depth < 32 else { return false }
+            if item.responds(to: NSSelectorFromString("accessibilityIdentifier")),
+               item.value(forKey: "accessibilityIdentifier") as? String == id,
+               (item as AnyObject).accessibilityPerformPress?() == true { return true }
+            guard item.responds(to: NSSelectorFromString("accessibilityChildren")),
+                  let children = item.value(forKey: "accessibilityChildren") as? [NSObject] else { return false }
+            return children.contains { press($0, id, depth: depth + 1) }
         }
+        try await waitFor("CSV button") { press(host, "transfer.csv") }
         try await waitFor("CSV sheet and count focus") {
             guard let sheet = window.attachedSheet, let content = sheet.contentView,
                   let field = find(content, { (f: NSTextField) in f.isEditable }) else { return false }
             return sheet.makeFirstResponder(field) && field.currentEditor() != nil
         }
-        guard let sheet = window.attachedSheet, let content = sheet.contentView,
-              let close = find(content, { (b: NSButton) in b.title == (language == "ru" ? "Закрыть" : "Close") })
-        else { throw AccountProcess.Failure.protocolError }
-        close.performClick(nil)
+        try await waitFor("Close button") {
+            guard let content = window.attachedSheet?.contentView else { return false }
+            return press(content, "csv.close")
+        }
         try await waitFor("dismissal") { window.attachedSheet == nil }
         print("Preview window CSV button, sheet, keyboard focus and close passed (\(language))")
     }
