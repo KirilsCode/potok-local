@@ -135,7 +135,7 @@ test('native account owner pipe, private profile, loopback and OAuth boundaries'
             }
             return page([{ id: existsSync('other-channel') ? 'foreign' : 'synthetic', snippet: { title: 'Owner' } }]);
           case '/youtube/v3/playlists': return existsSync('revoked') ? page([]) : page(['PL_ok', 'PL_limit', 'PL_short'].map(id =>
-            ({ id, snippet: { title: id }, contentDetails: { itemCount: id === 'PL_short' ? 2 : accepted().length } })));
+            ({ id, snippet: { title: id }, contentDetails: { itemCount: id === 'PL_short' ? 2 : existsSync('stale-count') ? 0 : accepted().length } })));
           case '/youtube/v3/playlistItems':
             if (path.searchParams.get('playlistId') === 'PL_ok')
               return page(accepted().map(videoId => ({ contentDetails: { videoId }, snippet: { title:'Fixture' } })));
@@ -651,6 +651,47 @@ test('native account owner pipe, private profile, loopback and OAuth boundaries'
     await postPipe(review, { revision:0, position:1, candidateId:'rightvid000' }, 200);
     await postPipe(review, { revision:1, position:599, candidateId:null }, 200);
     assert.deepEqual((await poll(draftId)).data.review.choices, { 0:'rightvid000', 598:null });
+    if (pass !== 'expired') continue;
+    // Pin two user choices, one still in the destination and one now missing.
+    await postPipe(review, { revision:2, position:33, candidateId:'rightvid032' }, 200);
+    await postPipe(review, { revision:3, position:34, candidateId:'rightvid033' }, 200);
+    const updated = keys.filter(key => key !== '100').concat(Array.from({ length:10 }, (_, i) => String(600+i)), '601');
+    const changedCSV = 'position,title,artist,spotify_id,youtube_id,unavailable\n' + updated.map((key, i) =>
+      [i+1, 'Cut' + key + '!', 'Artist' + key, key.padStart(22, 'X'),
+        Number(key) < 598 && !['032','033'].includes(key) || key === '600' ? 'rightvid' + key : '',
+        Number(key === '599')].join(',')).join('\n');
+    const deltaPath = previewPath + '/' + draftId + '/delta';
+    const compare = (snapshot, code, patch = {}) => postPipe(deltaPath, {
+      sourceId:snapshot.importId, targetId:'PL_ok', revision:4, ...patch
+    }, code);
+    const [partial] = await pipeCommand(csv(changedCSV, 643), 200);
+    await compare(partial, 409);
+    const [fresh] = await pipeCommand(csv(changedCSV, 642), 200);
+    await compare(partial, 409);
+    await compare(fresh, 409, { revision:3 });
+    await compare(fresh, 409, { targetId:'PL_other' });
+    await writeFile(join(root, 'other-channel'), '');
+    await compare(fresh, 403);
+    await unlink(join(root, 'other-channel'));
+    const existing = JSON.stringify([...new Set(keys.filter(key => key !== '033').concat('600'))].map(key => 'rightvid' + key));
+    await writeFile(join(root, 'accepted'), existing);
+    await writeFile(join(root, 'stale-count'), '');
+    await compare(fresh, 409);
+    await unlink(join(root, 'stale-count'));
+    await writeFile(join(root, 'google-limit'), 'rateLimitExceeded');
+    await compare(fresh, 429);
+    await unlink(join(root, 'google-limit'));
+    await writeFile(meter, '');
+    const plan = await compare(fresh, 200);
+    assert.deepEqual(plan, { readOnly:true, total:642, existing:597, repeated:33, skipped:1, rows:[
+      { position:34, reason:'unknown' }, { position:599, reason:'unknown' },
+      ...Array.from({ length:9 }, (_, i) => ({ position:633+i, reason:'new' }))
+    ] });
+    assert.equal((await readFile(meter, 'utf8')).includes('search'), false);
+    await unlink(meter);
+    assert.equal(await readFile(join(root, 'accepted'), 'utf8'), existing);
+    await postPipe(previewPath + '/' + draftId + '/apply', { targetId:'PL_ok', revision:4, confirmed:true }, 409);
+    await writeFile(join(root, 'accepted'), '[]');
   }
   const [blocked] = await pipeCommand(csv('title,artist\nCut999,Artist999\nCut001,Artist001', 2), 200);
   await writeFile(meter, '');

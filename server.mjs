@@ -1201,6 +1201,65 @@ async function searchImportedPreview(id, { position, revision, query }) {
   }
 }
 
+// A replacement CSV invalidates the old draft for all mutations. Only compare
+// its decisions here, without installing a new draft or carrying over consent.
+async function nativeImportDelta(id, body) {
+  const job = preview;
+  const draft = job?.draft;
+  const fresh = native.imported('csv');
+  reject(!draft || draft.id !== id || draft.source !== 'csv' || draft.dest !== 'youtube' ||
+    job.imported.name !== 'CSV' || fresh?.name !== 'CSV' || fresh === job.imported ||
+    fresh.importId !== body.sourceId || draft.targetId !== body.targetId ||
+    Object.keys(body).length !== 3, 'Refresh CSV comparison', 409);
+  reject(fresh.partial || job.imported.partial, 'Complete CSV snapshots required', 409);
+  const check = () => {
+    native.assertMutable();
+    job.to.current();
+    reject(preview !== job || native.imported('csv') !== fresh || draft.status !== 'ready' ||
+      job.transfer || draft.expiresAt <= Date.now() || body.revision !== (draft.review?.sequence ?? 0),
+      'Stale comparison', 409);
+  };
+  check();
+  checkPreviewLimit();
+  let tracks;
+  try {
+    const { target } = await checkSelection({ ...job, check });
+    reject(!Number.isSafeInteger(target.count), 'Unknown target size', 409);
+    tracks = await readPlaylist(job.to.official, target, undefined, undefined, true);
+    check();
+  } catch (error) {
+    if (error.retryAfter) retryAt = Date.now() + error.retryAfter * 1000;
+    throw error;
+  }
+  reject(tracks.some(track => !track.id || track.unavailable), 'Incomplete target', 409);
+  const destination = indexDestination(tracks);
+  const previous = new Map();
+  draft.rows.forEach(({ track }, i) => {
+    const key = track.ids.spotify;
+    if (!key) return;
+    if (!previous.has(key)) previous.set(key, new Set());
+    previous.get(key).add(draft.review?.choices?.[i]);
+  });
+  const seen = new Set();
+  const delta = { readOnly:true, total:fresh.total, existing:0, skipped:0, repeated:0, rows:[] };
+  for (const track of fresh.tracks) {
+    const key = track.ids.spotify;
+    const choices = previous.get(key);
+    const chosen = choices?.size === 1 ? choices.values().next().value : undefined;
+    const known = track.ids.youtube || chosen;
+    if (!key || track.unavailable || (chosen && track.ids.youtube && chosen !== track.ids.youtube)) {
+      delta.rows.push({ position:track.position, reason:'unknown' });
+      continue;
+    }
+    if (seen.has(key)) { delta.repeated++; continue; }
+    seen.add(key);
+    if (chosen === null) delta.skipped++;
+    else if (known && destination.get(known)) delta.existing++;
+    else delta.rows.push({ position:track.position, reason:choices ? 'unknown' : 'new' });
+  }
+  return delta;
+}
+
 async function prepareNativePreview(job) {
   const { draft, from, to, check } = job;
   const { source, target } = await checkSelection(job);
@@ -1505,6 +1564,7 @@ const server = createServer(async (request, response) => {
       if (native && path.endsWith('/stop')) return json(native.stop(preview, path.split('/')[3], body), 202);
       native?.assertMutable();
       if (native && path === '/api/preview') return json(startNativePreview(body), 202);
+      if (native && path.endsWith('/delta')) return json(await nativeImportDelta(path.split('/')[3], body));
       if (native && path.endsWith('/search')) return json(await searchImportedPreview(path.split('/')[3], body));
       if (native && path.endsWith('/apply')) return json(submitNativePreview(path.split('/')[3], body), 202);
       if (native && path.endsWith('/verify')) {
