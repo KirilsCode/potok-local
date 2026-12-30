@@ -564,3 +564,47 @@ test('sync rollover requires fully accepted, visible IDs and preserves old statu
     assert.equal(open().syncStatus(run, first).rows[0].status, state);
   }
 });
+
+test('bound sync stop prevents the next intent but drains an outstanding request', async t => {
+  for (const mode of ['before', 'between', 'in-flight', 'lost']) {
+    const dir = mkdtempSync(join(tmpdir(), 'sync-stop-'));
+    t.after(() => rmSync(dir, { recursive:true, force:true }));
+    const journal = writeCheckpoints(dir, true);
+    const plan = { parentId:randomUUID(), parentSourceId:randomUUID(), sourceId:randomUUID(),
+      account:'owner', targetId:'PL_ok', revision:3, missing:[1,2,3].map(position =>
+        ({ position, id:'rightvid00' + position })) };
+    const run = journal.reserveSync(plan, () => plan);
+    const stop = () => journal.stopSync(run, plan);
+    assert.throws(() => journal.stopSync(randomUUID(), plan));
+    assert.throws(() => journal.stopSync(run, { ...plan, account:'foreign' }));
+    if (mode === 'before') stop();
+    const sent = [];
+    const grant = () => ({
+      current:() => ({ userId:'owner', grantedScope:'https://www.googleapis.com/auth/youtube.force-ssl' }),
+      playlists:async () => {
+        if (mode === 'between' && sent.length) stop();
+        return [{ id:plan.targetId, count:sent.length }];
+      },
+      official:{
+        tracks:async () => sent.map(id => ({ id })),
+        async add(target, [id], added, _, context) {
+          context.beforeWrite(id);
+          sent.push(id);
+          if (mode !== 'between') stop();
+          if (mode === 'lost') throw Error('lost');
+          added(id);
+        }
+      }
+    });
+    const apply = store => appendSyncQueue(store, dir, run, () => plan, grant);
+    await assert.rejects(apply(journal), mode === 'lost' ? /lost/ : /Inactive sync/);
+    assert.throws(stop);
+    await assert.rejects(apply(journal));
+    const restarted = writeCheckpoints(dir, true);
+    assert.throws(() => restarted.stopSync(run, plan));
+    await assert.rejects(apply(restarted));
+    assert.deepEqual(sent, mode === 'before' ? [] : ['rightvid001']);
+    assert.deepEqual(restarted.syncStatus(run, plan).rows.map(row => row.status),
+      [mode === 'before' ? 'notSent' : mode === 'lost' ? 'uncertain' : 'accepted', 'notSent', 'notSent']);
+  }
+});
