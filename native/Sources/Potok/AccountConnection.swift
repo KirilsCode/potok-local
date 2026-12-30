@@ -586,7 +586,7 @@ extension AccountConnection {
         private struct Ticket: Decodable {
             let reserved: Bool, run: String, confirmation: String, expires: Double
         }
-        private struct Receipt: Decodable {
+        struct Receipt: Decodable {
             struct Row: Decodable { let position: Int, status: Outcome }
             let targetId: String, revision: Int, rows: [Row]
         }

@@ -959,6 +959,8 @@ test('native account owner pipe, private profile, loopback and OAuth boundaries'
     await openPipe('bench');
     await postPipe(deltaPath, apply, 409);
     assert.deepEqual((await postPipe(deltaPath, status, 200)).rows, [{ position:34, status:'uncertain' }]);
+    assert.deepEqual((await pipeCommand('history', 200)).sync,
+      { targetId:'PL_ok', revision:4, rows:[{ position:34, status:'uncertain' }] });
     assert.equal(await readFile(join(root, 'sync-sent'), 'utf8'), 'rightvid033');
     await writeFile(join(root, 'accepted'), '[]');
   }

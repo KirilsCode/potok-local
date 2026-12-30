@@ -930,6 +930,16 @@ private struct CSVImport: View {
     }
 }
 
+extension AccountConnection.CSVSync.Outcome {
+    func label(_ ru: Bool) -> String {
+        switch self {
+        case .accepted: return ru ? "Принято" : "Accepted"
+        case .uncertain: return ru ? "Результат неизвестен" : "Uncertain"
+        case .notSent: return ru ? "Не отправлено" : "Not sent"
+        }
+    }
+}
+
 @MainActor
 private struct CSVSyncControls: View {
     let api: AccountConnection
@@ -958,14 +968,6 @@ private struct CSVSyncControls: View {
         }
     }
 
-    private func label(_ outcome: AccountConnection.CSVSync.Outcome) -> String {
-        switch outcome {
-        case .accepted: return ru ? "Принято" : "Accepted"
-        case .uncertain: return ru ? "Результат неизвестен" : "Uncertain"
-        case .notSent: return ru ? "Не отправлено" : "Not sent"
-        }
-    }
-
     private func details(_ name: String) -> some View {
         VStack(alignment: .leading, spacing: 12) {
             Text("YouTube · \(name)").font(.headline)
@@ -975,7 +977,7 @@ private struct CSVSyncControls: View {
                 VStack(alignment: .leading) {
                     Text("#\(position) · \(rows[position - 1].title)").lineLimit(2)
                     Text(ids[position] ?? "").monospaced()
-                    if let outcome = sync.outcomes[position] { Text(label(outcome)).bold() }
+                    if let outcome = sync.outcomes[position] { Text(outcome.label(ru)).bold() }
                 }.accessibilityElement(children: .combine)
             }
             if sync.busy {

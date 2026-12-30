@@ -156,7 +156,17 @@ struct AccountHistory: View {
                 if history.incomplete {
                     Text(ru ? "Некоторые журналы не удалось прочитать." : "Some journals could not be read.")
                 }
-                if history.entries.isEmpty {
+                if let sync = history.sync {
+                    GroupBox(ru ? "Синхронизация CSV → YouTube" : "CSV → YouTube sync") {
+                        VStack(alignment: .leading) {
+                            Text(sync.targetId).textSelection(.enabled)
+                            ForEach(sync.rows, id: \.position) { row in
+                                Text("#\(row.position) · " + row.status.label(ru))
+                            }
+                        }.frame(maxWidth: .infinity, alignment: .leading)
+                    }
+                }
+                if history.entries.isEmpty && history.sync == nil {
                     Text(ru ? "Нет доступных переносов." : "No available transfers.")
                 } else {
                     List(history.entries) { entry in

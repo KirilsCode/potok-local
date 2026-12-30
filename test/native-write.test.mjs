@@ -518,6 +518,9 @@ test('short sync queue stops on drift, throttling or a lost second reply without
     await assert.rejects(apply(writeCheckpoints(dir, true)));
     if (mode === 'lost' || mode === 'revision') {
       const reopened = writeCheckpoints(dir, true);
+      const history = account => nativeHistory(reopened, dir, () => ({ current:() => ({ userId:account }) }));
+      assert.deepEqual(history('owner').sync, reopened.syncStatus(run, plan));
+      assert.equal(history('other').sync, undefined);
       assert.deepEqual(reopened.syncStatus(run, plan), { targetId:'PL_ok', revision:3, rows:[
         { position:1, status:mode === 'lost' ? 'accepted' : 'uncertain' },
         { position:3, status:mode === 'lost' ? 'uncertain' : 'notSent' },

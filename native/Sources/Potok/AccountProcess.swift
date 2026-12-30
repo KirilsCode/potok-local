@@ -224,6 +224,7 @@ final class AccountProcess {
             let added: Int?
             let already, skipped, unverified, notSent: Int
         }
+        let sync: AccountConnection.CSVSync.Receipt?
         let entries: [Entry]
         let incomplete: Bool
     }
