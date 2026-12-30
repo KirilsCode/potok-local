@@ -1,7 +1,6 @@
 import { isDeepStrictEqual } from 'node:util';
 import { draftSchema, upgradeDrafts, validateReview } from './lib/draft-review.mjs';
 import { manualSearch, priorSearches, fillBatch, supportsBatch } from './lib/spotify-search.mjs';
-import { priorNativeAttempts } from './lib/native-write.mjs';
 import { writeCheckpoints } from './lib/write-checkpoint.mjs';
 import { checkpoints } from './lib/checkpoints.mjs';
 import { writingProgress, matchingProgress, timedSearch, resolvePosition, searchQueue, checkStop } from './lib/recovery.mjs';
@@ -1325,7 +1324,7 @@ async function compareImports(id, body) {
   reject(tracks.some(track => !track.id || track.unavailable), 'Incomplete target', 409);
   const destination = indexDestination(tracks);
   const account = job.to.current().userId;
-  const excluded = planning && priorNativeAttempts(writes, native.profile, draft.targetId, account, nativeGrant);
+  const excluded = planning && native.priorNativeAttempts(writes, native.profile, draft.targetId, account, nativeGrant);
   const candidates = new Map();
   const previous = new Map();
   draft.rows.forEach(({ track }, i) => {
