@@ -33,7 +33,7 @@ test('native account owner pipe, private profile, loopback and OAuth boundaries'
     const bench = process.env.TEST_APPLY === 'bench';
     if (bench) {
       const now = Date.now;
-      Date.now = () => now() + (existsSync('advance-clock') ? 301000 : 0);
+      Date.now = () => now() + (existsSync('expire-consent') ? 121000 : 0) + (existsSync('advance-clock') ? 301000 : 0);
     }
     let active = 0;
     globalThis.fetch = async (url, options) => {
@@ -874,9 +874,31 @@ test('native account owner pipe, private profile, loopback and OAuth boundaries'
     assert.deepEqual(missing.rows.map(r => r.position), updated.map((_, i) => i + 1));
     assert.deepEqual([34,598,599,633,642].map(i => missing.rows[i-1].reason),
       ['missing','skipped','unknown','new','repeated']);
+    const reserve = async () => {
+      const result = await prepareMissing(fresh, 200, { syncAction:'prepare' });
+      assert.deepEqual(result.missing, missing.missing);
+      assert.ok(result.confirmation && result.expires > Date.now());
+      return { syncAction:'confirm', confirmed:true, confirmation:result.confirmation, missing:result.missing };
+    };
+    const cancelled = await reserve();
+    await prepareMissing(fresh, 200, { syncAction:'cancel', confirmation:cancelled.confirmation });
+    await prepareMissing(fresh, 409, cancelled);
+    const expired = await reserve();
+    await writeFile(join(root, 'expire-consent'), '');
+    await prepareMissing(fresh, 409, expired);
+    await unlink(join(root, 'expire-consent'));
+    await prepareMissing(fresh, 409, { ...await reserve(), confirmed:false });
+    await prepareMissing(fresh, 409, { ...await reserve(), missing:[] });
+    const checked = await reserve();
+    assert.deepEqual(await prepareMissing(fresh, 200, checked),
+      { readOnly:true, checked:true, missing:missing.missing });
+    await prepareMissing(fresh, 409, checked);
+    const changed = await reserve();
     await writeFile(join(root, 'accepted'), JSON.stringify([...JSON.parse(existing), 'rightvid033']));
+    await prepareMissing(fresh, 409, changed);
     assert.deepEqual((await prepareMissing(fresh, 200)).missing, []);
     await writeFile(join(root, 'accepted'), existing);
+    const lost = await reserve();
     // Lost response: intent is durable but the target still does not show the ID.
     const id = randomUUID(), run = randomUUID(), sourceId = randomUUID(), ids = ['rightvid033'];
     const journalPath = join(profile, 'write-' + id + '.json');
@@ -886,6 +908,8 @@ test('native account owner pipe, private profile, loopback and OAuth boundaries'
     const context = JSON.stringify([id,'csv',sourceId,null,'youtube','PL_ok','synthetic',1,ids]);
     await writeFile(journalPath, JSON.stringify({ run, at:Date.now(), context, plan:prior,
       outcome:{ status:'unverified' }, attempted:ids, responded:[] }), { mode:0o600, flag:'wx' });
+    await prepareMissing(fresh, 409, lost);
+    await prepareMissing(fresh, 409, lost);
     const uncertain = await prepareMissing(fresh, 200);
     assert.deepEqual(uncertain.missing, []);
     assert.equal(uncertain.rows[33].reason, 'unknown');

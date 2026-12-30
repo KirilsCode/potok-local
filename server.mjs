@@ -1285,10 +1285,37 @@ async function searchImportedPreview(id, { position, revision, query }) {
 // A replacement CSV invalidates the old draft for all mutations. Only compare
 // its decisions here, without installing a new draft or carrying over consent.
 let comparingImports = false;
+let syncReservation; // Private owner pipe, never persisted or accepted by /apply.
 async function nativeImportDelta(id, body) {
   reject(comparingImports, 'Comparison in progress', 409);
   comparingImports = true;
-  try { return await compareImports(id, body); }
+  try {
+    const { syncAction, ...input } = body;
+    const item = syncReservation;
+    if (syncAction === 'cancel' || syncAction === 'confirm') {
+      reject(!item || item.id !== id || item.confirmation !== input.confirmation, 'Refresh plan', 409);
+      syncReservation = undefined; // Consume before I/O, including failed or interrupted checks.
+      if (syncAction === 'cancel') return { readOnly:true, cancelled:true };
+      reject(item.job !== preview || item.expires <= Date.now() ||
+        !isDeepStrictEqual(input, { ...item.input, confirmation:item.confirmation, confirmed:true,
+          missing:item.plan.missing }), 'Refresh plan', 409);
+      const current = await compareImports(id, item.input);
+      reject(item.expires <= Date.now() || !isDeepStrictEqual(current, item.snapshot), 'Refresh plan', 409);
+      return { readOnly:true, checked:true, missing:current.plan.missing };
+    }
+    syncReservation = undefined;
+    reject(syncAction !== undefined && (syncAction !== 'prepare' || input.missingOnly !== true), 'Invalid plan');
+    const snapshot = await compareImports(id, input);
+    if (input.missingOnly !== true) return snapshot;
+    const { plan } = snapshot;
+    if (!syncAction || !plan.missing.length) return plan;
+    const confirmation = randomUUID(), expires = Date.now() + 120000;
+    syncReservation = { id, job:preview, input, plan, snapshot, confirmation, expires };
+    setTimeout(() => {
+      if (syncReservation?.confirmation === confirmation) syncReservation = undefined;
+    }, 120000).unref();
+    return { ...plan, confirmation, expires };
+  }
   finally { comparingImports = false; }
 }
 
@@ -1356,9 +1383,10 @@ async function compareImports(id, body) {
     return choices ? 'unknown' : 'new';
   });
   if (planning) {
-    return { readOnly:true, total:fresh.total, sourceId: fresh.importId, targetId: draft.targetId, revision: body.revision,
+    const plan = { readOnly:true, total:fresh.total, sourceId: fresh.importId, targetId: draft.targetId, revision: body.revision,
       missing: [...candidates].map(([id, position]) => ({ position, id })),
       rows: delta.states.map((reason, i) => ({ position: fresh.tracks[i].position, reason })) };
+    return { plan, account, targetIDs:tracks.map(track => track.id), excluded };
   }
   delta.states.forEach((reason, i) => {
     if (reason === 'new' || reason === 'unknown') delta.rows.push({ position:i+1, reason });
