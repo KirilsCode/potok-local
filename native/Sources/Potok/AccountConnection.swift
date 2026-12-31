@@ -586,7 +586,11 @@ extension AccountConnection {
         private struct Ticket: Decodable {
             let reserved: Bool, run: String, confirmation: String, expires: Double
         }
+        private struct Ack: Decodable { let run: String, running: Bool?, stopRequested: Bool? }
+        @Published private(set) var running = false
+        @Published private(set) var stopping = false
         struct Receipt: Decodable {
+            let run: String?, running: Bool?, stopRequested: Bool?, code: Int?
             struct Row: Decodable { let position: Int, status: Outcome }
             let targetId: String, revision: Int, rows: [Row]
         }
@@ -634,7 +638,9 @@ extension AccountConnection {
                 guard ticket.reserved, UUID(uuidString: ticket.run) != nil else { throw Failure.malformed }
                 reference["run"] = ticket.run
                 guard expires > Date(), ticket.expires > Date().timeIntervalSince1970 * 1000 else { throw Failure.busy }
-                try await read(api, confirmation: ticket.confirmation)
+                let ack: Ack = try await api.request(path, post: true, body: payload("start", ticket.confirmation))
+                guard ack.run == ticket.run, ack.running == true else { throw Failure.malformed }
+                running = true
             } catch { issue = error as? Failure ?? .offline }
         }
 
@@ -642,8 +648,26 @@ extension AccountConnection {
             guard !busy, canRead else { return }
             busy = true
             defer { busy = false }
-            do { try await read(api, confirmation: nil); issue = nil }
-            catch { issue = error as? Failure ?? .offline }
+            do { try await read(api) }
+            catch { invalidate(error) }
+        }
+
+        func stop(_ api: AccountConnection) async {
+            guard running, !busy, !stopping else { return }
+            busy = true
+            defer { busy = false }
+            do {
+                let ack: Ack = try await api.request(path, post: true, body: payload("stop", nil))
+                guard ack.run == (reference["run"] as? String), ack.stopRequested == true else { throw Failure.malformed }
+                stopping = true
+            } catch { invalidate(error) }
+        }
+
+        private func invalidate(_ error: Error) {
+            running = false
+            stopping = false
+            outcomes = [:]
+            issue = error as? Failure ?? .offline
         }
 
         private func payload(_ action: String, _ nonce: String?) throws -> Data {
@@ -656,14 +680,18 @@ extension AccountConnection {
             return try JSONSerialization.data(withJSONObject: input)
         }
 
-        private func read(_ api: AccountConnection, confirmation: String?) async throws {
+        private func read(_ api: AccountConnection) async throws {
             let receipt: Receipt = try await api.request(path, post: true,
-                body: payload(confirmation == nil ? "status" : "apply", confirmation))
+                body: payload("status", nil))
+            guard receipt.running == nil || receipt.run == (reference["run"] as? String) else { throw Failure.malformed }
             guard receipt.targetId == (reference["targetId"] as? String),
                   receipt.revision == (reference["revision"] as? Int),
                   let items = reference["missing"] as? [[String: Any]],
                   receipt.rows.map(\.position) == items.compactMap({ $0["position"] as? Int })
             else { throw Failure.malformed }
+            running = receipt.running == true
+            stopping = receipt.stopRequested == true
+            issue = receipt.code.map { Failure.http($0) }
             outcomes = Dictionary(uniqueKeysWithValues: receipt.rows.map { ($0.position, $0.status) })
         }
     }

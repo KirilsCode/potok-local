@@ -13,6 +13,7 @@ final class AccountConnectionTests: XCTestCase {
             position: 1, title: "Fixture", artist: "", ids: [:], unavailable: false)]
         let ids = [1: "rightvid033"]
         var actions: [String] = []
+        var timeout = true
         var expires = Date().addingTimeInterval(120).timeIntervalSince1970 * 1000
         let run = UUID().uuidString
         let api = try AccountConnection(port: 4317, transport: { request in
@@ -38,15 +39,24 @@ final class AccountConnectionTests: XCTestCase {
                 return (Data("""
                 {"reserved":true,"run":"\(run)","confirmation":"second","expires":\(expires)}
                 """.utf8), 200)
-            case "apply":
+            case "start":
                 XCTAssertEqual(body["confirmation"] as? String, "second")
                 XCTAssertEqual(body["confirmed"] as? Bool, true)
-                throw URLError(.timedOut)
+                if timeout { throw URLError(.timedOut) }
+                return (Data(#"{"run":"\#(run)","running":true}"#.utf8), 200)
+            case "stop":
+                XCTAssertEqual(body["run"] as? String, run)
+                XCTAssertNil(body["confirmation"])
+                return (Data(#"{"run":"\#(run)","stopRequested":true}"#.utf8), 200)
             default:
                 XCTAssertEqual(action, "status")
                 XCTAssertEqual(body["run"] as? String, run)
                 XCTAssertNil(body["confirmation"])
                 XCTAssertNil(body["confirmed"])
+                if !timeout {
+                    let active = !actions.contains("stop")
+                    return (Data(#"{"run":"\#(run)","running":\#(active),"stopRequested":\#(!active),"targetId":"PL_ok","revision":3,"rows":[{"position":1,"status":"notSent"}]}"#.utf8), 200)
+                }
                 return (Data(#"{"targetId":"PL_ok","revision":3,"rows":[{"position":1,"status":"uncertain"}]}"#.utf8), 200)
             }
         })
@@ -57,13 +67,29 @@ final class AccountConnectionTests: XCTestCase {
         await sync.confirm(api)
         await sync.refresh(api)
         XCTAssertEqual(sync.outcomes[1], .uncertain)
-        XCTAssertEqual(actions, ["prepare", "reserve", "apply", "status"])
+        XCTAssertEqual(actions, ["prepare", "reserve", "start", "status"])
         expires = 1
         let expired = AccountConnection.CSVSync()
         await expired.prepare(api, draft, rows, ids: ids)
         await expired.confirm(api)
         XCTAssertEqual(expired.issue, .busy)
         XCTAssertEqual(actions.count, 5)
+
+        timeout = false
+        actions.removeAll()
+        let live = AccountConnection.CSVSync()
+        await live.prepare(api, draft, rows, ids: ids)
+        await live.confirm(api)
+        await live.confirm(api)
+        await live.refresh(api)
+        XCTAssertTrue(live.running)
+        await live.stop(api)
+        await live.stop(api)
+        XCTAssertTrue(live.stopping)
+        await live.refresh(api)
+        XCTAssertFalse(live.running)
+        XCTAssertEqual(live.outcomes[1], .notSent)
+        XCTAssertEqual(actions, ["prepare", "reserve", "start", "status", "stop", "status"])
     }
 
     @MainActor

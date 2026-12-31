@@ -897,7 +897,8 @@ private struct CSVImport: View {
                     if let missingIDs {
                         CSVSyncControls(api: api, draft: baseline, rows: rows, ids: missingIDs,
                                         account: panel.status?.accounts.youtube?.name, ru: ru)
-                            .id(id)
+                            .id(id).id(baseline.id).id(baseline.revision).id(baseline.targetId)
+                            .id(panel.status?.accounts.youtube?.name)
                     }
                     if let issue {
                         if issue == .forbidden || issue == .http(401) || issue == .http(404) {
@@ -958,6 +959,7 @@ private struct CSVSyncControls: View {
                 Button(sync.submitted ? (ru ? "Результат…" : "Result…") : (ru ? "Проверить и добавить…" : "Review and add…")) {
                     showing = true
                     if !sync.submitted { Task { await sync.prepare(api, draft, rows, ids: ids) } }
+                    else if sync.canRead { Task { await sync.refresh(api) } }
                 }
                 .sheet(isPresented: $showing) { details(account) }
             } else {
@@ -965,6 +967,24 @@ private struct CSVSyncControls: View {
                      : ids.count > 3 ? (ru ? "План превышает лимит. Ничего не добавлено." : "Over the limit. Nothing added.")
                      : (ru ? "Проверьте аккаунт YouTube." : "Check the YouTube account."))
             }
+        }
+    }
+
+    @ViewBuilder private var progressSummary: some View {
+        if sync.running {
+            Text(sync.stopping
+                 ? (ru ? "Остановка после текущего запроса…" : "Stopping after the current request…")
+                 : (ru ? "Идёт синхронизация…" : "Sync in progress…"))
+        } else if !sync.outcomes.isEmpty {
+            Text(ru ? "Обработка завершена · см. результат по позициям" : "Processing ended · check individual results")
+        }
+        if !sync.outcomes.isEmpty {
+            let counts = sync.outcomes.values
+            let accepted = counts.filter { $0 == .accepted }.count
+            let uncertain = counts.filter { $0 == .uncertain }.count
+            let pending = counts.filter { $0 == .notSent }.count
+            Text(ru ? "Принято \(accepted) · Неясно \(uncertain) · Не отправлено \(pending)"
+                    : "Accepted \(accepted) · Uncertain \(uncertain) · Not sent \(pending)")
         }
     }
 
@@ -980,7 +1000,8 @@ private struct CSVSyncControls: View {
                     if let outcome = sync.outcomes[position] { Text(outcome.label(ru)).bold() }
                 }.accessibilityElement(children: .combine)
             }
-            if sync.busy {
+            progressSummary
+            if sync.busy && !sync.running {
                 ProgressView(ru ? "Подождите…" : "Please wait…").controlSize(.small)
             } else if let issue = sync.issue {
                 if sync.submitted && sync.outcomes.isEmpty {
@@ -1003,7 +1024,11 @@ private struct CSVSyncControls: View {
                     showing = false
                 }.keyboardShortcut(.cancelAction)
                 Spacer()
-                if sync.canRead {
+                if sync.running {
+                    Button(ru ? "Остановить" : "Stop") { Task { await sync.stop(api) } }
+                        .disabled(sync.stopping)
+                        .accessibilityHint(ru ? "Текущий запрос завершится" : "The current request will finish")
+                } else if sync.canRead {
                     Button(ru ? "Проверить статус" : "Check status") { Task { await sync.refresh(api) } }
                 } else if !sync.submitted, let expires = sync.expires, sync.issue == nil {
                     TimelineView(.periodic(from: .now, by: 1)) { clock in
@@ -1016,6 +1041,12 @@ private struct CSVSyncControls: View {
                 }
             }.disabled(sync.busy)
         }.padding().frame(width: 460).interactiveDismissDisabled(sync.busy)
+        .task(id: sync.running) {
+            while sync.running && !Task.isCancelled {
+                do { try await Task.sleep(nanoseconds: 1_500_000_000) } catch { return }
+                await sync.refresh(api)
+            }
+        }
     }
 }
 #endif
