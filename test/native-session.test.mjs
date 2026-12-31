@@ -968,43 +968,44 @@ test('native account owner pipe, private profile, loopback and OAuth boundaries'
     assert.deepEqual(JSON.parse(await readFile(join(root, 'accepted'))), [...JSON.parse(existing), 'rightvid033']);
 
     // Fresh review after restart. Exercise rollover and a partial second queue.
-    const small = 'position,title,artist,spotify_id\n' + [610,611,612].map((key, i) =>
+    const syncKeys = Array.from({ length:10 }, (_, i) => 610+i);
+    const small = 'position,title,artist,spotify_id\n' + syncKeys.map((key, i) =>
       [i+1, 'Cut'+key, 'Artist'+key, String(key).padStart(22, 'X')].join(',')).join('\n');
-    const [base] = await pipeCommand(csv(small, 3), 200);
+    const [base] = await pipeCommand(csv(small, syncKeys.length), 200);
     const next = previewPath + '/' + (await postPipe(previewPath, { ...benchInput, sourceId:base.importId }, 202)).id;
     assert.equal((await poll(next.split('/').pop())).data.status, 'ready');
-    const exact = [610,611,612].map((key,i) => ({ position:i+1, id:'rightvid'+key }));
+    const exact = syncKeys.map((key,i) => ({ position:i+1, id:'rightvid'+key }));
     for (const { position, id } of exact)
       await postPipe(next + '/review', { position, revision:position-1, candidateId:id }, 200);
-    const [update] = await pipeCommand(csv(small, 3), 200);
-    const deltaBase = { sourceId:update.importId, targetId:'PL_ok', revision:3, missingOnly:true };
+    const [update] = await pipeCommand(csv(small, syncKeys.length), 200);
+    const deltaBase = { sourceId:update.importId, targetId:'PL_ok', revision:syncKeys.length, missingOnly:true };
     const delta = (body, code) => postPipe(next + '/delta', { ...deltaBase, ...body }, code);
     const prepared = await delta({ syncAction:'prepare' }, 200);
     assert.deepEqual(prepared.missing, exact);
     const consentFor = plan => ({ syncAction:'reserve', confirmed:true, confirmation:plan.confirmation, compact:true });
-    await delta({ ...consentFor(prepared), missing:[...exact].reverse() }, 409);
+    await delta({ ...consentFor(prepared), missing:exact.slice(0,3).reverse() }, 409);
     await delta(consentFor(prepared), 409);
     const renewed = await delta({ syncAction:'prepare' }, 200);
     assert.deepEqual(renewed.missing, exact);
     const ticket = await delta(consentFor(renewed), 200);
     const read = { run:ticket.run, compact:true, syncAction:'status' };
     await delta({ ...read, targetId:'PL_other' }, 409);
-    await delta({ ...read, missing:[...exact].reverse() }, 409);
+    await delta({ ...read, missing:exact.slice(0,3).reverse() }, 409);
     const send = { ...read, syncAction:'apply', confirmed:true, confirmation:ticket.confirmation };
     // Measure the exact owner command without sending oversized frames (the pipe would close).
     const frameBytes = body => Buffer.byteLength(next + '/delta\t' +
       JSON.stringify({ ...deltaBase, ...body }) + '\n');
     const { compact, ...legacy } = send;
-    const ten = Array.from({ length:10 }, (_, i) => ({ position:i+1, id:'rightvid'+(610+i) }));
-    const sizes = [exact, ten, [...ten, { position:11, id:'rightvid620' }]].map(missing => frameBytes({ ...legacy, missing }));
+    const ten = exact;
+    const sizes = [exact.slice(0,3), ten, [...ten, { position:11, id:'rightvid620' }]].map(missing => frameBytes({ ...legacy, missing }));
     t.diagnostic('sync apply bytes (3/10/11): ' + sizes.join('/'));
     assert.ok(sizes[0] <= 512 && sizes[1] > 512 && sizes[2] > 512);
-    const frames = [consentFor(renewed), send, read].map(frameBytes);
-    t.diagnostic('compact reserve/apply/status bytes: ' + frames.join('/'));
-    assert.ok(frames.every(size => size < 320));
-    const outcomes = ['accepted','uncertain','notSent'].map((status,i) => ({ position:i+1, status }));
     const start = { ...send, syncAction:'start' };
     const stop = { ...read, syncAction:'stop' };
+    const frames = [consentFor(renewed), start, read, stop].map(frameBytes);
+    t.diagnostic('compact reserve/start/status/stop bytes: ' + frames.join('/'));
+    assert.ok(frames.every(size => size < 320));
+    const outcomes = ['accepted','uncertain',...Array(8).fill('notSent')].map((status,i) => ({ position:i+1, status }));
     await writeFile(join(root, 'hold'), '');
     try {
       // A synchronous start cannot return while this reply is gated.
@@ -1039,7 +1040,7 @@ test('native account owner pipe, private profile, loopback and OAuth boundaries'
     await postPipe(deltaPath, apply, 409);
     assert.deepEqual((await postPipe(deltaPath, status, 200)).rows, acceptedRows);
     assert.deepEqual((await delta(read, 200)).rows, outcomes);
-    assert.deepEqual((await pipeCommand('history', 200)).sync, { targetId:'PL_ok', revision:3, rows:outcomes });
+    assert.deepEqual((await pipeCommand('history', 200)).sync, { targetId:'PL_ok', revision:syncKeys.length, rows:outcomes });
     assert.equal(await readFile(join(root, 'sync-sent'), 'utf8'), 'rightvid033rightvid610rightvid611');
     await assert.rejects(stat(join(root, 'unexpected-write')), { code:'ENOENT' });
     await writeFile(join(root, 'accepted'), '[]');

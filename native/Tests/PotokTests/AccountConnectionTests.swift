@@ -5,6 +5,7 @@ import SwiftUI
 final class AccountConnectionTests: XCTestCase {
     @MainActor
     func testCSVSyncSingleSubmitAndReadback() async throws {
+        XCTAssertEqual(AccountConnection.CSVSync.limit, 10)
         let draft = try JSONDecoder().decode(AccountConnection.Preview.self, from: Data("""
         {"id":"\(UUID())","source":"csv","sourceId":"old","dest":"youtube","targetId":"PL_ok",
          "importPartial":false,"status":"ready","processed":1,"revision":3}

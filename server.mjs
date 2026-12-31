@@ -1,7 +1,7 @@
 import { isDeepStrictEqual } from 'node:util';
 import { draftSchema, upgradeDrafts, validateReview } from './lib/draft-review.mjs';
 import { manualSearch, priorSearches, fillBatch, supportsBatch } from './lib/spotify-search.mjs';
-import { writeCheckpoints } from './lib/write-checkpoint.mjs';
+import { syncQueueLimit, writeCheckpoints } from './lib/write-checkpoint.mjs';
 import { checkpoints } from './lib/checkpoints.mjs';
 import { writingProgress, matchingProgress, timedSearch, resolvePosition, searchQueue, checkStop } from './lib/recovery.mjs';
 import { reconcileSelections, verifyDestination, readPlaylist, snapshotRows, transferReport, diagnosticSummary } from './lib/potok-engine.mjs';
@@ -1350,7 +1350,7 @@ async function nativeImportDelta(id, body) {
           targetId:job.draft.targetId, account:snapshot.account, revision:job.draft.review?.sequence ?? 0,
           missing:snapshot.plan.missing
         });
-        reject(current.plan.missing.length > 3, 'Sync limit exceeded', 409);
+        reject(current.plan.missing.length > syncQueueLimit, 'Sync limit exceeded', 409);
         const live = () => {
           checkPreviewLimit();
           reject(preview !== item.job || preview.profile !== native.profile || preview.transfer ||

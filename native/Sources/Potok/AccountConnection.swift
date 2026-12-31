@@ -582,6 +582,7 @@ extension AccountConnection {
 extension AccountConnection {
     @MainActor
     final class CSVSync: ObservableObject {
+        static let limit = 10
         enum Outcome: String, Decodable { case accepted, uncertain, notSent }
         private struct Ticket: Decodable {
             let reserved: Bool, run: String, confirmation: String, expires: Double
@@ -613,7 +614,7 @@ extension AccountConnection {
             expires = nil
             issue = nil
             do {
-                guard (1...3).contains(ids.count) else { throw Failure.malformed }
+                guard (1...Self.limit).contains(ids.count) else { throw Failure.malformed }
                 let plan: MissingDelta = try await api.deltaResponse(draft, rows: rows, missingOnly: true, prepare: true)
                 guard try api.checkedMissing(plan, draft, rows) == ids, plan.confirmation != nil,
                       let deadline = plan.expires else { throw Failure.busy }

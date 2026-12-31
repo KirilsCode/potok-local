@@ -949,13 +949,14 @@ private struct CSVSyncControls: View {
     let ids: [Int: String]
     let account: String?
     let ru: Bool
+    private var limit: Int { AccountConnection.CSVSync.limit }
     @StateObject private var sync = AccountConnection.CSVSync()
     @State private var showing = false
 
     var body: some View {
         VStack(alignment: .leading) {
-            Text(ru ? "План · \(ids.count) треков · лимит 3" : "Plan · \(ids.count) tracks · limit 3")
-            if let account, !account.isEmpty, (1...3).contains(ids.count) {
+            Text(ru ? "План · \(ids.count) треков · лимит \(limit)" : "Plan · \(ids.count) tracks · limit \(limit)")
+            if let account, !account.isEmpty, (1...limit).contains(ids.count) {
                 Button(sync.submitted ? (ru ? "Результат…" : "Result…") : (ru ? "Проверить и добавить…" : "Review and add…")) {
                     showing = true
                     if !sync.submitted { Task { await sync.prepare(api, draft, rows, ids: ids) } }
@@ -964,7 +965,7 @@ private struct CSVSyncControls: View {
                 .sheet(isPresented: $showing) { details(account) }
             } else {
                 Text(ids.isEmpty ? (ru ? "Нет подтверждённых пропусков." : "No confirmed missing tracks.")
-                     : ids.count > 3 ? (ru ? "План превышает лимит. Ничего не добавлено." : "Over the limit. Nothing added.")
+                     : ids.count > limit ? (ru ? "План превышает лимит. Ничего не добавлено." : "Over the limit. Nothing added.")
                      : (ru ? "Проверьте аккаунт YouTube." : "Check the YouTube account."))
             }
         }
@@ -992,14 +993,16 @@ private struct CSVSyncControls: View {
         VStack(alignment: .leading, spacing: 12) {
             Text("YouTube · \(name)").font(.headline)
             Text((ru ? "Плейлист: " : "Playlist: ") + draft.targetId).textSelection(.enabled)
-            Text(ru ? "Треков: \(ids.count) из 3" : "Tracks: \(ids.count) of 3")
-            ForEach(ids.keys.sorted(), id: \.self) { position in
-                VStack(alignment: .leading) {
-                    Text("#\(position) · \(rows[position - 1].title)").lineLimit(2)
-                    Text(ids[position] ?? "").monospaced()
-                    if let outcome = sync.outcomes[position] { Text(outcome.label(ru)).bold() }
-                }.accessibilityElement(children: .combine)
-            }
+            Text(ru ? "Треков: \(ids.count) из \(limit)" : "Tracks: \(ids.count) of \(limit)")
+            ScrollView {
+                ForEach(ids.keys.sorted(), id: \.self) { position in
+                    VStack(alignment: .leading) {
+                        Text("#\(position) · \(rows[position - 1].title)").lineLimit(2)
+                        Text(ids[position] ?? "").monospaced()
+                        if let outcome = sync.outcomes[position] { Text(outcome.label(ru)).bold() }
+                    }.accessibilityElement(children: .combine)
+                }
+            }.frame(height: min(320, CGFloat(ids.count) * 78))
             progressSummary
             if sync.busy && !sync.running {
                 ProgressView(ru ? "Подождите…" : "Please wait…").controlSize(.small)

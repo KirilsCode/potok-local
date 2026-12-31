@@ -479,14 +479,14 @@ test('single sync append requires a live reservation and never replays a lost ac
   }
 });
 
-test('short sync queue stops on drift, throttling or a lost second reply without replay', async t => {
-  const ids = ['rightvid001','rightvid002','rightvid003'];
-  for (const mode of ['ok','lost','changed','limit','revision','over-limit']) {
+test('ten-ID sync queue stops on request, drift, throttling or a lost reply without replay', async t => {
+  const ids = Array.from({ length:10 }, (_, i) => 'rightvid' + String(i+1).padStart(3,'0'));
+  for (const mode of ['ok','stop','lost','changed','limit','revision','over-limit']) {
     const dir = mkdtempSync(join(tmpdir(), 'sync-queue-'));
     t.after(() => rmSync(dir, { recursive:true, force:true }));
     const plan = { parentId:randomUUID(), parentSourceId:randomUUID(), sourceId:randomUUID(),
       account:'owner', targetId:'PL_ok', revision:3, missing:ids.map((id,i) => ({ position:2*i+1, id })) };
-    if (mode === 'over-limit') plan.missing.push({ position:7, id:'rightvid004' });
+    if (mode === 'over-limit') plan.missing.push({ position:21, id:'rightvid011' });
     const journal = writeCheckpoints(dir, true);
     const run = journal.reserveSync(plan, () => plan);
     const sent = [], visible = [];
@@ -495,7 +495,7 @@ test('short sync queue stops on drift, throttling or a lost second reply without
       playlists:async () => [{ id:plan.targetId, count:visible.length }],
       official:{
         async tracks() {
-          if (mode === 'limit' && sent.length) throw Object.assign(Error('429'), { status:429 });
+          if (mode === 'limit' && sent.length === 5) throw Object.assign(Error('429'), { status:429 });
           return visible.map(id => ({ id }));
         },
         async add(target, batch, added, _, context) {
@@ -504,7 +504,8 @@ test('short sync queue stops on drift, throttling or a lost second reply without
           assert.deepEqual(journal.readSync().batches.at(-1), { id, state:'intent' });
           sent.push(id);
           visible.push(id);
-          if (mode === 'lost' && sent.length === 2) throw Error('lost');
+          if (mode === 'stop' && sent.length === 5) journal.stopSync(run, plan);
+          if (mode === 'lost' && sent.length === 5) throw Error('lost');
           if (mode === 'changed') visible.push(ids[1]);
           added(id);
         }
@@ -521,18 +522,16 @@ test('short sync queue stops on drift, throttling or a lost second reply without
       const history = account => nativeHistory(reopened, dir, () => ({ current:() => ({ userId:account }) }));
       assert.deepEqual(history('owner').sync, reopened.syncStatus(run, plan));
       assert.equal(history('other').sync, undefined);
-      assert.deepEqual(reopened.syncStatus(run, plan), { targetId:'PL_ok', revision:3, rows:[
-        { position:1, status:mode === 'lost' ? 'accepted' : 'uncertain' },
-        { position:3, status:mode === 'lost' ? 'uncertain' : 'notSent' },
-        { position:5, status:'notSent' }
-      ] });
+      assert.deepEqual(reopened.syncStatus(run, plan), { targetId:'PL_ok', revision:3, rows:
+        plan.missing.map(({ position }, i) => ({ position, status:journal.readSync().batches[i]?.state === 'accepted'
+          ? 'accepted' : i === (mode === 'lost' ? 4 : 0) ? 'uncertain' : 'notSent' })) });
       for (const patch of [{ account:'other' }, { targetId:'other' }, { revision:4 }])
         assert.throws(() => reopened.syncStatus(run, { ...plan, ...patch }));
       assert.throws(() => reopened.syncStatus(randomUUID(), plan));
     }
-    assert.deepEqual(sent, ids.slice(0, mode === 'ok' ? 3 : mode === 'lost' ? 2 : mode === 'over-limit' ? 0 : 1));
+    assert.deepEqual(sent, ids.slice(0, mode === 'ok' ? 10 : ['lost','limit','stop'].includes(mode) ? 5 : mode === 'over-limit' ? 0 : 1));
     assert.deepEqual(journal.readSync().batches, sent.map((id,i) => ({ id,
-      state:mode === 'revision' ? 'intent' : mode === 'lost' && i === 1 ? 'uncertain' : 'accepted' })));
+      state:mode === 'revision' ? 'intent' : mode === 'lost' && i === 4 ? 'uncertain' : 'accepted' })));
   }
 });
 
