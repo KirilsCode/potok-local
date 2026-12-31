@@ -5,7 +5,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { randomUUID } from 'node:crypto';
 import { reconcile } from '../lib/potok-engine.mjs';
-import { priorNativeAttempts, appendSyncOne, appendSyncQueue, applyNativePlan, bindNativeWrite, nativeHistory, reserveNativeSuccessor, verifyNativePlan } from '../lib/native-write.mjs';
+import { previewSyncSubset, priorNativeAttempts, appendSyncOne, appendSyncQueue, applyNativePlan, bindNativeWrite, nativeHistory, reserveNativeSuccessor, verifyNativePlan } from '../lib/native-write.mjs';
 import { appendTracks } from '../lib/operations.mjs';
 import { writeCheckpoints } from '../lib/write-checkpoint.mjs';
 
@@ -606,4 +606,18 @@ test('bound sync stop prevents the next intent but drains an outstanding request
     assert.deepEqual(restarted.syncStatus(run, plan).rows.map(row => row.status),
       [mode === 'before' ? 'notSent' : mode === 'lost' ? 'uncertain' : 'accepted', 'notSent', 'notSent']);
   }
+});
+
+test('sync subset previews only explicit current IDs in source order without truncation', () => {
+  const missing = Array.from({ length:12 }, (_, i) => ({ position:2*i+1, id:'rightvid' + (100+i) }));
+  const snapshot = { account:'owner', plan:{ sourceId:randomUUID(), targetId:'PL_ok', revision:2, missing } };
+  const ids = missing.map(row => row.id);
+  const preview = (selection, current = structuredClone(snapshot)) => previewSyncSubset(snapshot, current, selection);
+  assert.deepEqual(preview(ids.slice(2).reverse()), { readOnly:true, missing:missing.slice(2) });
+  assert.deepEqual(preview([ids[9], ids[1]]).missing, [missing[1], missing[9]]);
+  for (const bad of [[], ids.slice(1), [ids[0], ids[0]], ['rightvid999']])
+    assert.throws(() => preview(bad), /Invalid sync selection/);
+  for (const patch of [{ revision:3 }, { targetId:'other' }, { sourceId:randomUUID() }, { missing:missing.slice(1) }])
+    assert.throws(() => preview([ids[9]], { ...snapshot, plan:{ ...snapshot.plan, ...patch } }), /Refresh plan/);
+  assert.throws(() => preview([ids[9]], { ...snapshot, account:'other' }), /Refresh plan/);
 });
