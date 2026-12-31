@@ -75,6 +75,7 @@ final class AccountConnectionTests: XCTestCase {
         XCTAssertEqual(expired.issue, .busy)
         XCTAssertEqual(actions.count, 5)
 
+        expires = Date().addingTimeInterval(120).timeIntervalSince1970 * 1000
         timeout = false
         actions.removeAll()
         let live = AccountConnection.CSVSync()
