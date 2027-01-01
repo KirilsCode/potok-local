@@ -5,7 +5,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { randomUUID } from 'node:crypto';
 import { reconcile } from '../lib/potok-engine.mjs';
-import { reserveSyncSubset, bindSyncSubset, previewSyncSubset, priorNativeAttempts, appendSyncOne, appendSyncQueue, applyNativePlan, bindNativeWrite, nativeHistory, reserveNativeSuccessor, verifyNativePlan } from '../lib/native-write.mjs';
+import { checkSyncSubsetStart, reserveSyncSubset, bindSyncSubset, previewSyncSubset, priorNativeAttempts, appendSyncOne, appendSyncQueue, applyNativePlan, bindNativeWrite, nativeHistory, reserveNativeSuccessor, verifyNativePlan } from '../lib/native-write.mjs';
 import { appendTracks } from '../lib/operations.mjs';
 import { writeCheckpoints } from '../lib/write-checkpoint.mjs';
 
@@ -710,4 +710,27 @@ test('same-source subset rollover requires completed visible prior batch and fre
       assert.throws(() => journal.recordSyncBatch(first, rows[0].id, 'intent', () => plan));
     }
   }
+});
+
+test('unstarted subset guard rejects drift, expiry and a modified journal', t => {
+  const dir = mkdtempSync(join(tmpdir(), 'subset-start-'));
+  t.after(() => rmSync(dir, { recursive:true, force:true }));
+  const journal = writeCheckpoints(dir, true);
+  const missing = Array.from({length:12}, (_, i) => ({position:i+1,id:'rightvid'+(100+i)}));
+  const original = {account:'owner',targetIDs:[],plan:{sourceId:randomUUID(),targetId:'PL_ok',revision:3,missing}};
+  const consent = bindSyncSubset(original, structuredClone(original), missing.slice(0,10).map(row => row.id), dir, 1000);
+  const run = reserveSyncSubset(journal, dir, consent, randomUUID(), randomUUID(), () => structuredClone(original), 2000);
+  const plan = journal.readSync(run).plan;
+  const check = (fresh = structuredClone(original), binding = plan, profile = dir, time = 2000) =>
+    checkSyncSubsetStart(journal, profile, run, original, fresh, binding, 121000, time);
+  assert.equal(check(), true);
+  for (const patch of [{account:'other'}, {targetIDs:['rightvid999']}])
+    assert.throws(() => check({...original,...patch}), /Stale/);
+  for (const patch of [{sourceId:randomUUID()}, {targetId:'other'}, {revision:4}, {missing:missing.slice(1)}])
+    assert.throws(() => check({...original,plan:{...original.plan,...patch}}), /Stale/);
+  assert.throws(() => check(original, {...plan,missing:[...plan.missing].reverse()}), /Stale/);
+  assert.throws(() => check(original, plan, dir+'-other'), /Stale/);
+  assert.throws(() => check(original, plan, dir, 121000), /Stale/);
+  journal.recordSyncBatch(run, missing[0].id, 'intent', () => plan);
+  assert.throws(() => check(), /Stale/);
 });
