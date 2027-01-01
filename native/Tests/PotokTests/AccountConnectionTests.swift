@@ -4,6 +4,31 @@ import SwiftUI
 
 final class AccountConnectionTests: XCTestCase {
     @MainActor
+    func testSavedSyncReportReloadsExactJobAndClearsStaleContext() async throws {
+        let run = UUID(), parent = UUID(), source = UUID()
+        func history(_ job: UUID, second: String = "uncertain") throws -> AccountProcess.History {
+            try JSONDecoder().decode(AccountProcess.History.self, from: Data("""
+            {"incomplete":false,"entries":[],"sync":{"run":"\(job)","parentId":"\(parent)","sourceId":"\(source)",
+             "targetId":"PL_ok","revision":3,"rows":[{"position":1,"id":"rightvid001","status":"accepted"},
+             {"position":2,"id":"rightvid002","status":"\(second)"},
+             {"position":3,"id":"rightvid003","status":"notSent"}]}}
+            """.utf8))
+        }
+        let original = try history(run), expected = try XCTUnwrap(original.sync)
+        let screen = AccountConnection.SyncHistoryReport()
+        await screen.load(expected:expected) { try history(run) }
+        XCTAssertEqual(screen.receipt?.rows.map(\.id), ["rightvid001","rightvid002","rightvid003"])
+        XCTAssertEqual(screen.receipt?.rows.map(\.status), [.accepted,.uncertain,.notSent])
+        await screen.load(expected:expected) { try history(UUID()) }
+        XCTAssertNil(screen.receipt)
+        XCTAssertTrue(screen.failed)
+        await screen.load(expected:expected) { try history(run, second:"accepted") }
+        XCTAssertEqual(screen.receipt?.rows[1].status, .accepted)
+        screen.clear()
+        XCTAssertNil(screen.receipt)
+    }
+
+    @MainActor
     func testSyncHistoryScreenRestoresOnlyMatchingContext() async throws {
         let run = UUID(), parent = UUID()
         let history = try JSONDecoder().decode(AccountProcess.History.self, from: Data("""

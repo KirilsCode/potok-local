@@ -132,12 +132,13 @@ struct AccountVerification: View {
 
 @MainActor
 struct AccountHistory: View {
-    let panel: AccountPanel
+    @ObservedObject var panel: AccountPanel
     let api: AccountConnection
     let ru: Bool
     @State private var history: AccountProcess.History?
     @State private var selected: AccountProcess.History.Entry?
     @State private var failed = false
+    @State private var showingSync = false
 
     private func label(_ status: AccountConnection.Verification.Saved.Status) -> String {
         switch status {
@@ -160,6 +161,8 @@ struct AccountHistory: View {
                     GroupBox(ru ? "Синхронизация CSV → YouTube" : "CSV → YouTube sync") {
                         VStack(alignment: .leading) {
                             Text(sync.targetId).textSelection(.enabled)
+                            Button(ru ? "Открыть отчёт…" : "Open report…") { showingSync = true }
+                                .disabled(history.incomplete || sync.run == nil)
                             ForEach(sync.rows, id: \.position) { row in
                                 Text("#\(row.position) · " + row.status.label(ru))
                             }
@@ -191,13 +194,55 @@ struct AccountHistory: View {
             } else { ProgressView() }
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
-        .task {
-            do { history = try await panel.history() }
-            catch { failed = true }
+        .task(id: panel.statusGeneration) {
+            history = nil
+            selected = nil
+            showingSync = false
+            failed = false
+            do {
+                let result = try await panel.history()
+                if !Task.isCancelled { history = result }
+            } catch { if !Task.isCancelled { failed = true } }
+        }
+        .sheet(isPresented: $showingSync) {
+            if let sync = history?.sync { SyncSavedReport(panel:panel, expected:sync, ru:ru) }
         }
         .sheet(item: $selected) { entry in
             AccountVerification(api: api, ru: ru, draftID: entry.id.uuidString, target: entry.targetId)
         }
+    }
+}
+
+@MainActor
+private struct SyncSavedReport: View {
+    @ObservedObject var panel: AccountPanel
+    let expected: AccountConnection.CSVSync.Receipt
+    let ru: Bool
+    @Environment(\.dismiss) private var dismiss
+    @StateObject private var model = AccountConnection.SyncHistoryReport()
+    var body: some View {
+        VStack(alignment: .leading, spacing: 10) {
+            Text(ru ? "Отчёт синхронизации" : "Sync report").font(.headline)
+            if let receipt = model.receipt {
+                Text((ru ? "Цель: " : "Target: ") + receipt.targetId).textSelection(.enabled)
+                Text(ru ? "Ревизия: \(receipt.revision)" : "Revision: \(receipt.revision)")
+                ScrollView {
+                    VStack(alignment:.leading) {
+                        ForEach(receipt.rows, id: \.position) { row in
+                            Text("#\(row.position) · \(row.id ?? "") · " + row.status.label(ru))
+                                .textSelection(.enabled)
+                        }
+                    }
+                }.frame(maxHeight:300)
+                Text(ru ? "Только чтение. Перенос не возобновляется." : "Read only. Transfer does not resume.")
+            } else if model.failed {
+                Text(ru ? "Отчёт недоступен или контекст изменился." : "Report unavailable or context changed.")
+            } else { ProgressView() }
+            Button(ru ? "Закрыть" : "Close") { dismiss() }.keyboardShortcut(.cancelAction)
+        }.padding().frame(width:460)
+        .task { await model.load(expected:expected) { try await panel.history() } }
+        .onChange(of:panel.statusGeneration) { _ in model.clear(); dismiss() }
+        .onDisappear { model.clear() }
     }
 }
 #endif

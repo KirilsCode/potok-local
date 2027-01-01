@@ -887,6 +887,38 @@ extension AccountConnection {
     }
 
     @MainActor
+    final class SyncHistoryReport: ObservableObject {
+        @Published private(set) var receipt: CSVSync.Receipt?
+        @Published private(set) var failed = false
+        private var generation = 0
+        func clear() { generation += 1; receipt = nil; failed = false }
+        func load(expected: CSVSync.Receipt, history: () async throws -> AccountProcess.History) async {
+            clear()
+            let version = generation
+            do {
+                let result = try await history()
+                guard version == generation, !Task.isCancelled else { return }
+                guard !result.incomplete, let fresh = result.sync,
+                      let run = fresh.run, UUID(uuidString: run) != nil, run == expected.run,
+                      let parent = fresh.parentId, UUID(uuidString: parent) != nil, parent == expected.parentId,
+                      let source = fresh.sourceId, UUID(uuidString: source) != nil, source == expected.sourceId,
+                      fresh.targetId == expected.targetId, fresh.revision == expected.revision,
+                      !fresh.rows.isEmpty, fresh.rows.count <= CSVSync.limit,
+                      fresh.rows.map(\.position) == Array(Set(fresh.rows.map(\.position))).sorted(),
+                      fresh.rows.map(\.position) == expected.rows.map(\.position),
+                      fresh.rows.map(\.id) == expected.rows.map(\.id),
+                      Set(fresh.rows.compactMap(\.id)).count == fresh.rows.count,
+                      fresh.rows.allSatisfy({ row in row.position > 0 && row.id?.range(
+                        of:#"^[a-zA-Z0-9_-]{11}\z"#, options:.regularExpression) != nil })
+                else { throw Failure.malformed }
+                receipt = fresh
+            } catch {
+                if version == generation && !Task.isCancelled { failed = true }
+            }
+        }
+    }
+
+    @MainActor
     final class CSVSync: ObservableObject {
         static let limit = 10
         enum Outcome: String, Decodable { case accepted, uncertain, notSent }
@@ -898,7 +930,7 @@ extension AccountConnection {
         @Published private(set) var stopping = false
         struct Receipt: Decodable {
             let run: String?, running: Bool?, stopRequested: Bool?, code: Int?
-            struct Row: Decodable { let position: Int, status: Outcome }
+            struct Row: Decodable { let position: Int, status: Outcome; let id: String? }
             let targetId: String, revision: Int, rows: [Row]
             let parentId: String?, sourceId: String?
         }
