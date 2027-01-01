@@ -857,6 +857,36 @@ extension AccountConnection {
     }
 
     @MainActor
+    final class SyncHistoryScreen: ObservableObject {
+        struct Context: Equatable {
+            let parent: UUID, source: String, target: String, revision: Int
+            let account: String, generation: Int
+        }
+        @Published private(set) var rows: [CSVSync.Receipt.Row] = []
+        @Published private(set) var failed = false
+        private var generation = 0
+
+        func clear() { generation += 1; rows = []; failed = false }
+        func load(_ context: Context?, history: () async throws -> AccountProcess.History) async {
+            clear()
+            let version = generation
+            guard let context, !context.account.isEmpty else { return }
+            do {
+                let result = try await history()
+                guard version == generation, !Task.isCancelled else { return }
+                guard let receipt = result.sync, let raw = receipt.run, let run = UUID(uuidString: raw) else { return }
+                let model = CSVSubsetConsent()
+                try model.restore(result, run:run, parent:context.parent, source:context.source,
+                                  target:context.target, revision:context.revision,
+                                  ownerContext:"\(context.generation)|\(context.account)")
+                rows = receipt.rows
+            } catch {
+                if version == generation && !Task.isCancelled { rows = []; failed = true }
+            }
+        }
+    }
+
+    @MainActor
     final class CSVSync: ObservableObject {
         static let limit = 10
         enum Outcome: String, Decodable { case accepted, uncertain, notSent }

@@ -898,7 +898,7 @@ private struct CSVImport: View {
                         }
                     }
                     if let missingIDs {
-                        CSVSyncControls(api: api, draft: baseline, rows: rows, ids: missingIDs,
+                        CSVSyncControls(api: api, panel: panel, draft: baseline, rows: rows, ids: missingIDs,
                                         account: panel.status?.accounts.youtube?.name, accountGeneration: panel.statusGeneration, ru: ru)
                             .id(id).id(baseline.id).id(baseline.revision).id(baseline.targetId)
                             .id(panel.status?.accounts.youtube?.name)
@@ -947,6 +947,7 @@ extension AccountConnection.CSVSync.Outcome {
 @MainActor
 private struct CSVSyncControls: View {
     let api: AccountConnection
+    @ObservedObject var panel: AccountPanel
     let draft: AccountConnection.Preview
     let rows: [AccountProcess.CSVRow]
     let ids: [Int: String]
@@ -959,10 +960,19 @@ private struct CSVSyncControls: View {
     @State private var selection = AccountConnection.SyncSubsetSelection()
     @State private var showingSelection = false
     @StateObject private var subsetConsent = AccountConnection.CSVSubsetConsent()
+    @StateObject private var savedSync = AccountConnection.SyncHistoryScreen()
 
     var body: some View {
         VStack(alignment: .leading) {
             Text(ru ? "План · \(ids.count) треков · лимит \(limit)" : "Plan · \(ids.count) tracks · limit \(limit)")
+            if !savedSync.rows.isEmpty {
+                Text(ru ? "Сохранённый результат · только чтение" : "Saved result · read only").font(.headline)
+                ForEach(savedSync.rows, id: \.position) { row in
+                    Text("#\(row.position) · " + row.status.label(ru))
+                }
+            } else if savedSync.failed {
+                Text(ru ? "История недоступна или относится к другому заданию." : "History unavailable or belongs to another job.")
+            }
             if let account, !account.isEmpty, (1...limit).contains(ids.count) {
                 Button(sync.submitted ? (ru ? "Результат…" : "Result…") : (ru ? "Проверить и добавить…" : "Review and add…")) {
                     showing = true
@@ -1007,6 +1017,10 @@ private struct CSVSyncControls: View {
                      : (ru ? "Проверьте аккаунт YouTube." : "Check the YouTube account."))
             }
         }
+        .task(id: historyContext) {
+            await savedSync.load(historyContext) { try await panel.history() }
+        }
+        .onDisappear { savedSync.clear() }
         .onAppear { updateSelection() }
         .onChange(of: selection.ordered) { _ in subsetConsent.invalidate(); showingSelection = false }
         .onChange(of: ids) { _ in updateSelection() }
@@ -1015,6 +1029,12 @@ private struct CSVSyncControls: View {
         .onChange(of: draft.revision) { _ in updateSelection() }
         .onChange(of: draft.targetId) { _ in updateSelection() }
         .onChange(of: rows.first?.importId) { _ in updateSelection() }
+    }
+
+    private var historyContext: AccountConnection.SyncHistoryScreen.Context? {
+        guard let account, !account.isEmpty, let source = rows.first?.importId, let revision = draft.revision else { return nil }
+        return .init(parent:draft.id, source:source, target:draft.targetId, revision:revision,
+                     account:account, generation:accountGeneration)
     }
 
     private func updateSelection() {

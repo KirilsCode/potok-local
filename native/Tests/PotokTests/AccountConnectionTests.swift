@@ -4,6 +4,33 @@ import SwiftUI
 
 final class AccountConnectionTests: XCTestCase {
     @MainActor
+    func testSyncHistoryScreenRestoresOnlyMatchingContext() async throws {
+        let run = UUID(), parent = UUID()
+        let history = try JSONDecoder().decode(AccountProcess.History.self, from: Data("""
+        {"incomplete":false,"entries":[],"sync":{"run":"\(run)","parentId":"\(parent)","sourceId":"source",
+         "targetId":"PL_ok","revision":3,"rows":[{"position":1,"status":"accepted"},
+         {"position":2,"status":"uncertain"},{"position":3,"status":"notSent"}]}}
+        """.utf8))
+        let context = AccountConnection.SyncHistoryScreen.Context(parent:parent, source:"source", target:"PL_ok",
+                                                                  revision:3, account:"owner", generation:1)
+        let screen = AccountConnection.SyncHistoryScreen()
+        var calls = 0
+        await screen.load(context) { calls += 1; return history }
+        XCTAssertEqual(screen.rows.map(\.status), [.accepted,.uncertain,.notSent])
+        let changed = AccountConnection.SyncHistoryScreen.Context(parent:parent, source:"source", target:"other",
+                                                                  revision:3, account:"owner", generation:1)
+        await screen.load(changed) { calls += 1; return history }
+        XCTAssertTrue(screen.rows.isEmpty)
+        XCTAssertTrue(screen.failed)
+        await screen.load(nil) { calls += 1; return history }
+        XCTAssertTrue(screen.rows.isEmpty)
+        XCTAssertFalse(screen.failed)
+        XCTAssertEqual(calls, 2)
+        screen.clear()
+        XCTAssertTrue(screen.rows.isEmpty)
+    }
+
+    @MainActor
     func testSubsetRestoreRequiresExactHistoryContextAndNeverStarts() async throws {
         let run = UUID(), parent = UUID()
         let history = try JSONDecoder().decode(AccountProcess.History.self, from: Data("""
