@@ -5,7 +5,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { randomUUID } from 'node:crypto';
 import { reconcile } from '../lib/potok-engine.mjs';
-import { bindSyncSubset, previewSyncSubset, priorNativeAttempts, appendSyncOne, appendSyncQueue, applyNativePlan, bindNativeWrite, nativeHistory, reserveNativeSuccessor, verifyNativePlan } from '../lib/native-write.mjs';
+import { reserveSyncSubset, bindSyncSubset, previewSyncSubset, priorNativeAttempts, appendSyncOne, appendSyncQueue, applyNativePlan, bindNativeWrite, nativeHistory, reserveNativeSuccessor, verifyNativePlan } from '../lib/native-write.mjs';
 import { appendTracks } from '../lib/operations.mjs';
 import { writeCheckpoints } from '../lib/write-checkpoint.mjs';
 
@@ -642,4 +642,34 @@ test('subset confirmation binds the full snapshot and profile once for 120 secon
   }
   assert.throws(() => make().consume(current, 'other', 2000), /Refresh/);
   assert.throws(() => make().consume(current, 'profile', 121000), /Refresh/);
+});
+
+test('subset reservation durably binds ten selected IDs and consumes consent', t => {
+  const dir = mkdtempSync(join(tmpdir(), 'subset-reserve-'));
+  t.after(() => rmSync(dir, { recursive:true, force:true }));
+  const journal = writeCheckpoints(dir, true);
+  const missing = Array.from({ length:12 }, (_, i) => ({ position:i+1, id:'rightvid'+(100+i) }));
+  const snapshot = { account:'owner', targetIDs:[], plan:{ sourceId:randomUUID(), targetId:'PL_ok', revision:7, missing } };
+  const parentId = randomUUID(), parentSourceId = randomUUID();
+  const make = () => bindSyncSubset(snapshot, structuredClone(snapshot), missing.slice(1,11).map(row => row.id).reverse(), dir, 1000);
+  const reserve = (ticket, current = () => structuredClone(snapshot), at = 2000, profile = dir) =>
+    reserveSyncSubset(journal, profile, ticket, parentId, parentSourceId, current, at);
+  const expired = make();
+  assert.throws(() => reserve(expired, undefined, 121000), /Refresh/);
+  assert.throws(() => reserve(expired), /already used/);
+  const stale = make();
+  assert.throws(() => reserve(stale, () => ({ ...snapshot, account:'other' })), /Refresh/);
+  assert.throws(() => reserve(stale), /already used/);
+  assert.throws(() => reserve(make(), undefined, 2000, dir + '-other'), /profile/);
+  const ticket = make();
+  const run = reserve(ticket);
+  const saved = writeCheckpoints(dir, true).readSync(run);
+  assert.deepEqual(saved.plan.missing, missing.slice(1,11));
+  assert.equal(saved.plan.account, snapshot.account);
+  assert.equal(saved.plan.sourceId, snapshot.plan.sourceId);
+  assert.equal(saved.plan.targetId, snapshot.plan.targetId);
+  assert.equal(saved.plan.revision, snapshot.plan.revision);
+  assert.deepEqual(saved.batches, []);
+  assert.throws(() => reserve(ticket), /already used/);
+  assert.throws(() => reserve(make()), /reserved|Unverified/);
 });
