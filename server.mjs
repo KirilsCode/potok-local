@@ -1332,9 +1332,35 @@ async function nativeImportDelta(id, body) {
       }
       return syncReadback(id, reference);
     }
+    if (syncAction === 'subset') {
+      const item = syncReservation;
+      reject(!item || item.id !== id || item.job !== preview || item.expires <= Date.now() ||
+        preview.profile !== native.profile || !isDeepStrictEqual(input, { ...item.input,
+          confirmation:item.confirmation, ids:input.ids }), 'Refresh plan', 409);
+      syncReservation = undefined;
+      const current = await compareImports(id, item.input);
+      reject(item.expires <= Date.now() || item.job !== preview || preview.profile !== native.profile,
+        'Refresh plan', 409);
+      const { bindSyncSubset } = await import('./lib/native-write.mjs');
+      const capability = bindSyncSubset(item.snapshot, current, input.ids, native.profile);
+      const confirmation = randomUUID();
+      syncReservation = { id, job:preview, input:item.input, snapshot:current,
+        subset:capability, confirmation, expires:Math.min(item.expires, capability.expires) };
+      return { readOnly:true, missing:capability.missing, confirmation, expires:syncReservation.expires };
+    }
+    if (syncAction === 'subset-confirm') {
+      const item = syncReservation;
+      reject(!item?.subset || item.id !== id || item.confirmation !== input.confirmation, 'Refresh plan', 409);
+      syncReservation = undefined;
+      reject(item.job !== preview || preview.profile !== native.profile || item.expires <= Date.now() ||
+        !isDeepStrictEqual(input, { ...item.input, confirmation:item.confirmation, confirmed:true }), 'Refresh plan', 409);
+      const current = await compareImports(id, item.input);
+      reject(item.job !== preview || preview.profile !== native.profile || item.expires <= Date.now(), 'Refresh plan', 409);
+      return { readOnly:true, checked:true, missing:item.subset.consume(current, native.profile) };
+    }
     const item = syncReservation;
     if (syncAction === 'cancel' || syncAction === 'confirm' || syncAction === 'reserve') {
-      reject(!item || item.id !== id || item.confirmation !== input.confirmation, 'Refresh plan', 409);
+      reject(!item || item.subset || item.id !== id || item.confirmation !== input.confirmation, 'Refresh plan', 409);
       syncReservation = undefined; // Consume before I/O, including failed or interrupted checks.
       if (syncAction === 'cancel') return { readOnly:true, cancelled:true };
       const selection = syncAction === 'reserve' && input.compact === true

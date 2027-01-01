@@ -980,6 +980,21 @@ test('native account owner pipe, private profile, loopback and OAuth boundaries'
     const [update] = await pipeCommand(csv(small, syncKeys.length), 200);
     const deltaBase = { sourceId:update.importId, targetId:'PL_ok', revision:syncKeys.length, missingOnly:true };
     const delta = (body, code) => postPipe(next + '/delta', { ...deltaBase, ...body }, code);
+    const chosen = [exact[8].id, exact[1].id];
+    const initial = await delta({ syncAction:'prepare' }, 200);
+    const command = { syncAction:'subset', confirmation:initial.confirmation, ids:chosen };
+    assert.ok(Buffer.byteLength(next + '/delta\t' + JSON.stringify({ ...deltaBase, ...command }) + '\n') <= 512);
+    const subset = await delta(command, 200);
+    assert.deepEqual(subset.missing, [exact[1], exact[8]]);
+    await delta(command, 409);
+    await delta({ syncAction:'reserve', confirmed:true, confirmation:subset.confirmation, compact:true }, 409);
+    const confirmed = await delta({ syncAction:'subset-confirm', confirmation:subset.confirmation, confirmed:true }, 200);
+    assert.deepEqual(confirmed.missing, [exact[1], exact[8]]);
+    await delta({ syncAction:'subset-confirm', confirmation:subset.confirmation, confirmed:true }, 409);
+    for (const ids of [[], Array(11).fill(exact[0].id), [exact[0].id,exact[0].id], ['rightvid999']]) {
+      const p = await delta({ syncAction:'prepare' }, 200);
+      await delta({ syncAction:'subset', confirmation:p.confirmation, ids }, 400);
+    }
     const prepared = await delta({ syncAction:'prepare' }, 200);
     assert.deepEqual(prepared.missing, exact);
     const consentFor = plan => ({ syncAction:'reserve', confirmed:true, confirmation:plan.confirmation, compact:true });
