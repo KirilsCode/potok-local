@@ -40,6 +40,8 @@ struct AccountPreview: View {
     @State private var verifying = false
     @State private var conflict = false
     @State private var csvCheckpointNotice: String?
+    @State private var csvSkipOffer: AccountConnection.CSVSkipOffer?
+    @State private var startWithCSVSkips: String?
 
     var body: some View {
         VStack(alignment: .leading, spacing: 12) {
@@ -119,7 +121,35 @@ struct AccountPreview: View {
                 .disabled(running || loading || submitted)
                 .onChange(of: [sp, yt, target, String(reverse)]) { _ in
                     searching = nil; draft = nil; failure = nil; conflict = false
+                    csvSkipOffer = nil; startWithCSVSkips = nil; csvCheckpointNotice = nil
                     if checkpoint?.targetId != target { checkpoint = nil }
+                }
+                if !submitted, draft == nil, !running, let imported, imported.kind == "csv",
+                   imported.dest == .youtube, !imported.partial, !target.isEmpty {
+                    HStack {
+                        Button(ru ? "Проверить сохранённые пропуски" : "Check saved skips") {
+                            loading = true; csvSkipOffer = nil; csvCheckpointNotice = nil
+                            let sourceID = imported.id, selectedTarget = target
+                            Task {
+                                defer { loading = false }
+                                do {
+                                    let offer = try await api.csvSkipPreflight(imported, target:selectedTarget)
+                                    guard self.imported?.id == sourceID, target == selectedTarget else { return }
+                                    csvSkipOffer = offer
+                                } catch {
+                                    guard self.imported?.id == sourceID, target == selectedTarget else { return }
+                                    csvCheckpointNotice = ru ? "Пропуски недоступны для этого CSV, аккаунта или цели. Старое сохранение можно обновить после обычного поиска." : "Skips are unavailable for this CSV, account or target. Older saves can be renewed after a normal search."
+                                }
+                            }
+                        }
+                        if let offer = csvSkipOffer {
+                            Button(ru ? "Искать с пропусками (\(offer.count))" : "Search with skips (\(offer.count))") {
+                                startWithCSVSkips = offer.ticket; nextSearch = nil; running = true
+                            }
+                            Button(ru ? "Отмена" : "Cancel") { csvSkipOffer = nil }
+                        }
+                    }.disabled(loading)
+                    if let csvCheckpointNotice { Text(csvCheckpointNotice).font(.caption) }
                 }
                 if submitted {
                     if let draft {
@@ -138,8 +168,8 @@ struct AccountPreview: View {
                             Button(ru ? "Сохранить пропуски" : "Save skips") { saveOrRestoreCSVSkips(draft, restore:false) }
                             Button(ru ? "Восстановить пропуски" : "Restore skips") { saveOrRestoreCSVSkips(draft, restore:true) }
                         }.disabled(loading || running || failure != nil)
-                        Text(ru ? "Нужны тот же CSV, аккаунт и цель. Кандидаты не сохраняются; после перезапуска поиск повторится."
-                                : "Requires the same CSV, account and target. Candidates are not saved; matching runs again after restart.")
+                        Text(ru ? "Нужны тот же CSV, аккаунт и цель. Кандидаты не сохраняются; после перезапуска остальные строки нужно искать заново."
+                                : "Requires the same CSV, account and target. Candidates are not saved; other rows must be searched again after restart.")
                             .font(.caption)
                         if let csvCheckpointNotice { Text(csvCheckpointNotice).font(.caption) }
                     }
@@ -230,6 +260,7 @@ struct AccountPreview: View {
                          secondaryButton: .cancel(Text(ru ? "Отмена" : "Cancel")))
         }
         .task { await load() }
+        .onChange(of: imported?.id) { _ in csvSkipOffer = nil; startWithCSVSkips = nil; csvCheckpointNotice = nil }
         .onDisappear {
             if stopTask == nil, let draft, draft.status == "preparing" {
                 Task { _ = try? await api.cancelMatching(draft) }
@@ -507,6 +538,9 @@ struct AccountPreview: View {
 
     private func preview() async {
         let restart = nextSearch
+        let restoreSkips = startWithCSVSkips
+        startWithCSVSkips = nil
+        csvSkipOffer = nil
         nextSearch = nil
         paused = false
         checkpoint = nil
@@ -519,7 +553,7 @@ struct AccountPreview: View {
                 try Task.checkCancellation()
                 loading = true
                 if let imported {
-                    draft = try await api.preview(imported: imported, target: target, id: draft?.id, resumeId: restart)
+                    draft = try await api.preview(imported: imported, target: target, id: draft?.id, resumeId: restart, restoreSkips: restoreSkips)
                 } else {
                     draft = try await api.preview(source: reverse ? .youtube : .spotify,
                                                   spotify: sp, youtube: yt, id: draft?.id)

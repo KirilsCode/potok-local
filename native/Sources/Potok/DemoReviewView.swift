@@ -184,6 +184,7 @@ struct DemoReviewView: View {
         case "existing": return russian ? "Уже есть" : "Already present"
         case "review": return russian ? "Требует проверки" : "Needs review"
         case "missing": return russian ? "Не найдено точное совпадение" : "No exact match found"
+        case "skipped": return russian ? "Пропущено пользователем" : "Skipped by user"
         case "unavailable": return russian ? "Недоступно" : "Unavailable"
         case "searchFailed": return russian ? "Ошибка поиска" : "Search failed"
         default: return code

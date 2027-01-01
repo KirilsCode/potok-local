@@ -170,14 +170,30 @@ struct AccountConnection {
         return try await snapshot(selection, id)
     }
 
-    func preview(imported: LocalSource, target: String, id: UUID?, resumeId: String? = nil) async throws -> Preview {
+    func preview(imported: LocalSource, target: String, id: UUID?, resumeId: String? = nil, restoreSkips: String? = nil) async throws -> Preview {
         guard ["chrome", "csv"].contains(imported.kind), UUID(uuidString: imported.id) != nil,
               Self.validTrackPath("/api/tracks?provider=" + imported.dest.rawValue + "&id=" + target)
         else { throw Failure.malformed }
         var selection = ["source": imported.kind, "sourceId": imported.id,
                          "dest": imported.dest.rawValue, "targetId": target]
-        if id == nil { selection["resumeId"] = resumeId }
+        if id == nil {
+            selection["resumeId"] = resumeId
+            selection["restoreSkips"] = restoreSkips
+        }
         return try await snapshot(selection, id)
+    }
+
+    struct CSVSkipOffer: Decodable { let count: Int; let ticket: String }
+
+    func csvSkipPreflight(_ source: LocalSource, target: String) async throws -> CSVSkipOffer {
+        guard source.kind == "csv", source.dest == .youtube, !source.partial,
+              UUID(uuidString: source.id) != nil,
+              Self.validTrackPath("/api/tracks?provider=youtube&id=" + target) else { throw Failure.malformed }
+        let body = try JSONSerialization.data(withJSONObject: ["sourceId":source.id, "targetId":target])
+        let result: CSVSkipOffer = try await request("preview/csv-checkpoint", post:true, body:body)
+        guard result.count >= 0 && result.count <= 10000,
+              result.ticket.range(of: #"^[a-f0-9]{64}\z"#, options:.regularExpression) != nil else { throw Failure.malformed }
+        return result
     }
 
     private func snapshot(_ selection: [String: String], _ id: UUID?) async throws -> Preview {

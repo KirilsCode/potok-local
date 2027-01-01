@@ -3,6 +3,38 @@ import XCTest
 
 final class AccountPreviewTests: XCTestCase {
     @MainActor
+    func testCSVSkipsCheckedBeforeExplicitSearch() async throws {
+        let id = UUID(), source = UUID().uuidString
+        let ticket = String(repeating:"a", count:64)
+        var commands: [String] = []
+        let track = ["id":"a", "title":"Song", "artist":"Artist"]
+        let api = try AccountConnection(port:4317, transport: { request in
+            let path = try XCTUnwrap(request.url?.path)
+            if request.httpMethod == "POST" {
+                let payload = try XCTUnwrap(JSONSerialization.jsonObject(with: XCTUnwrap(request.httpBody)) as? [String:String])
+                commands.append(path)
+                if path == "/api/preview/csv-checkpoint" {
+                    XCTAssertEqual(payload, ["sourceId":source, "targetId":"PL_fixture"])
+                    return (try JSONSerialization.data(withJSONObject:["count":1, "ticket":ticket]), 200)
+                }
+                XCTAssertEqual(path, "/api/preview")
+                XCTAssertEqual(payload["restoreSkips"], ticket)
+            }
+            let row: [String:Any] = ["position":1, "source":track, "status":"skipped", "options":[]]
+            let review: [String:Any] = ["sequence":1, "generation":0, "choices":["0":NSNull()], "bulk":[], "reviewed":[]]
+            let snapshot: [String:Any] = ["id":id.uuidString, "source":"csv", "sourceId":source,
+                "dest":"youtube", "targetId":"PL_fixture", "status":"ready", "processed":1,
+                "total":1, "sourceExpected":1, "importPartial":false, "revision":1, "review":review, "rows":[row]]
+            return (try JSONSerialization.data(withJSONObject:snapshot), 200)
+        })
+        let input = AccountConnection.LocalSource(kind:"csv", id:source, dest:.youtube, partial:false)
+        let count = try await api.csvSkipPreflight(input, target:"PL_fixture")
+        XCTAssertEqual(count.count, 1)
+        let draft = try await api.preview(imported:input, target:"PL_fixture", id:nil, restoreSkips:count.ticket)
+        XCTAssertEqual(draft.decision(at:1), .skipped)
+        XCTAssertEqual(commands, ["/api/preview/csv-checkpoint", "/api/preview"])
+    }
+    @MainActor
     func testCSVSkipCheckpointUsesExplicitOwnerCommands() async throws {
         let id = UUID(), source = UUID().uuidString
         let track = ["id":"a", "title":"Song", "artist":"Artist"]
