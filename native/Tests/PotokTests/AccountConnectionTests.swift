@@ -33,6 +33,16 @@ final class AccountConnectionTests: XCTestCase {
                 if mode == "timeout" { throw URLError(.timedOut) }
                 result = ["readOnly":true,"reserved":true,"run":run.uuidString,"confirmation":next.uuidString,
                           "expires":deadline-1,"missing":mode == "mismatch" ? [all[1]] : [all[0],all[9]]]
+            case "start":
+                XCTAssertEqual(body["run"] as? String, run.uuidString.lowercased())
+                XCTAssertEqual(body["confirmation"] as? String, next.uuidString)
+                XCTAssertEqual(body["confirmed"] as? Bool, true)
+                throw URLError(.timedOut)
+            case "status":
+                XCTAssertEqual(body["run"] as? String, run.uuidString.lowercased())
+                XCTAssertNil(body["confirmation"])
+                result = ["targetId":"PL_ok", "revision":3, "run":run.uuidString.lowercased(), "running":false,
+                          "rows":[["position":1,"status":"accepted"],["position":10,"status":"uncertain"]]]
             default: throw AccountConnection.Failure.malformed
             }
             return (try JSONSerialization.data(withJSONObject:result), 200)
@@ -52,6 +62,22 @@ final class AccountConnectionTests: XCTestCase {
             if scenario == "success" {
                 XCTAssertEqual(model.reservationRun, run)
                 XCTAssertFalse(model.reservationUncertain)
+                let beforeStart = actions.count
+                await model.start(api, ownerContext:"wrong", approved:true)
+                await model.start(api, ownerContext:"owner-profile", approved:false)
+                XCTAssertEqual(actions.count, beforeStart)
+                await model.start(api, ownerContext:"owner-profile", approved:true)
+                XCTAssertTrue(model.startUncertain)
+                XCTAssertEqual(model.issue, .offline)
+                await model.start(api, ownerContext:"owner-profile", approved:true)
+                XCTAssertEqual(actions.filter { $0 == "start" }.count, 1)
+                await model.refreshStatus(api, ownerContext:"wrong")
+                XCTAssertTrue(model.outcomes.isEmpty)
+                await model.refreshStatus(api, ownerContext:"owner-profile")
+                XCTAssertFalse(model.startUncertain)
+                XCTAssertEqual(model.outcomes[1], .accepted)
+                XCTAssertEqual(model.outcomes[10], .uncertain)
+                XCTAssertEqual(actions.last, "status")
             } else {
                 XCTAssertNil(model.reservationRun)
                 XCTAssertTrue(model.reservationUncertain)

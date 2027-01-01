@@ -614,6 +614,10 @@ extension AccountConnection {
         @Published private(set) var reservationRun: UUID?
         private(set) var reservationAttempted = false
         private var reservationConfirmation: String?
+        @Published private(set) var startUncertain = false
+        @Published private(set) var running = false
+        @Published private(set) var outcomes: [Int: CSVSync.Outcome] = [:]
+        private(set) var startAttempted = false
         private var expectedFull: [Int:String] = [:]
         private var expectedOwner: String?
         private var token: String?
@@ -631,6 +635,9 @@ extension AccountConnection {
             if reservationAttempted { reservationUncertain = true }
             reservationRun = nil
             reservationConfirmation = nil
+            running = false
+            outcomes = [:]
+            if startAttempted { startUncertain = true }
             expectedFull = [:]
             expectedOwner = nil
         }
@@ -712,9 +719,70 @@ extension AccountConnection {
                 guard version == generation else { return }
                 reservationRun = run
                 reservationConfirmation = result.confirmation
+                self.expires = Date(timeIntervalSince1970: result.expires / 1000)
                 reservationUncertain = false
             } catch {
                 if version == generation { issue = error as? Failure ?? .offline }
+            }
+        }
+
+        private struct StartReceipt: Decodable { let run: String, running: Bool }
+
+        // An explicit action is required. Any attempted start consumes its local capability.
+        func start(_ api: AccountConnection, ownerContext: String, approved: Bool) async {
+            guard !busy, !startAttempted, approved, !reservationUncertain,
+                  !ownerContext.isEmpty, ownerContext == expectedOwner,
+                  let run = reservationRun, let nonce = reservationConfirmation,
+                  let expires, expires > Date() else { return }
+            reservationConfirmation = nil
+            startAttempted = true
+            startUncertain = true
+            let version = generation
+            busy = true
+            defer { busy = false }
+            do {
+                var input = base
+                input["syncAction"] = "start"
+                input["run"] = run.uuidString.lowercased()
+                input["compact"] = true
+                input["confirmation"] = nonce
+                input["confirmed"] = true
+                let result: StartReceipt = try await api.request(path, post:true,
+                    body: JSONSerialization.data(withJSONObject: input))
+                guard UUID(uuidString: result.run) == run, result.running else { throw Failure.malformed }
+                guard version == generation else { return }
+                running = true
+                startUncertain = false
+                issue = nil
+            } catch {
+                if version == generation { running = false; issue = error as? Failure ?? .offline }
+            }
+        }
+
+        func refreshStatus(_ api: AccountConnection, ownerContext: String) async {
+            guard !busy, startAttempted, !ownerContext.isEmpty, ownerContext == expectedOwner,
+                  let run = reservationRun else { return }
+            let version = generation
+            busy = true
+            defer { busy = false }
+            do {
+                var input = base
+                input["syncAction"] = "status"
+                input["run"] = run.uuidString.lowercased()
+                input["compact"] = true
+                let result: CSVSync.Receipt = try await api.request(path, post:true,
+                    body: JSONSerialization.data(withJSONObject: input))
+                guard result.targetId == (base["targetId"] as? String),
+                      result.revision == (base["revision"] as? Int),
+                      result.rows.map(\.position) == items.map(\.position),
+                      result.running == nil || (result.run.flatMap { UUID(uuidString: $0) }) == run else { throw Failure.malformed }
+                guard version == generation else { return }
+                outcomes = Dictionary(uniqueKeysWithValues: result.rows.map { ($0.position, $0.status) })
+                running = result.running == true
+                startUncertain = false
+                issue = result.code.map { .http($0) }
+            } catch {
+                if version == generation { outcomes = [:]; running = false; startUncertain = true; issue = error as? Failure ?? .offline }
             }
         }
 
