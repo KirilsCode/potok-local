@@ -789,3 +789,47 @@ test('unstarted subset reservation survives restart and blocks replacement witho
   assert.throws(() => reserve(restarted, missing.slice(0,10).map(row => row.id)), /Unverified/);
   assert.deepEqual(restarted.readSync(run).batches, []);
 });
+
+test('cancel only exact unstarted subset with durable lookup and no replay', t => {
+  for (const mode of ['cancel-first','start-first','uncertain']) {
+    const dir = mkdtempSync(join(tmpdir(), 'subset-cancel-'));
+    t.after(() => rmSync(dir, { recursive:true, force:true }));
+    const journal = writeCheckpoints(dir, true);
+    const missing = Array.from({length:12}, (_, i) => ({position:i+1,id:'rightvid'+(100+i)}));
+    const snapshot = {account:'owner',targetIDs:[],plan:{sourceId:randomUUID(),targetId:'PL_ok',revision:3,missing}};
+    const parent = randomUUID(), source = randomUUID();
+    const reserve = (store, ids) => reserveSyncSubset(store, dir,
+      bindSyncSubset(snapshot, structuredClone(snapshot), ids, dir, 1000), parent, source,
+      () => structuredClone(snapshot), 2000);
+    const run = reserve(journal, missing.slice(0,10).map(row => row.id));
+    const plan = journal.readSync(run).plan;
+    const restarted = writeCheckpoints(dir, true);
+    assert.deepEqual(restarted.lookupSyncSubset(undefined, plan), {run, cancelled:false, started:false});
+    for (const patch of [{account:'other'}, {targetId:'other'}, {sourceId:randomUUID()}, {revision:4},
+      {missing:[...plan.missing].reverse()}]) {
+      assert.throws(() => restarted.lookupSyncSubset(undefined, {...plan,...patch}), /Stale/);
+      assert.throws(() => restarted.cancelSyncSubset(run, {...plan,...patch}), /Stale/);
+    }
+    if (mode !== 'cancel-first') {
+      journal.recordSyncBatch(run, missing[0].id, 'intent', () => plan);
+      if (mode === 'uncertain') journal.recordSyncBatch(run, missing[0].id, 'uncertain', () => plan);
+      assert.throws(() => restarted.cancelSyncSubset(run, plan), /already started/);
+      assert.throws(() => reserve(restarted, missing.slice(10).map(row => row.id)), /Unverified/);
+      continue;
+    }
+    writeFileSync(join(dir, 'sync.json.tmp'), '', {mode:0o600});
+    assert.throws(() => restarted.cancelSyncSubset(run, plan));
+    unlinkSync(join(dir, 'sync.json.tmp'));
+    assert.equal(restarted.lookupSyncSubset(run, plan).cancelled, false);
+    restarted.cancelSyncSubset(run, plan);
+    restarted.cancelSyncSubset(run, plan);
+    assert.deepEqual(writeCheckpoints(dir, true).lookupSyncSubset(undefined, plan), {run, cancelled:true, started:false});
+    assert.throws(() => journal.recordSyncBatch(run, missing[0].id, 'intent', () => plan));
+    assert.equal(priorNativeAttempts(restarted, dir, 'PL_ok', 'owner', () => {}).size, 0);
+    const next = reserve(restarted, missing.slice(0,10).map(row => row.id));
+    assert.notEqual(next, run);
+    assert.equal(restarted.lookupSyncSubset(run, plan).cancelled, true);
+    restarted.cancelSyncSubset(run, plan);
+    assert.throws(() => restarted.cancelSyncSubset(run, {...plan,revision:4}), /Stale/);
+  }
+});
