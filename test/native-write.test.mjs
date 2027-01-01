@@ -768,3 +768,24 @@ test('recheck excludes only an exact live unstarted subset reservation', t => {
   assert.throws(() => check(), /Stale/);
   assert.equal(priorNativeAttempts(journal, dir, 'PL_ok', 'owner', grant).size, 10);
 });
+
+test('unstarted subset reservation survives restart and blocks replacement without sending', t => {
+  const dir = mkdtempSync(join(tmpdir(), 'subset-stranded-'));
+  t.after(() => rmSync(dir, { recursive:true, force:true }));
+  const journal = writeCheckpoints(dir, true);
+  const missing = Array.from({length:12}, (_, i) => ({position:i+1,id:'rightvid'+(100+i)}));
+  const snapshot = {account:'owner',targetIDs:[],plan:{sourceId:randomUUID(),targetId:'PL_ok',revision:3,missing}};
+  const parent = randomUUID(), source = randomUUID();
+  const reserve = (store, ids) => reserveSyncSubset(store, dir,
+    bindSyncSubset(snapshot, structuredClone(snapshot), ids, dir, 1000), parent, source,
+    () => structuredClone(snapshot), 2000);
+  const run = reserve(journal, missing.slice(0,10).map(row => row.id));
+  const restarted = writeCheckpoints(dir, true);
+  const saved = restarted.readSync(run);
+  assert.deepEqual(saved.batches, []);
+  assert.equal(restarted.syncCanStart(run), false);
+  assert.deepEqual(restarted.syncStatus(run, saved.plan).rows.map(row => row.status), Array(10).fill('notSent'));
+  assert.throws(() => reserve(restarted, missing.slice(10).map(row => row.id)), /Unverified/);
+  assert.throws(() => reserve(restarted, missing.slice(0,10).map(row => row.id)), /Unverified/);
+  assert.deepEqual(restarted.readSync(run).batches, []);
+});
