@@ -25,7 +25,7 @@ final class AccountPreviewTests: XCTestCase {
             let snapshot: [String:Any] = ["id":id.uuidString, "source":"csv", "sourceId":source,
                 "dest":"youtube", "targetId":"PL_fixture", "status":"ready", "processed":1,
                 "total":1, "sourceExpected":1, "importPartial":false, "revision":1, "review":review, "rows":[row]]
-            return (try JSONSerialization.data(withJSONObject:snapshot), 200)
+            return (try JSONSerialization.data(withJSONObject:snapshot), request.httpMethod == "POST" ? 202 : 200)
         })
         let input = AccountConnection.LocalSource(kind:"csv", id:source, dest:.youtube, partial:false)
         let count = try await api.csvSkipPreflight(input, target:"PL_fixture")
