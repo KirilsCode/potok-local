@@ -967,6 +967,67 @@ test('native account owner pipe, private profile, loopback and OAuth boundaries'
     assert.deepEqual((await postPipe(deltaPath, status, 200)).rows, acceptedRows);
     assert.deepEqual(JSON.parse(await readFile(join(root, 'accepted'))), [...JSON.parse(existing), 'rightvid033']);
 
+    // Synthetic journal transitions model acknowledgements without calling a provider write API.
+    const batchJournalPath = join(profile, 'sync.json');
+    const originalJournalForBatches = await readFile(batchJournalPath);
+    const originalAcceptedForBatches = await readFile(join(root, 'accepted'));
+    const batchKeys = Array.from({ length:12 }, (_, i) => 610+i);
+    const batchCSV = 'position,title,artist,spotify_id\n' + batchKeys.map((key, i) =>
+      [i+1, 'Cut'+key, 'Artist'+key, String(key).padStart(22, 'X')].join(',')).join('\n');
+    const [batchBase] = await pipeCommand(csv(batchCSV, 12), 200);
+    const batchPath = previewPath + '/' + (await postPipe(previewPath, { ...benchInput, sourceId:batchBase.importId }, 202)).id;
+    assert.equal((await poll(batchPath.split('/').pop())).data.status, 'ready');
+    const batchRows = batchKeys.map((key,i) => ({ position:i+1, id:'rightvid'+key }));
+    for (const row of batchRows)
+      await postPipe(batchPath + '/review', { ...row, candidateId:row.id, revision:row.position-1, id:undefined }, 200);
+    const [batchUpdate] = await pipeCommand(csv(batchCSV, 12), 200);
+    const batchInput = { sourceId:batchUpdate.importId, targetId:'PL_ok', revision:12, missingOnly:true };
+    const batchDelta = (body, code) => postPipe(batchPath + '/delta', { ...batchInput, ...body }, code);
+    const makeBatch = async ids => {
+      const plan = await batchDelta({ syncAction:'prepare' }, 200);
+      const selection = { syncAction:'subset', confirmation:plan.confirmation, ids };
+      assert.ok(Buffer.byteLength(batchPath + '/delta\t' + JSON.stringify({ ...batchInput, ...selection }) + '\n') <= 512);
+      const subset = await batchDelta(selection, 200);
+      const reserve = { syncAction:'subset-reserve', confirmation:subset.confirmation, confirmed:true };
+      assert.ok(Buffer.byteLength(batchPath + '/delta\t' + JSON.stringify({ ...batchInput, ...reserve }) + '\n') <= 512);
+      await batchDelta({ syncAction:'reserve', confirmation:subset.confirmation, confirmed:true, compact:true }, 409);
+      const result = await batchDelta(reserve, 200);
+      await batchDelta(reserve, 409);
+      return result;
+    };
+    await unlink(batchJournalPath);
+    const firstBatch = await makeBatch(batchRows.slice(0,10).map(row => row.id).reverse());
+    const seeded = JSON.parse(await readFile(batchJournalPath, 'utf8'));
+    assert.deepEqual(seeded.plan.missing, batchRows.slice(0,10));
+    seeded.batches = [{id:batchRows[0].id,state:'uncertain'}];
+    await writeFile(batchJournalPath, JSON.stringify(seeded));
+    await writeFile(join(root, 'accepted'), JSON.stringify([...JSON.parse(originalAcceptedForBatches), batchRows[0].id]));
+    const wrongOwnerPlan = await batchDelta({syncAction:'prepare'}, 200);
+    await writeFile(join(root, 'other-channel'), '');
+    await batchDelta({syncAction:'subset',confirmation:wrongOwnerPlan.confirmation,ids:[batchRows[10].id]}, 403);
+    await unlink(join(root, 'other-channel'));
+    await batchDelta({syncAction:'subset',confirmation:wrongOwnerPlan.confirmation,ids:[batchRows[10].id]}, 409);
+    const uncertainPlan = await batchDelta({syncAction:'prepare'}, 200);
+    const uncertainSubset = await batchDelta({syncAction:'subset', confirmation:uncertainPlan.confirmation, ids:[batchRows[10].id]}, 200);
+    await batchDelta({syncAction:'subset-reserve',confirmation:uncertainSubset.confirmation,confirmed:true}, 409);
+    seeded.batches = batchRows.slice(0,10).map(({id}) => ({id,state:'accepted'}));
+    await writeFile(batchJournalPath, JSON.stringify(seeded));
+    await writeFile(join(root, 'accepted'), JSON.stringify([...JSON.parse(originalAcceptedForBatches), ...batchRows.slice(0,10).map(row => row.id)]));
+    const finalPlan = await batchDelta({syncAction:'prepare'}, 200);
+    assert.deepEqual(finalPlan.missing, batchRows.slice(10));
+    const nextSubset = await batchDelta({syncAction:'subset',confirmation:finalPlan.confirmation,ids:batchRows.slice(10).map(row => row.id)}, 200);
+    await batchDelta({syncAction:'subset-reserve',confirmation:nextSubset.confirmation,confirmed:true,revision:11}, 409);
+    await batchDelta({syncAction:'subset-reserve',confirmation:nextSubset.confirmation,confirmed:true}, 409);
+    const refreshedPlan = await batchDelta({syncAction:'prepare'}, 200);
+    const refreshedSubset = await batchDelta({syncAction:'subset',confirmation:refreshedPlan.confirmation,ids:batchRows.slice(10).map(row => row.id)}, 200);
+    const secondBatch = await batchDelta({syncAction:'subset-reserve',confirmation:refreshedSubset.confirmation,confirmed:true}, 200);
+    assert.deepEqual(secondBatch.missing, batchRows.slice(10));
+    const storedBatches = JSON.parse(await readFile(batchJournalPath, 'utf8'));
+    assert.equal(storedBatches.archive.at(-1).run, firstBatch.run);
+    assert.deepEqual(storedBatches.plan.missing, batchRows.slice(10));
+    await writeFile(batchJournalPath, originalJournalForBatches);
+    await writeFile(join(root, 'accepted'), originalAcceptedForBatches);
+
     // Fresh review after restart. Exercise rollover and a partial second queue.
     const syncKeys = Array.from({ length:10 }, (_, i) => 610+i);
     const small = 'position,title,artist,spotify_id\n' + syncKeys.map((key, i) =>
