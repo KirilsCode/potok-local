@@ -610,6 +610,12 @@ extension AccountConnection {
         @Published private(set) var items: [Item] = []
         @Published private(set) var expires: Date?
         @Published private(set) var confirmed = false
+        @Published private(set) var reservationUncertain = false
+        @Published private(set) var reservationRun: UUID?
+        private(set) var reservationAttempted = false
+        private var reservationConfirmation: String?
+        private var expectedFull: [Int:String] = [:]
+        private var expectedOwner: String?
         private var token: String?
         private var path = ""
         private var base: [String: Any] = [:]
@@ -622,10 +628,15 @@ extension AccountConnection {
             expires = nil
             issue = nil
             confirmed = false
+            if reservationAttempted { reservationUncertain = true }
+            reservationRun = nil
+            reservationConfirmation = nil
+            expectedFull = [:]
+            expectedOwner = nil
         }
 
         func prepare(_ api: AccountConnection, _ draft: Preview, rows: [AccountProcess.CSVRow],
-                     full: [Int: String], selected: [Int]) async {
+                     full: [Int: String], selected: [Int], ownerContext: String? = nil) async {
             guard !busy else { return }
             invalidate()
             let version = generation
@@ -655,6 +666,53 @@ extension AccountConnection {
                 items = response.missing
                 expires = Date(timeIntervalSince1970: deadline / 1000)
                 token = nonce
+                expectedFull = full
+                expectedOwner = ownerContext
+            } catch {
+                if version == generation { issue = error as? Failure ?? .offline }
+            }
+        }
+
+        private struct Reservation: Decodable {
+            let readOnly, reserved: Bool
+            let run, confirmation: String
+            let expires: Double
+            let missing: [Item]
+        }
+
+        // Internal only. No UI invokes reservation until recovery and start are connected.
+        func reserve(_ api: AccountConnection, _ draft: Preview, rows: [AccountProcess.CSVRow],
+                     full: [Int:String], selected: [Int], ownerContext: String) async {
+            guard !busy, !reservationAttempted, let token, let expires else { return }
+            guard !ownerContext.isEmpty, expectedOwner == ownerContext, full == expectedFull,
+                  selected == items.map(\.position),
+                  selected.map({ full[$0] }) == items.map({ Optional($0.id) }),
+                  rows.first?.importId == (base["sourceId"] as? String),
+                  draft.targetId == (base["targetId"] as? String),
+                  draft.revision == (base["revision"] as? Int),
+                  path == "preview/" + draft.id.uuidString.lowercased() + "/delta",
+                  expires > Date() else { invalidate(); issue = .busy; return }
+            self.token = nil
+            reservationAttempted = true
+            reservationUncertain = true
+            let version = generation
+            busy = true
+            defer { busy = false }
+            do {
+                var input = base
+                input["syncAction"] = "subset-reserve"
+                input["confirmation"] = token
+                input["confirmed"] = true
+                let result: Reservation = try await api.request(path, post:true,
+                    body: JSONSerialization.data(withJSONObject: input))
+                guard result.readOnly, result.reserved, result.missing == items,
+                      let run = UUID(uuidString: result.run), UUID(uuidString: result.confirmation) != nil,
+                      result.expires <= expires.timeIntervalSince1970 * 1000,
+                      result.expires > Date().timeIntervalSince1970 * 1000 else { throw Failure.malformed }
+                guard version == generation else { return }
+                reservationRun = run
+                reservationConfirmation = result.confirmation
+                reservationUncertain = false
             } catch {
                 if version == generation { issue = error as? Failure ?? .offline }
             }

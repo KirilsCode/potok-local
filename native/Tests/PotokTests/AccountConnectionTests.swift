@@ -4,6 +4,66 @@ import SwiftUI
 
 final class AccountConnectionTests: XCTestCase {
     @MainActor
+    func testSubsetReservationConsumesConsentAndRejectsMismatch() async throws {
+        let draft = try JSONDecoder().decode(AccountConnection.Preview.self, from: Data("""
+        {"id":"\(UUID())","source":"csv","sourceId":"old","dest":"youtube","targetId":"PL_ok",
+         "importPartial":false,"status":"ready","processed":12,"revision":3}
+        """.utf8))
+        let rows = (1...12).map { position in AccountProcess.CSVRow(importId:"fresh", partial:false,
+            row:position+1, position:position, title:"Fixture", artist:"", ids:[:], unavailable:false) }
+        let ids = Dictionary(uniqueKeysWithValues: (1...12).map { ($0, String(format:"rightvid%03d", $0)) })
+        let all = (1...12).map { ["position":$0,"id":ids[$0]!] as [String:Any] }
+        let states = (1...12).map { ["position":$0,"reason":"missing"] as [String:Any] }
+        let deadline = Date().addingTimeInterval(60).timeIntervalSince1970 * 1000
+        let run = UUID(), next = UUID()
+        var actions: [String] = []
+        var mode = "success"
+        let api = try AccountConnection(port:4317, transport: { request in
+            let body = try XCTUnwrap(JSONSerialization.jsonObject(with: try XCTUnwrap(request.httpBody)) as? [String:Any])
+            let action = try XCTUnwrap(body["syncAction"] as? String)
+            actions.append(action)
+            let result: [String:Any]
+            switch action {
+            case "prepare": result = ["readOnly":true,"sourceId":"fresh","targetId":"PL_ok","total":12,"revision":3,
+                "confirmation":"first","expires":deadline,"missing":all,"rows":states]
+            case "subset": result = ["readOnly":true,"confirmation":"second","expires":deadline-1,"missing":[all[0],all[9]]]
+            case "subset-reserve":
+                XCTAssertEqual(body["confirmation"] as? String, "second")
+                XCTAssertEqual(body["confirmed"] as? Bool, true)
+                if mode == "timeout" { throw URLError(.timedOut) }
+                result = ["readOnly":true,"reserved":true,"run":run.uuidString,"confirmation":next.uuidString,
+                          "expires":deadline-1,"missing":mode == "mismatch" ? [all[1]] : [all[0],all[9]]]
+            default: throw AccountConnection.Failure.malformed
+            }
+            return (try JSONSerialization.data(withJSONObject:result), 200)
+        })
+        for scenario in ["success", "timeout", "mismatch"] {
+            mode = scenario
+            let model = AccountConnection.CSVSubsetConsent()
+            await model.prepare(api, draft, rows:rows, full:ids, selected:[1,10], ownerContext:"owner-profile")
+            await model.reserve(api, draft, rows:rows, full:ids, selected:[1,10], ownerContext:"wrong")
+            XCTAssertFalse(model.reservationAttempted)
+            await model.prepare(api, draft, rows:rows, full:ids, selected:[1,10], ownerContext:"owner-profile")
+            await model.reserve(api, draft, rows:rows, full:ids, selected:[1,10], ownerContext:"owner-profile")
+            let count = actions.count
+            await model.reserve(api, draft, rows:rows, full:ids, selected:[1,10], ownerContext:"owner-profile")
+            XCTAssertEqual(actions.count, count)
+            XCTAssertTrue(model.reservationAttempted)
+            if scenario == "success" {
+                XCTAssertEqual(model.reservationRun, run)
+                XCTAssertFalse(model.reservationUncertain)
+            } else {
+                XCTAssertNil(model.reservationRun)
+                XCTAssertTrue(model.reservationUncertain)
+                XCTAssertEqual(model.issue, scenario == "timeout" ? .offline : .malformed)
+            }
+            model.invalidate()
+            XCTAssertNil(model.reservationRun)
+            XCTAssertTrue(model.reservationAttempted)
+        }
+    }
+
+    @MainActor
     func testSubsetConsentReadOnlyAndMismatch() async throws {
         let draft = try JSONDecoder().decode(AccountConnection.Preview.self, from: Data("""
         {"id":"\(UUID())","source":"csv","sourceId":"old","dest":"youtube","targetId":"PL_ok",
