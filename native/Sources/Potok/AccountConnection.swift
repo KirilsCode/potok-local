@@ -902,6 +902,7 @@ extension AccountConnection {
                       let run = fresh.run, UUID(uuidString: run) != nil, run == expected.run,
                       let parent = fresh.parentId, UUID(uuidString: parent) != nil, parent == expected.parentId,
                       let source = fresh.sourceId, UUID(uuidString: source) != nil, source == expected.sourceId,
+                      fresh.parentSourceId == expected.parentSourceId, fresh.subset == expected.subset,
                       fresh.targetId == expected.targetId, fresh.revision == expected.revision,
                       !fresh.rows.isEmpty, fresh.rows.count <= CSVSync.limit,
                       fresh.rows.map(\.position) == Array(Set(fresh.rows.map(\.position))).sorted(),
@@ -919,6 +920,53 @@ extension AccountConnection {
     }
 
     @MainActor
+    final class SyncReservationRecovery: ObservableObject {
+        private struct Reply: Decodable { let run: String, cancelled: Bool, started: Bool }
+        enum State: Equatable { case unknown, unstarted, started, cancelled }
+        @Published private(set) var state: State = .unknown
+        @Published private(set) var busy = false
+        @Published private(set) var failed = false
+        private var generation = 0
+        func clear() { generation += 1; state = .unknown; failed = false }
+
+        func lookup(_ api: AccountConnection, receipt: CSVSync.Receipt) async {
+            await execute(api, receipt:receipt, cancel:false)
+        }
+        func cancel(_ api: AccountConnection, receipt: CSVSync.Receipt) async {
+            guard state == .unstarted else { return }
+            await execute(api, receipt:receipt, cancel:true)
+        }
+        private func execute(_ api: AccountConnection, receipt: CSVSync.Receipt, cancel: Bool) async {
+            guard !busy else { return }
+            state = .unknown
+            failed = false
+            let version = generation
+            busy = true
+            defer { busy = false }
+            do {
+                guard receipt.subset == true, let run = receipt.run, UUID(uuidString:run) != nil,
+                      let parent = receipt.parentId, UUID(uuidString:parent) != nil,
+                      let parentSource = receipt.parentSourceId, UUID(uuidString:parentSource) != nil,
+                      let source = receipt.sourceId, UUID(uuidString:source) != nil,
+                      (1...CSVSync.limit).contains(receipt.rows.count),
+                      receipt.rows.map(\.position) == Array(Set(receipt.rows.map(\.position))).sorted(),
+                      receipt.rows.allSatisfy({ $0.position > 0 && $0.id != nil }),
+                      Set(receipt.rows.compactMap(\.id)).count == receipt.rows.count else { throw Failure.malformed }
+                let input: [String:Any] = ["syncAction":cancel ? "subset-cancel" : "subset-lookup",
+                    "run":run.lowercased(), "sourceId":source, "parentSourceId":parentSource,
+                    "targetId":receipt.targetId, "revision":receipt.revision, "missingOnly":true,
+                    "ids":receipt.rows.compactMap(\.id)]
+                let result: Reply = try await api.request("preview/" + parent.lowercased() + "/delta", post:true,
+                    body:JSONSerialization.data(withJSONObject:input))
+                guard UUID(uuidString:result.run) == UUID(uuidString:run),
+                      !(result.cancelled && result.started), !cancel || result.cancelled else { throw Failure.malformed }
+                guard version == generation else { return }
+                state = result.cancelled ? .cancelled : result.started ? .started : .unstarted
+            } catch { if version == generation { failed = true } }
+        }
+    }
+
+    @MainActor
     final class CSVSync: ObservableObject {
         static let limit = 10
         enum Outcome: String, Decodable { case accepted, uncertain, notSent }
@@ -932,7 +980,8 @@ extension AccountConnection {
             let run: String?, running: Bool?, stopRequested: Bool?, code: Int?
             struct Row: Decodable { let position: Int, status: Outcome; let id: String? }
             let targetId: String, revision: Int, rows: [Row]
-            let parentId: String?, sourceId: String?
+            let parentId: String?, parentSourceId: String?, sourceId: String?
+            let subset: Bool?
         }
         @Published private(set) var busy = false
         @Published private(set) var submitted = false

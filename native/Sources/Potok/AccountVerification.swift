@@ -205,7 +205,7 @@ struct AccountHistory: View {
             } catch { if !Task.isCancelled { failed = true } }
         }
         .sheet(isPresented: $showingSync) {
-            if let sync = history?.sync { SyncSavedReport(panel:panel, expected:sync, ru:ru) }
+            if let sync = history?.sync { SyncSavedReport(panel:panel, api:api, expected:sync, ru:ru) }
         }
         .sheet(item: $selected) { entry in
             AccountVerification(api: api, ru: ru, draftID: entry.id.uuidString, target: entry.targetId)
@@ -216,10 +216,13 @@ struct AccountHistory: View {
 @MainActor
 private struct SyncSavedReport: View {
     @ObservedObject var panel: AccountPanel
+    let api: AccountConnection
     let expected: AccountConnection.CSVSync.Receipt
     let ru: Bool
     @Environment(\.dismiss) private var dismiss
     @StateObject private var model = AccountConnection.SyncHistoryReport()
+    @StateObject private var recovery = AccountConnection.SyncReservationRecovery()
+    @State private var confirmCancellation = false
     var body: some View {
         VStack(alignment: .leading, spacing: 10) {
             Text(ru ? "Отчёт синхронизации" : "Sync report").font(.headline)
@@ -234,15 +237,43 @@ private struct SyncSavedReport: View {
                         }
                     }
                 }.frame(maxHeight:300)
-                Text(ru ? "Только чтение. Перенос не возобновляется." : "Read only. Transfer does not resume.")
+                Text(ru ? "Перенос не возобновляется автоматически." : "The transfer does not resume automatically.")
+                if receipt.subset == true {
+                    switch recovery.state {
+                    case .unstarted:
+                        Text(ru ? "Резерв не запущен." : "Reservation not started.")
+                        Button(ru ? "Отменить резерв…" : "Cancel reservation…") { confirmCancellation = true }
+                            .disabled(recovery.busy)
+                    case .started: Text(ru ? "Задание начато. Отмена резерва недоступна." : "Job started. Reservation cannot be cancelled.")
+                    case .cancelled: Text(ru ? "Резерв отменён. Для новой партии нужно новое подтверждение." : "Reservation cancelled. A new selection requires fresh consent.")
+                    case .unknown:
+                        Text(ru ? "Состояние резерва не подтверждено." : "Reservation state is unconfirmed.")
+                        Button(ru ? "Проверить резерв" : "Check reservation") { Task { await recovery.lookup(api, receipt:receipt) } }
+                            .disabled(recovery.busy)
+                    }
+                    if recovery.busy { ProgressView() }
+                    if recovery.failed { Text(ru ? "Не удалось проверить состояние. Повторите проверку." : "Could not verify state. Check again.") }
+                }
             } else if model.failed {
                 Text(ru ? "Отчёт недоступен или контекст изменился." : "Report unavailable or context changed.")
             } else { ProgressView() }
             Button(ru ? "Закрыть" : "Close") { dismiss() }.keyboardShortcut(.cancelAction)
         }.padding().frame(width:460)
-        .task { await model.load(expected:expected) { try await panel.history() } }
-        .onChange(of:panel.statusGeneration) { _ in model.clear(); dismiss() }
-        .onDisappear { model.clear() }
+        .confirmationDialog(ru ? "Отменить незапущенный резерв?" : "Cancel the unstarted reservation?",
+                            isPresented:$confirmCancellation) {
+            Button(ru ? "Отменить резерв" : "Cancel reservation", role:.destructive) {
+                if let receipt = model.receipt { Task { await recovery.cancel(api, receipt:receipt) } }
+            }
+            Button(ru ? "Назад" : "Back", role:.cancel) {}
+        } message: {
+            Text(ru ? "Для новой партии потребуется новое подтверждение." : "A new selection requires fresh consent.")
+        }
+        .task {
+            await model.load(expected:expected) { try await panel.history() }
+            if let receipt = model.receipt, receipt.subset == true { await recovery.lookup(api, receipt:receipt) }
+        }
+        .onChange(of:panel.statusGeneration) { _ in model.clear(); recovery.clear(); dismiss() }
+        .onDisappear { model.clear(); recovery.clear() }
     }
 }
 #endif

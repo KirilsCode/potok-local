@@ -4,6 +4,64 @@ import SwiftUI
 
 final class AccountConnectionTests: XCTestCase {
     @MainActor
+    func testSubsetRecoveryLookupAndExplicitCancel() async throws {
+        let run = UUID(), parent = UUID(), source = UUID(), parentSource = UUID()
+        let history = try JSONDecoder().decode(AccountProcess.History.self, from:Data("""
+        {"incomplete":false,"entries":[],"sync":{"run":"\(run)","parentId":"\(parent)",
+         "parentSourceId":"\(parentSource)","sourceId":"\(source)","subset":true,"targetId":"PL_ok","revision":3,
+         "rows":[{"position":1,"id":"rightvid001","status":"notSent"}]}}
+        """.utf8))
+        let receipt = try XCTUnwrap(history.sync)
+        var actions:[String] = []
+        var mode = "unstarted"
+        let api = try AccountConnection(port:4317, transport: { request in
+            let body = try XCTUnwrap(JSONSerialization.jsonObject(with:try XCTUnwrap(request.httpBody)) as? [String:Any])
+            let action = try XCTUnwrap(body["syncAction"] as? String)
+            actions.append(action)
+            XCTAssertEqual(body["run"] as? String, run.uuidString.lowercased())
+            XCTAssertEqual(body["ids"] as? [String], ["rightvid001"])
+            XCTAssertEqual(body["parentSourceId"] as? String, parentSource.uuidString)
+            if mode == "timeout" { throw URLError(.timedOut) }
+            if mode == "forbidden" { return (Data("{}".utf8), 403) }
+            let output:[String:Any] = ["run":mode == "wrong" ? UUID().uuidString : run.uuidString,
+                "started":mode == "started", "cancelled":action == "subset-cancel"]
+            return (try JSONSerialization.data(withJSONObject:output), 200)
+        })
+        let model = AccountConnection.SyncReservationRecovery()
+        await model.lookup(api, receipt:receipt)
+        XCTAssertEqual(model.state, .unstarted)
+        mode = "timeout"
+        await model.cancel(api, receipt:receipt)
+        XCTAssertEqual(model.state, .unknown)
+        XCTAssertTrue(model.failed)
+        let attempted = actions.count
+        await model.cancel(api, receipt:receipt)
+        XCTAssertEqual(actions.count, attempted)
+        mode = "wrong"
+        await model.lookup(api, receipt:receipt)
+        XCTAssertEqual(model.state, .unknown)
+        XCTAssertTrue(model.failed)
+        mode = "forbidden"
+        await model.lookup(api, receipt:receipt)
+        XCTAssertTrue(model.failed)
+        mode = "started"
+        await model.lookup(api, receipt:receipt)
+        XCTAssertEqual(model.state, .started)
+        let started = actions.count
+        await model.cancel(api, receipt:receipt)
+        XCTAssertEqual(actions.count, started)
+        mode = "unstarted"
+        await model.lookup(api, receipt:receipt)
+        await model.cancel(api, receipt:receipt)
+        XCTAssertEqual(model.state, .cancelled)
+        let cancelled = actions.count
+        await model.cancel(api, receipt:receipt)
+        XCTAssertEqual(actions.count, cancelled)
+        model.clear()
+        XCTAssertEqual(model.state, .unknown)
+    }
+
+    @MainActor
     func testSavedSyncReportReloadsExactJobAndClearsStaleContext() async throws {
         let run = UUID(), parent = UUID(), source = UUID()
         func history(_ job: UUID, second: String = "uncertain") throws -> AccountProcess.History {
