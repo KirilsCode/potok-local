@@ -39,6 +39,64 @@ final class CompositionTests: XCTestCase {
     }
 
     @MainActor
+    func testSubsetWindowTransportAndJournal() async throws {
+        let fixture = try SubsetWindowFixture()
+        defer { try? FileManager.default.removeItem(at:fixture.root) }
+        let api = try AccountConnection(port:4317, transport:fixture.send)
+        let first = AccountConnection.CSVSubsetConsent()
+        let chosen = Array(1...10)
+        await first.prepare(api, fixture.draft, rows:fixture.rows, full:fixture.ids,
+                            selected:chosen, ownerContext:"fixture")
+        XCTAssertEqual(first.items.map(\.position), chosen)
+        await first.apply(api, fixture.draft, rows:fixture.rows, full:fixture.ids,
+                          selected:chosen, ownerContext:"fixture", approved:true)
+        await first.refreshStatus(api, ownerContext:"fixture")
+        XCTAssertEqual(first.outcomes.count, 10)
+        await first.stop(api, ownerContext:"fixture")
+        XCTAssertTrue(first.stopRequested)
+        let remaining = try await api.missingPlan(fixture.draft, rows:fixture.rows)
+        XCTAssertEqual(remaining.keys.sorted(), [11,12])
+        let second = AccountConnection.CSVSync()
+        await second.prepare(api, fixture.draft, fixture.rows, ids:remaining)
+        XCTAssertEqual(fixture.starts, [chosen])
+        await second.confirm(api)
+        await second.refresh(api)
+        XCTAssertEqual(second.outcomes, [11:.accepted,12:.accepted])
+        XCTAssertEqual(try fixture.history(), [chosen,[11,12]])
+    }
+
+    @MainActor
+    func testInteractiveSubsetTransfer() async throws {
+        try XCTSkipUnless(ProcessInfo.processInfo.environment["POTOK_MANUAL_SUBSET_GUI"] == "1")
+        let fixture = try SubsetWindowFixture()
+        defer { try? FileManager.default.removeItem(at:fixture.root) }
+        let api = try AccountConnection(port:4317, transport:fixture.send, open:{ _ in
+            XCTFail("Unexpected browser action")
+            return false
+        })
+        let panel = AccountPanel(api:api)
+        let app = NSApplication.shared
+        app.setActivationPolicy(.regular)
+        let window = NSWindow(contentRect:NSRect(x:100,y:100,width:620,height:580),
+                              styleMask:[.titled,.resizable], backing:.buffered, defer:false)
+        window.title = "Potok · Synthetic subset fixture"
+        window.contentView = NSHostingView(rootView:SubsetFixtureWindow(fixture:fixture, api:api, panel:panel))
+        window.makeKeyAndOrderFront(nil)
+        app.activate(ignoringOtherApps:true)
+        defer { window.orderOut(nil) }
+        // Await a human operator while AppKit processes input. Standard CI skips this test.
+        for _ in 0..<2400 {
+            if fixture.finished { break }
+            try await Task.sleep(nanoseconds:100_000_000)
+        }
+        XCTAssertTrue(fixture.finished, "Interactive session did not reach Finish")
+        XCTAssertEqual(fixture.starts, [Array(1...10),[11,12]])
+        XCTAssertEqual(fixture.accepted, Array(1...12))
+        XCTAssertEqual(fixture.stops, 1)
+        XCTAssertTrue(fixture.historyOpened)
+    }
+
+    @MainActor
     func testProductionAccountViewWithSyntheticTransportAndTwelveRows() async throws {
         let files = FileManager.default
         let root = files.temporaryDirectory.appendingPathComponent("PotokGUIHarness-" + UUID().uuidString, isDirectory:true)
