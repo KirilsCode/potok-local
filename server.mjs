@@ -1348,6 +1348,29 @@ async function nativeImportDelta(id, body) {
         subset:capability, confirmation, expires:Math.min(item.expires, capability.expires) };
       return { readOnly:true, missing:capability.missing, confirmation, expires:syncReservation.expires };
     }
+    if (syncAction === 'subset-reserve') {
+      const item = syncReservation;
+      reject(!item?.subset || item.id !== id || item.confirmation !== input.confirmation, 'Refresh plan', 409);
+      syncReservation = undefined;
+      reject(item.job !== preview || preview.profile !== native.profile || item.expires <= Date.now() ||
+        !isDeepStrictEqual(input, { ...item.input, confirmation:item.confirmation, confirmed:true }), 'Refresh plan', 409);
+      const current = await compareImports(id, item.input);
+      const check = () => {
+        checkPreviewLimit();
+        reject(item.job !== preview || preview.profile !== native.profile || preview.transfer ||
+          preview.draft.status !== 'ready' || preview.draft.expiresAt <= Date.now() ||
+          item.expires <= Date.now() || native.imported('csv')?.importId !== current.plan.sourceId ||
+          preview.to.current().userId !== current.account, 'Refresh plan', 409);
+        return current;
+      };
+      native.assertMutable();
+      const { reserveSyncSubset } = await import('./lib/native-write.mjs');
+      try {
+        const run = reserveSyncSubset(writes, native.profile, item.subset, preview.draft.id,
+          preview.imported.importId, check);
+        return { readOnly:true, reserved:true, run, missing:item.subset.missing };
+      } catch { throw new AppError('Cannot reserve sync subset', 409); }
+    }
     if (syncAction === 'subset-confirm') {
       const item = syncReservation;
       reject(!item?.subset || item.id !== id || item.confirmation !== input.confirmation, 'Refresh plan', 409);

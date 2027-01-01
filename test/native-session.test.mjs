@@ -995,6 +995,28 @@ test('native account owner pipe, private profile, loopback and OAuth boundaries'
       const p = await delta({ syncAction:'prepare' }, 200);
       await delta({ syncAction:'subset', confirmation:p.confirmation, ids }, 400);
     }
+    // The fixture already has a completed journal; restore it after testing the isolated reservation.
+    const journalFile = join(profile, 'sync.json');
+    const originalJournal = await readFile(journalFile);
+    await unlink(journalFile);
+    const initialReserve = await delta({ syncAction:'prepare' }, 200);
+    const chosenReserve = await delta({ syncAction:'subset', confirmation:initialReserve.confirmation,
+      ids:exact.slice(0,10).map(row => row.id).reverse() }, 200);
+    const reserveSubset = { syncAction:'subset-reserve', confirmation:chosenReserve.confirmation, confirmed:true };
+    assert.ok(Buffer.byteLength(next + '/delta\t' + JSON.stringify({ ...deltaBase, ...reserveSubset }) + '\n') <= 512);
+    const reservedSubset = await delta(reserveSubset, 200);
+    assert.deepEqual(reservedSubset.missing, exact);
+    assert.deepEqual(JSON.parse(await readFile(journalFile)).plan.missing, exact);
+    await delta(reserveSubset, 409);
+    await delta({ syncAction:'start', run:reservedSubset.run, compact:true, confirmed:true,
+      confirmation:chosenReserve.confirmation }, 409);
+    await writeFile(journalFile, originalJournal);
+    const expiresPrepare = await delta({ syncAction:'prepare' }, 200);
+    const expiresSubset = await delta({ syncAction:'subset', confirmation:expiresPrepare.confirmation, ids:[exact[0].id] }, 200);
+    await writeFile(join(root, 'expire-consent'), '');
+    await delta({ syncAction:'subset-reserve', confirmation:expiresSubset.confirmation, confirmed:true }, 409);
+    await unlink(join(root, 'expire-consent'));
+    await delta({ syncAction:'subset-reserve', confirmation:expiresSubset.confirmation, confirmed:true }, 409);
     const prepared = await delta({ syncAction:'prepare' }, 200);
     assert.deepEqual(prepared.missing, exact);
     const consentFor = plan => ({ syncAction:'reserve', confirmed:true, confirmation:plan.confirmation, compact:true });
