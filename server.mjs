@@ -1303,6 +1303,29 @@ async function nativeImportDelta(id, body) {
   try {
     const { syncAction, ...input } = body;
     if (syncAction === 'status') return syncReadback(id, input);
+    if (syncAction === 'subset-lookup' || syncAction === 'subset-cancel') {
+      const saved = writes.readSync(input.run);
+      const grant = nativeGrant('youtube');
+      reject(!saved || saved.subset !== true || writes.nativeProfile !== native.profile ||
+        saved.plan.account !== grant.current().userId, 'Sync unavailable', 403);
+      const { parentId, parentSourceId, sourceId, targetId, revision, missing } = saved.plan;
+      const expected = { sourceId, parentSourceId, targetId, revision, missingOnly:true,
+        ids:missing.map(row => row.id), ...(input.run === undefined ? {} : { run:saved.run }) };
+      reject(parentId !== id || !isDeepStrictEqual(input, expected) ||
+        (syncAction === 'subset-cancel' && input.run === undefined), 'Stale sync reservation', 409);
+      const targets = await grant.playlists();
+      reject(!targets.some(target => target.id === targetId) || grant.current().userId !== saved.plan.account ||
+        writes.nativeProfile !== native.profile, 'Sync unavailable', 403);
+      try {
+        const result = writes.lookupSyncSubset(input.run, saved.plan);
+        if (syncAction === 'subset-cancel') {
+          writes.cancelSyncSubset(saved.run, saved.plan);
+          if (pendingSync?.reference?.run === saved.run) pendingSync = undefined;
+          return { ...result, cancelled:true };
+        }
+        return result;
+      } catch { throw new AppError('Stale sync reservation', 409); }
+    }
     if (syncAction === 'apply' || syncAction === 'start') {
       const pending = pendingSync;
       reject(!pending || pending.id !== id || pending.confirmation !== input.confirmation, 'Refresh sync', 409);

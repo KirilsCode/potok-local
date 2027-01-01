@@ -1053,6 +1053,9 @@ test('native account owner pipe, private profile, loopback and OAuth boundaries'
     try {
       await batchDelta(lostStart, 200);
       await until(async () => (await readFile(join(root, 'sync-sent'), 'utf8')).endsWith('rightvid611'));
+      const occupied = {syncAction:'subset-cancel',run:lostBatch.run,parentSourceId:batchBase.importId,
+        ids:batchRows.slice(0,10).map(row => row.id)};
+      await batchDelta(occupied, 409);
       await batchDelta(lostStop, 200);
       await batchDelta(lostStop, 200);
     } finally { await unlink(join(root, 'hold')); await unlink(join(root, 'subset-hold')); }
@@ -1067,6 +1070,10 @@ test('native account owner pipe, private profile, loopback and OAuth boundaries'
     await restart();
     await batchDelta(lostStart, 409);
     await batchDelta(lostStop, 409);
+    const lostLookup = {syncAction:'subset-lookup',run:lostBatch.run,parentSourceId:batchBase.importId,
+      ids:batchRows.slice(0,10).map(row => row.id)};
+    assert.deepEqual(await batchDelta(lostLookup, 200), {run:lostBatch.run,cancelled:false,started:true});
+    await batchDelta({...lostLookup,syncAction:'subset-cancel'}, 409);
     assert.deepEqual((await batchDelta(lostStatus, 200)).rows, lostRows);
     assert.deepEqual((await pipeCommand('history', 200)).sync.rows, lostRows.map((row,i) => ({...row,id:batchRows[i].id})));
     assert.equal((await readFile(join(root, 'sync-sent'), 'utf8')).slice(beforeBatchSent.length),
@@ -1165,6 +1172,33 @@ test('native account owner pipe, private profile, loopback and OAuth boundaries'
     const reservedSubset = await delta(reserveSubset, 200);
     assert.deepEqual(reservedSubset.missing, exact);
     assert.deepEqual(JSON.parse(await readFile(journalFile)).plan.missing, exact);
+    // Discard the reserve response and recover its exact plan through read-only lookup.
+    const lookup = {syncAction:'subset-lookup', parentSourceId:base.importId, ids:exact.map(row => row.id)};
+    assert.ok(Buffer.byteLength(next + '/delta\t' + JSON.stringify({...deltaBase,...lookup}) + '\n') <= 512);
+    const found = await delta(lookup, 200);
+    assert.deepEqual(found, {run:reservedSubset.run,cancelled:false,started:false});
+    await delta({...lookup, ids:[...lookup.ids].reverse()}, 409);
+    await delta({...lookup, parentSourceId:randomUUID()}, 409);
+    await delta({...lookup, targetId:'PL_other'}, 409);
+    await delta({...lookup, run:randomUUID()}, 403);
+    await delta({...lookup, syncAction:'subset-cancel'}, 409);
+    await writeFile(join(root, 'other-channel'), '');
+    await delta(lookup, 403);
+    await unlink(join(root, 'other-channel'));
+    const cancel = {...lookup,syncAction:'subset-cancel',run:found.run};
+    assert.ok(Buffer.byteLength(next + '/delta\t' + JSON.stringify({...deltaBase,...cancel}) + '\n') <= 512);
+    assert.deepEqual(await delta(cancel, 200), {run:found.run,cancelled:true,started:false});
+    assert.deepEqual(await delta(cancel, 200), {run:found.run,cancelled:true,started:false});
+    await delta({...cancel,revision:9}, 409);
+    await delta({syncAction:'start',run:found.run,compact:true,confirmed:true,confirmation:reservedSubset.confirmation}, 409);
+    const freshAfterCancel = await delta({syncAction:'prepare'}, 200);
+    assert.deepEqual(freshAfterCancel.missing, exact);
+    const freshSelection = await delta({syncAction:'subset', confirmation:freshAfterCancel.confirmation,
+      ids:exact.slice(0,2).map(row => row.id)}, 200);
+    const freshReservation = await delta({syncAction:'subset-reserve', confirmation:freshSelection.confirmation, confirmed:true}, 200);
+    assert.notEqual(freshReservation.run, found.run);
+    assert.deepEqual(freshReservation.missing, exact.slice(0,2));
+    await delta({...lookup, syncAction:'subset-cancel', run:freshReservation.run, ids:exact.slice(0,2).map(row => row.id)}, 200);
     await delta(reserveSubset, 409);
     await delta({ syncAction:'start', run:reservedSubset.run, compact:true, confirmed:true,
       confirmation:chosenReserve.confirmation }, 409);
