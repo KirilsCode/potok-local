@@ -1439,7 +1439,7 @@ async function nativeImportDelta(id, body) {
   finally { comparingImports = false; }
 }
 
-async function compareImports(id, body) {
+async function compareImports(id, body, recheck) {
   const planning = body.missingOnly === true;
   const job = preview;
   const draft = job?.draft;
@@ -1471,7 +1471,16 @@ async function compareImports(id, body) {
   reject(tracks.some(track => !track.id || track.unavailable), 'Incomplete target', 409);
   const destination = indexDestination(tracks);
   const account = job.to.current().userId;
-  const excluded = planning && native.priorNativeAttempts(writes, native.profile, draft.targetId, account, nativeGrant);
+  if (recheck) {
+    const binding = recheck.binding;
+    reject(!planning || binding?.parentId !== draft.id || binding.parentSourceId !== job.imported.importId ||
+      binding.sourceId !== fresh.importId || binding.targetId !== draft.targetId ||
+      binding.account !== account || binding.revision !== (draft.review?.sequence ?? 0), 'Stale sync recheck', 409);
+  }
+  const excluded = planning && (recheck
+    ? native.priorNativeAttemptsForRecheck(writes, native.profile, draft.targetId, account, nativeGrant,
+      recheck.run, recheck.binding)
+    : native.priorNativeAttempts(writes, native.profile, draft.targetId, account, nativeGrant));
   const candidates = new Map();
   const previous = new Map();
   draft.rows.forEach(({ track }, i) => {

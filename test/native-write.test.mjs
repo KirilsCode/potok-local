@@ -5,7 +5,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { randomUUID } from 'node:crypto';
 import { reconcile } from '../lib/potok-engine.mjs';
-import { checkSyncSubsetStart, reserveSyncSubset, bindSyncSubset, previewSyncSubset, priorNativeAttempts, appendSyncOne, appendSyncQueue, applyNativePlan, bindNativeWrite, nativeHistory, reserveNativeSuccessor, verifyNativePlan } from '../lib/native-write.mjs';
+import { priorNativeAttemptsForRecheck, checkSyncSubsetStart, reserveSyncSubset, bindSyncSubset, previewSyncSubset, priorNativeAttempts, appendSyncOne, appendSyncQueue, applyNativePlan, bindNativeWrite, nativeHistory, reserveNativeSuccessor, verifyNativePlan } from '../lib/native-write.mjs';
 import { appendTracks } from '../lib/operations.mjs';
 import { writeCheckpoints } from '../lib/write-checkpoint.mjs';
 
@@ -705,6 +705,11 @@ test('same-source subset rollover requires completed visible prior batch and fre
       const second = reserve(refreshed, ids);
       const reopened = writeCheckpoints(dir, true);
       assert.deepEqual(reopened.readSync(second).plan.missing, rows.slice(10));
+      const secondPlan = journal.readSync(second).plan;
+      const excluded = priorNativeAttemptsForRecheck(journal, dir, 'PL_ok', 'owner',
+        () => ({current:() => ({userId:'owner'})}), second, secondPlan);
+      assert.deepEqual([...excluded], rows.slice(0,10).map(row => row.id));
+      assert.ok(rows.slice(10).every(row => !excluded.has(row.id)));
       assert.deepEqual(reopened.readSync(first).batches.map(batch => batch.id), rows.slice(0,10).map(row => row.id));
       assert.throws(() => reserve(refreshed, ids), /Unverified/);
       assert.throws(() => journal.recordSyncBatch(first, rows[0].id, 'intent', () => plan));
@@ -733,4 +738,33 @@ test('unstarted subset guard rejects drift, expiry and a modified journal', t =>
   assert.throws(() => check(original, plan, dir, 121000), /Stale/);
   journal.recordSyncBatch(run, missing[0].id, 'intent', () => plan);
   assert.throws(() => check(), /Stale/);
+});
+
+test('recheck excludes only an exact live unstarted subset reservation', t => {
+  const dir = mkdtempSync(join(tmpdir(), 'subset-recheck-'));
+  t.after(() => rmSync(dir, { recursive:true, force:true }));
+  const journal = writeCheckpoints(dir, true);
+  const missing = Array.from({length:12}, (_, i) => ({position:i+1,id:'rightvid'+(100+i)}));
+  const original = {account:'owner',targetIDs:[],plan:{sourceId:randomUUID(),targetId:'PL_ok',revision:3,missing}};
+  const consent = bindSyncSubset(original, structuredClone(original), missing.slice(0,10).map(row => row.id), dir, 1000);
+  const run = reserveSyncSubset(journal, dir, consent, randomUUID(), randomUUID(), () => structuredClone(original), 2000);
+  const binding = journal.readSync(run).plan;
+  const grant = () => ({current:() => ({userId:'owner'})});
+  const check = (store = journal, profile = dir, id = run, plan = binding, target = 'PL_ok', account = 'owner') =>
+    priorNativeAttemptsForRecheck(store, profile, target, account, grant, id, plan);
+  assert.deepEqual([...check()], []);
+  assert.equal(priorNativeAttempts(journal, dir, 'PL_ok', 'owner', grant).size, 10);
+  assert.throws(() => check(journal, dir, randomUUID()), /Stale/);
+  assert.throws(() => check(journal, dir+'-other'), /Stale/);
+  for (const patch of [{account:'other'}, {targetId:'other'}, {sourceId:randomUUID()}, {revision:4},
+    {missing:[...binding.missing].reverse()}]) assert.throws(() => check(journal, dir, run, {...binding,...patch}), /Stale/);
+  assert.throws(() => check(journal, dir, run, binding, 'other'), /Stale/);
+  assert.throws(() => check(journal, dir, run, binding, 'PL_ok', 'other'), /Stale/);
+  assert.throws(() => check(writeCheckpoints(dir, true)), /Stale/);
+  journal.recordSyncBatch(run, missing[0].id, 'intent', () => binding);
+  assert.throws(() => check(), /Stale/);
+  assert.equal(priorNativeAttempts(journal, dir, 'PL_ok', 'owner', grant).size, 10);
+  journal.recordSyncBatch(run, missing[0].id, 'uncertain', () => binding);
+  assert.throws(() => check(), /Stale/);
+  assert.equal(priorNativeAttempts(journal, dir, 'PL_ok', 'owner', grant).size, 10);
 });
