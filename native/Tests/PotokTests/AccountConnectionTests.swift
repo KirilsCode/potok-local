@@ -4,6 +4,67 @@ import SwiftUI
 
 final class AccountConnectionTests: XCTestCase {
     @MainActor
+    func testLostSubsetReserveRecoversThroughHistoryAndRequiresFreshConsent() async throws {
+        let run = UUID(), parent = UUID(), source = UUID(), parentSource = UUID()
+        let draft = try JSONDecoder().decode(AccountConnection.Preview.self, from: Data("""
+        {"id":"\(parent)","source":"csv","sourceId":"\(parentSource)","dest":"youtube","targetId":"PL_ok",
+         "importPartial":false,"status":"ready","processed":12,"revision":3}
+        """.utf8))
+        let rows = (1...12).map { AccountProcess.CSVRow(importId:source.uuidString, partial:false,
+            row:$0+1, position:$0, title:"Fixture", artist:"", ids:[:], unavailable:false) }
+        let ids = Dictionary(uniqueKeysWithValues:(1...12).map { ($0,String(format:"rightvid%03d",$0)) })
+        let all = (1...12).map { ["position":$0,"id":ids[$0]!] as [String:Any] }
+        let states = (1...12).map { ["position":$0,"reason":"missing"] as [String:Any] }
+        let deadline = Date().addingTimeInterval(60).timeIntervalSince1970 * 1000
+        let history = try JSONDecoder().decode(AccountProcess.History.self, from:Data("""
+        {"incomplete":false,"entries":[],"sync":{"run":"\(run)","parentId":"\(parent)",
+         "parentSourceId":"\(parentSource)","sourceId":"\(source)","subset":true,"targetId":"PL_ok","revision":3,
+         "rows":[{"position":1,"id":"rightvid001","status":"notSent"},{"position":10,"id":"rightvid010","status":"notSent"}]}}
+        """.utf8))
+        var actions:[String] = []
+        var cancelled = false
+        let api = try AccountConnection(port:4317, transport:{ request in
+            let body = try XCTUnwrap(JSONSerialization.jsonObject(with:try XCTUnwrap(request.httpBody)) as? [String:Any])
+            let action = try XCTUnwrap(body["syncAction"] as? String)
+            actions.append(action)
+            let result:[String:Any]
+            switch action {
+            case "prepare": result = ["readOnly":true,"sourceId":source.uuidString,"targetId":"PL_ok","total":12,"revision":3,
+                "confirmation":"first","expires":deadline,"missing":all,"rows":states]
+            case "subset": result = ["readOnly":true,"confirmation":"second","expires":deadline-1,"missing":[all[0],all[9]]]
+            case "subset-reserve": throw URLError(.timedOut)
+            case "subset-lookup", "subset-cancel":
+                XCTAssertEqual(body["ids"] as? [String], [ids[1]!,ids[10]!])
+                if action == "subset-cancel" { cancelled = true }
+                result = ["run":run.uuidString,"started":false,"cancelled":cancelled]
+            default: throw AccountConnection.Failure.malformed
+            }
+            return (try JSONSerialization.data(withJSONObject:result),200)
+        })
+        let beforeRestart = AccountConnection.CSVSubsetConsent()
+        await beforeRestart.prepare(api,draft,rows:rows,full:ids,selected:[1,10],ownerContext:"owner")
+        await beforeRestart.reserve(api,draft,rows:rows,full:ids,selected:[1,10],ownerContext:"owner")
+        XCTAssertTrue(beforeRestart.reservationUncertain)
+        await beforeRestart.reserve(api,draft,rows:rows,full:ids,selected:[1,10],ownerContext:"owner")
+        beforeRestart.invalidate()
+        let expected = try XCTUnwrap(history.sync)
+        let report = AccountConnection.SyncHistoryReport()
+        await report.load(expected:expected) { history }
+        let receipt = try XCTUnwrap(report.receipt)
+        let recovery = AccountConnection.SyncReservationRecovery()
+        await recovery.lookup(api,receipt:receipt)
+        XCTAssertEqual(recovery.state,.unstarted)
+        await recovery.cancel(api,receipt:receipt)
+        XCTAssertEqual(recovery.state,.cancelled)
+        await recovery.cancel(api,receipt:receipt)
+        await beforeRestart.start(api,ownerContext:"owner",approved:true)
+        let fresh = AccountConnection.CSVSubsetConsent()
+        await fresh.prepare(api,draft,rows:rows,full:ids,selected:[1,10],ownerContext:"owner")
+        XCTAssertEqual(fresh.items.map(\.position),[1,10])
+        XCTAssertEqual(actions,["prepare","subset","subset-reserve","subset-lookup","subset-cancel","prepare","subset"])
+    }
+
+    @MainActor
     func testSubsetRecoveryLookupAndExplicitCancel() async throws {
         let run = UUID(), parent = UUID(), source = UUID(), parentSource = UUID()
         let history = try JSONDecoder().decode(AccountProcess.History.self, from:Data("""
