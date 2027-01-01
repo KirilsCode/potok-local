@@ -184,7 +184,7 @@ struct AccountPreview: View {
                         Link(ru ? "Квоты проекта Google Cloud" : "Google Cloud project quotas",
                              destination: URL(string: "https://console.cloud.google.com/iam-admin/quotas")!)
                         if draft?.status == "ready" {
-                            Button(ru ? "Вернуться к решениям" : "Return to decisions") { failure = nil }
+                            Button(ru ? "Вернуться к решениям" : "Return to decisions") { self.failure = nil }
                         }
                     default: EmptyView()
                     }
