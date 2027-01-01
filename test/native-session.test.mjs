@@ -43,11 +43,11 @@ test('native account owner pipe, private profile, loopback and OAuth boundaries'
         const { playlistId, resourceId } = JSON.parse(options.body).snippet;
         const log = JSON.parse(readFileSync('PotokNativeAccounts-v1/sync.json'));
         const id = resourceId.videoId;
-        if (playlistId !== 'PL_ok' || !['rightvid033','rightvid610','rightvid611'].includes(id) ||
+        if (playlistId !== 'PL_ok' || !(existsSync('subset-write') ? /^rightvid6(?:1[0-9]|2[01])$/.test(id) : ['rightvid033','rightvid610','rightvid611'].includes(id)) ||
             log.batches.at(-1)?.id !== id || log.batches.at(-1).state !== 'intent') throw Error('Bad sync intent');
         appendFileSync('sync-sent', id);
-        if (id === 'rightvid611') while (existsSync('hold')) await new Promise(resolve => setTimeout(resolve, 10));
-        if (id !== 'rightvid611') {
+        if (id === 'rightvid611' && !existsSync('subset-write')) while (existsSync('hold')) await new Promise(resolve => setTimeout(resolve, 10));
+        if (id !== 'rightvid611' || existsSync('subset-write')) {
           writeFileSync('accepted', JSON.stringify([...accepted(), id]));
           return Response.json({ id:'stub-entry' });
         }
@@ -997,6 +997,36 @@ test('native account owner pipe, private profile, loopback and OAuth boundaries'
     };
     await unlink(batchJournalPath);
     const firstBatch = await makeBatch(batchRows.slice(0,10).map(row => row.id).reverse());
+    const batchStart = {syncAction:'start', run:firstBatch.run, compact:true, confirmed:true, confirmation:firstBatch.confirmation};
+    const batchStatus = {syncAction:'status', run:firstBatch.run, compact:true};
+    assert.ok(Buffer.byteLength(batchPath + '/delta\t' + JSON.stringify({...batchInput,...batchStart}) + '\n') <= 512);
+    await writeFile(join(root, 'subset-write'), '');
+    const beforeBatchSent = await readFile(join(root, 'sync-sent'), 'utf8');
+    await batchDelta({...batchStart, confirmation:randomUUID()}, 409);
+    await writeFile(join(root, 'other-channel'), '');
+    await batchDelta(batchStart, 403);
+    await unlink(join(root, 'other-channel'));
+    await batchDelta(batchStart, 409);
+    await unlink(batchJournalPath);
+    const staleBatch = await makeBatch(batchRows.slice(0,10).map(row => row.id).reverse());
+    const staleStart = {...batchStart, run:staleBatch.run, confirmation:staleBatch.confirmation};
+    await batchDelta({...staleStart, revision:11}, 409);
+    await batchDelta(staleStart, 409);
+    assert.equal(await readFile(join(root, 'sync-sent'), 'utf8'), beforeBatchSent);
+    await unlink(batchJournalPath);
+    const liveBatch = await makeBatch(batchRows.slice(0,10).map(row => row.id).reverse());
+    const liveStart = {...batchStart, run:liveBatch.run, confirmation:liveBatch.confirmation};
+    const liveStatus = {...batchStatus, run:liveBatch.run};
+    assert.deepEqual(await batchDelta(liveStart, 200), {run:liveBatch.run,running:true});
+    await batchDelta(liveStart, 409);
+    await until(async () => (await batchDelta(liveStatus, 200)).running === false);
+    assert.deepEqual((await batchDelta(liveStatus, 200)).rows,
+      batchRows.slice(0,10).map(({position}) => ({position,status:'accepted'})));
+    assert.equal((await readFile(join(root, 'sync-sent'), 'utf8')).slice(beforeBatchSent.length),
+      batchRows.slice(0,10).map(row => row.id).join(''));
+    await unlink(join(root, 'subset-write'));
+    await writeFile(join(root, 'accepted'), originalAcceptedForBatches);
+    await writeFile(join(root, 'sync-sent'), beforeBatchSent);
     const seeded = JSON.parse(await readFile(batchJournalPath, 'utf8'));
     assert.deepEqual(seeded.plan.missing, batchRows.slice(0,10));
     seeded.batches = [{id:batchRows[0].id,state:'uncertain'}];
@@ -1023,7 +1053,7 @@ test('native account owner pipe, private profile, loopback and OAuth boundaries'
     const secondBatch = await batchDelta({syncAction:'subset-reserve',confirmation:refreshedSubset.confirmation,confirmed:true}, 200);
     assert.deepEqual(secondBatch.missing, batchRows.slice(10));
     const storedBatches = JSON.parse(await readFile(batchJournalPath, 'utf8'));
-    assert.equal(storedBatches.archive.at(-1).run, firstBatch.run);
+    assert.equal(storedBatches.archive.at(-1).run, liveBatch.run);
     assert.deepEqual(storedBatches.plan.missing, batchRows.slice(10));
     await writeFile(batchJournalPath, originalJournalForBatches);
     await writeFile(join(root, 'accepted'), originalAcceptedForBatches);

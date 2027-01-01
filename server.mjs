@@ -1309,6 +1309,13 @@ async function nativeImportDelta(id, body) {
       pendingSync = undefined;
       const { confirmation, confirmed, ...reference } = input;
       reject(confirmed !== true || !isDeepStrictEqual(reference, pending.reference), 'Refresh sync', 409);
+      if (pending.subset) {
+        reject(syncAction !== 'start' || pending.expires <= Date.now(), 'Refresh sync', 409);
+        const fresh = await compareImports(id, pending.input, { run:reference.run, binding:pending.binding });
+        const { checkSyncSubsetStart } = await import('./lib/native-write.mjs');
+        checkSyncSubsetStart(writes, native.profile, reference.run, pending.snapshot, fresh,
+          pending.binding, pending.expires);
+      }
       // Both the one-use nonce and the journal must still identify the displayed ordered plan.
       const saved = writes.readSync();
       reject(saved?.run !== reference.run || saved.batches.length ||
@@ -1368,7 +1375,21 @@ async function nativeImportDelta(id, body) {
       try {
         const run = reserveSyncSubset(writes, native.profile, item.subset, preview.draft.id,
           preview.imported.importId, check);
-        return { readOnly:true, reserved:true, run, missing:item.subset.missing };
+        const binding = structuredClone(writes.readSync(run).plan);
+        const confirmation = randomUUID();
+        const currentPlan = () => {
+          check();
+          reject(preview.draft.id !== binding.parentId || preview.imported.importId !== binding.parentSourceId ||
+            (preview.draft.review?.sequence ?? 0) !== binding.revision ||
+            preview.draft.targetId !== binding.targetId, 'Stale sync', 409);
+          return binding;
+        };
+        pendingSync = { id, subset:true, input:item.input, snapshot:current, binding,
+          current:currentPlan, targetIDs:current.targetIDs, expires:item.expires, confirmation,
+          reference:{ ...item.input, run, compact:true } };
+        setTimeout(() => { if (pendingSync?.confirmation === confirmation) pendingSync = undefined; },
+          Math.max(0, item.expires - Date.now())).unref();
+        return { readOnly:true, reserved:true, run, confirmation, expires:item.expires, missing:item.subset.missing };
       } catch { throw new AppError('Cannot reserve sync subset', 409); }
     }
     if (syncAction === 'subset-confirm') {
