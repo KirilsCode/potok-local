@@ -787,6 +787,29 @@ extension AccountConnection {
             }
         }
 
+        // Restore only a verified history entry, with no capability to reserve or start.
+        func restore(_ history: AccountProcess.History, run: UUID, parent: UUID, source: String,
+                     target: String, revision: Int, ownerContext: String) throws {
+            guard !busy, !ownerContext.isEmpty, !history.incomplete, let receipt = history.sync,
+                  receipt.run.flatMap({ UUID(uuidString: $0) }) == run,
+                  receipt.parentId.flatMap({ UUID(uuidString: $0) }) == parent,
+                  receipt.sourceId == source, receipt.targetId == target, receipt.revision == revision,
+                  !receipt.rows.isEmpty, receipt.rows.count <= CSVSync.limit,
+                  receipt.rows.map(\.position) == Array(Set(receipt.rows.map(\.position))).sorted(),
+                  receipt.rows.allSatisfy({ $0.position > 0 }) else { throw Failure.malformed }
+            invalidate()
+            reservationAttempted = true
+            startAttempted = true
+            reservationRun = run
+            expectedOwner = ownerContext
+            path = "preview/" + parent.uuidString.lowercased() + "/delta"
+            base = ["sourceId":source, "targetId":target, "revision":revision, "missingOnly":true]
+            items = receipt.rows.map { Item(position:$0.position, id:"") }
+            outcomes = Dictionary(uniqueKeysWithValues: receipt.rows.map { ($0.position, $0.status) })
+            running = false
+            startUncertain = false
+        }
+
         private struct StopReceipt: Decodable { let run: String, stopRequested: Bool }
         @Published private(set) var stopRequested = false
 
@@ -847,6 +870,7 @@ extension AccountConnection {
             let run: String?, running: Bool?, stopRequested: Bool?, code: Int?
             struct Row: Decodable { let position: Int, status: Outcome }
             let targetId: String, revision: Int, rows: [Row]
+            let parentId: String?, sourceId: String?
         }
         @Published private(set) var busy = false
         @Published private(set) var submitted = false

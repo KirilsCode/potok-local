@@ -1235,7 +1235,7 @@ test('native account owner pipe, private profile, loopback and OAuth boundaries'
     await postPipe(deltaPath, apply, 409);
     assert.deepEqual((await postPipe(deltaPath, status, 200)).rows, acceptedRows);
     assert.deepEqual((await delta(read, 200)).rows, outcomes);
-    assert.deepEqual((await pipeCommand('history', 200)).sync, { targetId:'PL_ok', revision:syncKeys.length, rows:outcomes });
+    assert.deepEqual((await pipeCommand('history', 200)).sync, { targetId:'PL_ok', revision:syncKeys.length, rows:outcomes, run:ticket.run, parentId:next.split('/').pop(), sourceId:update.importId });
     assert.equal(await readFile(join(root, 'sync-sent'), 'utf8'), 'rightvid033rightvid610rightvid611');
     await assert.rejects(stat(join(root, 'unexpected-write')), { code:'ENOENT' });
     await writeFile(join(root, 'accepted'), '[]');

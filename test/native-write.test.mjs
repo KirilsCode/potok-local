@@ -520,7 +520,7 @@ test('ten-ID sync queue stops on request, drift, throttling or a lost reply with
     if (mode === 'lost' || mode === 'revision') {
       const reopened = writeCheckpoints(dir, true);
       const history = account => nativeHistory(reopened, dir, () => ({ current:() => ({ userId:account }) }));
-      assert.deepEqual(history('owner').sync, reopened.syncStatus(run, plan));
+      assert.deepEqual(history('owner').sync, { ...reopened.syncStatus(run, plan), run, parentId:plan.parentId, sourceId:plan.sourceId });
       assert.equal(history('other').sync, undefined);
       assert.deepEqual(reopened.syncStatus(run, plan), { targetId:'PL_ok', revision:3, rows:
         plan.missing.map(({ position }, i) => ({ position, status:journal.readSync().batches[i]?.state === 'accepted'

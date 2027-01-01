@@ -4,6 +4,40 @@ import SwiftUI
 
 final class AccountConnectionTests: XCTestCase {
     @MainActor
+    func testSubsetRestoreRequiresExactHistoryContextAndNeverStarts() async throws {
+        let run = UUID(), parent = UUID()
+        let history = try JSONDecoder().decode(AccountProcess.History.self, from: Data("""
+        {"incomplete":false,"entries":[],"sync":{"run":"\(run)","parentId":"\(parent)","sourceId":"source",
+         "targetId":"PL_ok","revision":3,"rows":[{"position":1,"status":"accepted"},
+         {"position":2,"status":"uncertain"},{"position":3,"status":"notSent"}]}}
+        """.utf8))
+        var calls = 0
+        let api = try AccountConnection(port:4317, transport: { request in
+            calls += 1
+            let body = try XCTUnwrap(JSONSerialization.jsonObject(with: try XCTUnwrap(request.httpBody)) as? [String:Any])
+            XCTAssertEqual(body["syncAction"] as? String, "status")
+            return (Data("""
+            {"targetId":"PL_ok","revision":3,"rows":[{"position":1,"status":"accepted"},
+             {"position":2,"status":"uncertain"},{"position":3,"status":"notSent"}]}
+            """.utf8), 200)
+        })
+        let model = AccountConnection.CSVSubsetConsent()
+        XCTAssertThrowsError(try model.restore(history, run:UUID(), parent:parent, source:"source", target:"PL_ok", revision:3, ownerContext:"profile-owner"))
+        XCTAssertThrowsError(try model.restore(history, run:run, parent:parent, source:"other", target:"PL_ok", revision:3, ownerContext:"profile-owner"))
+        XCTAssertThrowsError(try model.restore(history, run:run, parent:parent, source:"source", target:"PL_ok", revision:4, ownerContext:"profile-owner"))
+        try model.restore(history, run:run, parent:parent, source:"source", target:"PL_ok", revision:3, ownerContext:"profile-owner")
+        XCTAssertEqual(model.outcomes[1], .accepted)
+        XCTAssertEqual(model.outcomes[2], .uncertain)
+        XCTAssertEqual(model.outcomes[3], .notSent)
+        await model.start(api, ownerContext:"profile-owner", approved:true)
+        await model.refreshStatus(api, ownerContext:"wrong")
+        XCTAssertEqual(calls, 0)
+        await model.refreshStatus(api, ownerContext:"profile-owner")
+        XCTAssertEqual(calls, 1)
+        XCTAssertEqual(model.outcomes[2], .uncertain)
+    }
+
+    @MainActor
     func testSubsetReservationConsumesConsentAndRejectsMismatch() async throws {
         let draft = try JSONDecoder().decode(AccountConnection.Preview.self, from: Data("""
         {"id":"\(UUID())","source":"csv","sourceId":"old","dest":"youtube","targetId":"PL_ok",
