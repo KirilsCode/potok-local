@@ -6,6 +6,13 @@ struct DemoDraft: Codable {
         let title: String
         let artist: String
         let unavailable: Bool?
+        let duration: Int?
+        let album: String?
+
+        init(id: String?, title: String, artist: String, unavailable: Bool?, duration: Int? = nil, album: String? = nil) {
+            self.id = id; self.title = title; self.artist = artist; self.unavailable = unavailable
+            self.duration = duration; self.album = album
+        }
     }
 
     struct Row: Codable {

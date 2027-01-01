@@ -182,17 +182,22 @@ struct DemoReviewView: View {
         switch code {
         case "matched": return russian ? "Совпадение" : "Matched"
         case "existing": return russian ? "Уже есть" : "Already present"
-        case "review": return russian ? "Проверить" : "Needs review"
-        case "missing": return russian ? "Не найдено" : "Not found"
+        case "review": return russian ? "Требует проверки" : "Needs review"
+        case "missing": return russian ? "Не найдено точное совпадение" : "No exact match found"
         case "unavailable": return russian ? "Недоступно" : "Unavailable"
         case "searchFailed": return russian ? "Ошибка поиска" : "Search failed"
         default: return code
         }
     }
 
-    private func label(_ track: DemoDraft.Track) -> String {
-        "\(track.artist) — \(track.title)"
+    static func label(_ track: DemoDraft.Track) -> String {
+        var parts = [[track.artist, track.title].filter { !$0.isEmpty }.joined(separator: " — ")]
+        if let album = track.album, !album.isEmpty { parts.append(album) }
+        if let ms = track.duration, ms > 0 { parts.append(String(format: "%d:%02d", ms / 60000, ms / 1000 % 60)) }
+        return parts.joined(separator: " · ")
     }
+
+    private func label(_ track: DemoDraft.Track) -> String { Self.label(track) }
 
     private func reviewRow(_ row: DemoDraft.Row, index: Int) -> some View {
         let title = "\(index + 1). \(label(row.source))"

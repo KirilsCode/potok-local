@@ -4,6 +4,18 @@ import XCTest
 
 final class DemoReviewModelTests: XCTestCase {
     @MainActor
+    func testReviewLabelsShowAvailableCandidateEvidence() throws {
+        let data = Data(#"{"id":"test","title":"Song (Live)","artist":"Artist feat. Guest","duration":203000,"album":"Live album"}"#.utf8)
+        let track = try JSONDecoder().decode(DemoDraft.Track.self, from: data)
+        XCTAssertEqual(DemoReviewView.label(track), "Artist feat. Guest — Song (Live) · Live album · 3:23")
+        XCTAssertEqual(DemoReviewView.status("review", russian: true), "Требует проверки")
+        XCTAssertEqual(DemoReviewView.status("review", russian: false), "Needs review")
+        XCTAssertEqual(DemoReviewView.status("missing", russian: true), "Не найдено точное совпадение")
+        XCTAssertEqual(DemoReviewView.status("missing", russian: false), "No exact match found")
+        let sparse = try JSONDecoder().decode(DemoDraft.Track.self, from: Data(#"{"title":"Song","artist":"Artist"}"#.utf8))
+        XCTAssertEqual(DemoReviewView.label(sparse), "Artist — Song")
+    }
+    @MainActor
     func testRepeatedRowsAndConflictReload() async throws {
         let id = UUID()
         let option = DemoDraft.Track(id: "x", title: "One", artist: "P", unavailable: false)

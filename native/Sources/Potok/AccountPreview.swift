@@ -264,7 +264,7 @@ struct AccountPreview: View {
                         Menu(ru ? "Изменить" : "Edit") {
                             if imported != nil {
                                 Button(ru ? "Поиск…" : "Search…") {
-                                    query = label(row.source)
+                                    query = [row.source.artist, row.source.title].filter { !$0.isEmpty }.joined(separator: " — ")
                                     hits = nil
                                     searching = position
                                 }
@@ -312,7 +312,7 @@ struct AccountPreview: View {
     }
 
     private func label(_ track: DemoDraft.Track) -> String {
-        [track.artist, track.title].filter { !$0.isEmpty }.joined(separator: " — ")
+        DemoReviewView.label(track)
     }
 
     private func restoreMatching(_ source: AccountConnection.LocalSource) async {
