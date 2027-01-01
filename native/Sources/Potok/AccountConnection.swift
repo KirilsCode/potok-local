@@ -314,6 +314,17 @@ struct AccountConnection {
         return (try await refresh(draft), result.ids)
     }
 
+    func csvCheckpoint(_ draft: Preview, restore: Bool) async throws -> (Preview, Int) {
+        struct Receipt: Decodable { let skipped, revision: Int }
+        guard draft.source == "csv", draft.dest == "youtube", draft.importPartial == false,
+              draft.status == "ready", draft.transfer == nil, let revision = draft.revision else { throw Failure.malformed }
+        let body = try JSONSerialization.data(withJSONObject: ["action":restore ? "restore" : "save", "revision":revision] as [String:Any])
+        let receipt: Receipt = try await request("preview/" + draft.id.uuidString.lowercased() + "/csv-checkpoint", post:true, body:body)
+        let current = try await refresh(draft)
+        guard current.revision == receipt.revision else { throw Failure.malformed }
+        return (current, receipt.skipped)
+    }
+
     func decide(_ draft: Preview, position: Int, candidateID: String?) async throws -> (Preview, Bool) {
         struct Receipt: Decodable { let revision: Int }
         guard draft.transfer == nil, draft.status == "ready", let revision = draft.revision,

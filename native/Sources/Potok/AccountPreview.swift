@@ -4,8 +4,8 @@ import SwiftUI
 @MainActor
 struct AccountPreview: View {
     static func matchingQuotaHelp(_ ru: Bool) -> String {
-        ru ? "При исчерпании квоты поиск остановлен. Проверьте квоты проекта; повторный поиск запускается вручную. До начала переноса решения черновика хранятся только в текущем сеансе и после перезапуска пропадут. Кэш уверенных результатов действует до 5 минут и не сохраняет ручные решения."
-           : "Search stops when quota is exhausted. Check project quotas and restart manually. Before transfer, draft decisions exist only in this session and are lost on restart. The confident-result cache lasts up to 5 minutes and does not save manual decisions."
+        ru ? "При исчерпании квоты поиск остановлен. Проверьте квоты проекта; повторный поиск запускается вручную. Несохранённые решения черновика после перезапуска пропадут. Кэш уверенных результатов действует до 5 минут и не сохраняет ручные решения."
+           : "Search stops when quota is exhausted. Check project quotas and restart manually. Unsaved draft decisions are lost on restart. The confident-result cache lasts up to 5 minutes and does not save manual decisions."
     }
     let api: AccountConnection
     let ru: Bool
@@ -39,6 +39,7 @@ struct AccountPreview: View {
     @State private var nextSearch: String?
     @State private var verifying = false
     @State private var conflict = false
+    @State private var csvCheckpointNotice: String?
 
     var body: some View {
         VStack(alignment: .leading, spacing: 12) {
@@ -132,6 +133,16 @@ struct AccountPreview: View {
                     Button(ru ? "Обновить статус" : "Refresh status") { running = true }
                         .disabled(loading || running)
                 } else if let draft, draft.status == "ready" {
+                    if imported?.kind == "csv" && imported?.partial == false && draft.dest == "youtube" {
+                        HStack {
+                            Button(ru ? "Сохранить пропуски" : "Save skips") { saveOrRestoreCSVSkips(draft, restore:false) }
+                            Button(ru ? "Восстановить пропуски" : "Restore skips") { saveOrRestoreCSVSkips(draft, restore:true) }
+                        }.disabled(loading || running || failure != nil)
+                        Text(ru ? "Нужны тот же CSV, аккаунт и цель. Кандидаты не сохраняются; после перезапуска поиск повторится."
+                                : "Requires the same CSV, account and target. Candidates are not saved; matching runs again after restart.")
+                            .font(.caption)
+                        if let csvCheckpointNotice { Text(csvCheckpointNotice).font(.caption) }
+                    }
                     if reverse {
                         Text(ru ? "Владельцу приложения Personal нужен Premium, аккаунту — права на запись."
                                 : "The Personal app owner needs Premium. Your account needs write access.")
@@ -376,6 +387,23 @@ struct AccountPreview: View {
                 draft = result.0
                 conflict = result.1
             } catch { failure = error as? AccountConnection.Failure ?? .offline }
+        }
+    }
+
+    private func saveOrRestoreCSVSkips(_ snapshot: AccountConnection.Preview, restore: Bool) {
+        guard !loading, !running, draft?.id == snapshot.id, draft?.revision == snapshot.revision else { return }
+        loading = true; csvCheckpointNotice = nil
+        Task {
+            defer { loading = false }
+            do {
+                let (fresh, count) = try await api.csvCheckpoint(snapshot, restore:restore)
+                draft = fresh
+                csvCheckpointNotice = restore ? (ru ? "Восстановлено пропусков: \(count)" : "Skips restored: \(count)")
+                                              : (ru ? "Сохранено пропусков: \(count)" : "Skips saved: \(count)")
+            } catch {
+                csvCheckpointNotice = ru ? "Не удалось восстановить или сохранить. Проверьте CSV, аккаунт и цель; существующие решения не заменяются."
+                                         : "Could not save or restore. Check the CSV, account and target; existing decisions are not replaced."
+            }
         }
     }
 

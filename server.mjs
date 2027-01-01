@@ -1243,6 +1243,42 @@ async function reviewNativePreview(id, body, preflight) {
   return { revision: review.sequence };
 }
 
+// User-requested CSV skips only. No provider candidates, titles or IDs are stored.
+async function csvReviewCheckpoint(id, body) {
+  const job = preview, draft = job?.draft;
+  const { action, revision } = body;
+  const check = () => {
+    native.assertMutable();
+    reject(!job || preview !== job || draft.id !== id || job.profile !== native.profile ||
+      draft.source !== 'csv' || draft.dest !== 'youtube' || job.imported?.name !== 'CSV' ||
+      native.imported('csv') !== job.imported || job.imported.partial || !/^[a-f0-9]{64}$/.test(job.imported.sourceDigest ?? '') || draft.status !== 'ready' ||
+      draft.expiresAt <= Date.now() || revision !== (draft.review?.sequence ?? 0), 'Refresh CSV review', 409);
+    job.check();
+  };
+  reject(Object.keys(body).length !== 2 || !['save','restore'].includes(action) || !Number.isSafeInteger(revision), 'Invalid checkpoint');
+  check();
+  const user = job.to.current().userId;
+  reject(!user, 'Account unavailable', 403);
+  await checkSelection(job);
+  check();
+  reject(job.to.current().userId !== user, 'Account changed', 409);
+  const tracks = job.imported.tracks.map(({ importId, partial, ...track }) => track);
+  const fingerprint = createHash('sha256').update(JSON.stringify(['csv-skips-v1', native.profile, job.imported.sourceDigest, tracks, user, draft.targetId])).digest('hex');
+  if (action === 'save') {
+    const choices = draft.review?.choices ?? {};
+    const skipped = Object.keys(choices).filter(key => choices[key] === null).map(Number).sort((a,b) => a-b);
+    native.csvCheckpoint({ version:1, fingerprint, total:tracks.length, skipped });
+    return { saved:true, skipped:skipped.length, revision };
+  }
+  const saved = native.csvCheckpoint();
+  reject(!saved || saved.version !== 1 || saved.fingerprint !== fingerprint || saved.total !== tracks.length ||
+    !Array.isArray(saved.skipped) || saved.skipped.some((n, i) => !Number.isSafeInteger(n) || n < 0 || n >= tracks.length || (i && n <= saved.skipped[i-1])) ||
+    Object.keys(draft.review?.choices ?? {}).length, 'Checkpoint unavailable', 409);
+  const choices = Object.fromEntries(saved.skipped.map(n => [String(n), null]));
+  draft.review = validateReview(draft, { generation:draft.reviewGeneration ?? 0, sequence:revision+1, choices, reviewed:[], bulk:[] });
+  return { restored:true, skipped:saved.skipped.length, revision:draft.review.sequence };
+}
+
 async function searchOptions(client, draft, row, query, check = () => {}) {
   const link = /^(?:https?:|spotify:)/i.test(query);
   const direct = link && (draft.dest === 'youtube' ? youtubeId(query) : spotifyId(query));
@@ -1903,6 +1939,7 @@ const server = createServer(async (request, response) => {
         }
       }
       if (native && path === '/api/preview') return json(startNativePreview(body), 202);
+      if (native && path.endsWith('/csv-checkpoint')) return json(await csvReviewCheckpoint(path.split('/')[3], body));
       if (native && path.endsWith('/delta')) return json(await nativeImportDelta(path.split('/')[3], body));
       if (native && path.endsWith('/search')) return json(await searchImportedPreview(path.split('/')[3], body));
       if (native && path.endsWith('/apply')) return json(submitNativePreview(path.split('/')[3], body), 202);

@@ -106,7 +106,7 @@ final class AccountProcess {
         let read = path.range(of: #"^/api/preview/[a-f0-9-]{36}\z"#, options: .regularExpression) != nil
             || reads.contains(path) || AccountConnection.validTrackPath(path)
         guard url.absoluteString == "http://127.0.0.1:\(port)" + path,
-              read || path.range(of: #"^/api/(preview|preview/youtube-target|preview/[a-f0-9-]{36}/(review|search|preflight|apply|verify|stop|delta)|config/spotify|(connect|disconnect)/(youtube|spotify))$"#,
+              read || path.range(of: #"^/api/(preview|preview/youtube-target|preview/[a-f0-9-]{36}/(review|search|preflight|apply|verify|stop|delta|csv-checkpoint)|config/spotify|(connect|disconnect)/(youtube|spotify))$"#,
                          options: .regularExpression) != nil,
               request.httpMethod == (read ? "GET" : "POST") else { throw Failure.unavailable }
         var command = Data(path.utf8)

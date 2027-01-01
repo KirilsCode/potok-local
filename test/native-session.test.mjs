@@ -264,6 +264,7 @@ test('native account owner pipe, private profile, loopback and OAuth boundaries'
   assert.equal((await owner.closed)[0], 0);
   assert.ok(!owner.leaked());
   assert.deepEqual(await readdir(profile), ['.native-accounts-v1']);
+  await assert.rejects(stat(join(profile, 'csv-skips.json')), { code:'ENOENT' });
   const next = launch();
   await once(next.child.stdout, 'data');
   assert.equal((await call('/api/status', owner.auth)).status, 403);
@@ -815,6 +816,45 @@ test('native account owner pipe, private profile, loopback and OAuth boundaries'
     await writeFile(join(root, 'other-channel'), '');
     assert.equal((await poll((await postPipe(previewPath, delayedInput, 202)).id)).response.status, 403);
     await unlink(join(root, 'other-channel'));
+  }
+  // Explicit CSV skips persist without provider metadata or prior selections.
+  {
+    const original = 'title,artist\nCut001,Artist001\nCut002,Artist002\nCut003,Artist003';
+    const openCSV = async (text, targetId = 'PL_ok') => {
+      const [item] = await pipeCommand(csv(text, 3), 200);
+      const input = { ...selection, targetId, source:'csv', sourceId:item.importId };
+      const id = (await postPipe(previewPath, input, 202)).id;
+      assert.equal((await poll(id)).data.status, 'ready');
+      return previewPath + '/' + id;
+    };
+    const firstPath = await openCSV(original);
+    await postPipe(firstPath + '/review', { revision:0, position:1, candidateId:null }, 200);
+    await postPipe(firstPath + '/review', { revision:1, position:2, candidateId:'rightvid002' }, 200);
+    assert.equal((await call(firstPath + '/csv-checkpoint', next.auth, { action:'save', revision:2 })).status, 403);
+    assert.deepEqual(await postPipe(firstPath + '/csv-checkpoint', { action:'save', revision:2 }, 200), { saved:true, skipped:1, revision:2 });
+    const savedText = await readFile(join(profile, 'csv-skips.json'), 'utf8');
+    assert.deepEqual(Object.keys(JSON.parse(savedText)).sort(), ['fingerprint','skipped','total','version']);
+    assert.ok(!/rightvid|Cut001|Artist|synthetic|PL_ok/.test(savedText));
+    previewOwner.child.stdin.end(); await previewOwner.closed;
+    await openPipe('bench');
+    const changed = await openCSV(original.replace('Cut003','Cut004'));
+    await postPipe(changed + '/csv-checkpoint', { action:'restore', revision:0 }, 409);
+    const changedBytes = await openCSV(original.replaceAll('\n','\r\n'));
+    await postPipe(changedBytes + '/csv-checkpoint', { action:'restore', revision:0 }, 409);
+    await writeFile(join(root, 'new-target'), '');
+    const wrongTarget = await openCSV(original, 'PL_created');
+    await postPipe(wrongTarget + '/csv-checkpoint', { action:'restore', revision:0 }, 409);
+    await unlink(join(root, 'new-target'));
+    const fresh = await openCSV(original);
+    await writeFile(join(root, 'other-channel'), '');
+    await postPipe(fresh + '/csv-checkpoint', { action:'restore', revision:0 }, 403);
+    await unlink(join(root, 'other-channel'));
+    assert.deepEqual(await postPipe(fresh + '/csv-checkpoint', { action:'restore', revision:0 }, 200), { restored:true, skipped:1, revision:1 });
+    const restored = await pipeCommand(fresh, 200);
+    assert.deepEqual(restored.review.choices, { 0:null });
+    await postPipe(fresh + '/csv-checkpoint', { action:'restore', revision:1 }, 409);
+    await postPipe(fresh + '/preflight', { revision:1, targetId:'PL_ok', confirmed:true }, 409);
+    await assert.rejects(stat(join(root, 'unexpected-write')), { code:'ENOENT' });
   }
   // User decisions survive a failed manual search only in the current process.
   {
@@ -1777,6 +1817,7 @@ test('native account owner pipe, private profile, loopback and OAuth boundaries'
   await pipeCommand('reset-profile\tconfirm', 200);
   assert.equal((await previewOwner.closed)[0], 0);
   assert.deepEqual(await readdir(profile), ['.native-accounts-v1']);
+  await assert.rejects(stat(join(profile, 'csv-skips.json')), { code:'ENOENT' });
   await openPipe('reset');
   assert.deepEqual(await pipeCommand('chrome/status', 200), {});
   assert.deepEqual(await pipeCommand('history', 200), { entries: [], incomplete: false });

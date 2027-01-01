@@ -3,6 +3,38 @@ import XCTest
 
 final class AccountPreviewTests: XCTestCase {
     @MainActor
+    func testCSVSkipCheckpointUsesExplicitOwnerCommands() async throws {
+        let id = UUID(), source = UUID().uuidString
+        let track = ["id":"a", "title":"Song", "artist":"Artist"]
+        var revision = 0
+        var choices: [String:Any] = [:]
+        var commands: [String] = []
+        let api = try AccountConnection(port: 4317, transport: { request in
+            if request.httpMethod == "POST" {
+                XCTAssertTrue(request.url?.path.hasSuffix("/csv-checkpoint") == true)
+                let payload = try XCTUnwrap(JSONSerialization.jsonObject(with: XCTUnwrap(request.httpBody)) as? [String:Any])
+                let action = try XCTUnwrap(payload["action"] as? String)
+                XCTAssertEqual(payload["revision"] as? Int, revision)
+                commands.append(action)
+                if action == "restore" { revision += 1; choices = ["0":NSNull()] }
+                return (try JSONSerialization.data(withJSONObject: ["revision":revision, "skipped":1]), 200)
+            }
+            let row: [String:Any] = ["position":1, "source":track, "status":"review", "options":[track]]
+            let review: [String:Any] = ["sequence":revision, "generation":0, "choices":choices, "bulk":[], "reviewed":[]]
+            let snapshot: [String:Any] = ["id":id.uuidString, "source":"csv", "sourceId":source,
+                "dest":"youtube", "targetId":"PL_fixture", "status":"ready", "processed":1,
+                "total":1, "sourceExpected":1, "importPartial":false, "revision":revision, "review":review, "rows":[row]]
+            return (try JSONSerialization.data(withJSONObject:snapshot), 200)
+        })
+        let input = AccountConnection.LocalSource(kind:"csv", id:source, dest:.youtube, partial:false)
+        let draft = try await api.preview(imported:input, target:"PL_fixture", id:id)
+        let (saved, count) = try await api.csvCheckpoint(draft, restore:false)
+        XCTAssertEqual(count, 1)
+        let (restored, _) = try await api.csvCheckpoint(saved, restore:true)
+        XCTAssertEqual(restored.decision(at:1), .skipped)
+        XCTAssertEqual(commands, ["save", "restore"])
+    }
+    @MainActor
     func testMatchingQuotaHelpExplainsSessionAndManualRestart() {
         let ru = AccountPreview.matchingQuotaHelp(true)
         let en = AccountPreview.matchingQuotaHelp(false)
