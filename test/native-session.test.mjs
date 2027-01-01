@@ -1098,6 +1098,31 @@ test('native account owner pipe, private profile, loopback and OAuth boundaries'
       batchRows.slice(0,10).map(({position}) => ({position,status:'accepted'})));
     assert.equal((await readFile(join(root, 'sync-sent'), 'utf8')).slice(beforeBatchSent.length),
       batchRows.slice(0,10).map(row => row.id).join(''));
+    // The second party follows a fresh readback and its own explicit confirmation.
+    const realFirstJournal = await readFile(batchJournalPath);
+    const realFirstAccepted = await readFile(join(root, 'accepted'));
+    const realFirstSent = await readFile(join(root, 'sync-sent'), 'utf8');
+    const nextPlan = await batchDelta({syncAction:'prepare'}, 200);
+    assert.deepEqual(nextPlan.missing, batchRows.slice(10));
+    const picked = await batchDelta({syncAction:'subset',confirmation:nextPlan.confirmation,
+      ids:batchRows.slice(10).map(row => row.id).reverse()}, 200);
+    assert.deepEqual(picked.missing, batchRows.slice(10));
+    const secondActual = await batchDelta({syncAction:'subset-reserve',confirmation:picked.confirmation,confirmed:true}, 200);
+    assert.equal(await readFile(join(root, 'sync-sent'), 'utf8'), realFirstSent);
+    const actualStart = {...batchStart,run:secondActual.run,confirmation:secondActual.confirmation};
+    const actualStatus = {...batchStatus,run:secondActual.run};
+    await batchDelta(actualStart, 200);
+    await batchDelta(actualStart, 409);
+    await until(async () => (await batchDelta(actualStatus, 200)).running === false);
+    assert.deepEqual((await batchDelta(actualStatus, 200)).rows,
+      batchRows.slice(10).map(({position}) => ({position,status:'accepted'})));
+    assert.equal((await readFile(join(root, 'sync-sent'), 'utf8')).slice(beforeBatchSent.length),
+      batchRows.map(row => row.id).join(''));
+    assert.deepEqual(JSON.parse(await readFile(join(root, 'accepted'), 'utf8')),
+      [...JSON.parse(originalAcceptedForBatches), ...batchRows.map(row => row.id)]);
+    const realFinalJournal = await readFile(batchJournalPath);
+    await writeFile(batchJournalPath, realFirstJournal);
+    await writeFile(join(root, 'accepted'), realFirstAccepted);
     await unlink(join(root, 'subset-write'));
     await writeFile(join(root, 'accepted'), originalAcceptedForBatches);
     await writeFile(join(root, 'sync-sent'), beforeBatchSent);
@@ -1129,6 +1154,15 @@ test('native account owner pipe, private profile, loopback and OAuth boundaries'
     const storedBatches = JSON.parse(await readFile(batchJournalPath, 'utf8'));
     assert.equal(storedBatches.archive.at(-1).run, liveBatch.run);
     assert.deepEqual(storedBatches.plan.missing, batchRows.slice(10));
+    // Restore the genuine two-batch outcome before restarting the engine.
+    await writeFile(batchJournalPath, realFinalJournal);
+    await restart();
+    const historyAfterRestart = await pipeCommand('history', 200);
+    assert.equal(historyAfterRestart.sync.run, secondActual.run);
+    assert.deepEqual(historyAfterRestart.sync.rows, batchRows.slice(10).map(({position,id}) => ({position,id,status:'accepted'})));
+    const restoredJournal = JSON.parse(await readFile(batchJournalPath, 'utf8'));
+    assert.equal(restoredJournal.archive.at(-1).run, liveBatch.run);
+    assert.deepEqual(restoredJournal.archive.at(-1).batches.map(batch => batch.id), batchRows.slice(0,10).map(row => row.id));
     await writeFile(batchJournalPath, originalJournalForBatches);
     await writeFile(join(root, 'accepted'), originalAcceptedForBatches);
 
