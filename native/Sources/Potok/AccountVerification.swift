@@ -80,6 +80,9 @@ struct AccountVerification: View {
             Text(ru ? "Сверка без записи" : "Read-only verification").font(.headline)
             Text(ru ? "Нужны те же аккаунты сервисов. Сверка не возобновляет перенос."
                     : "Use the same connected accounts. Verification does not resume writes.")
+            Text(ru ? "Если Google сообщил об исчерпании квоты, проверьте её в Google Cloud. После восстановления сверку можно повторить; продолжение требует отдельного подтверждения и исключает уже отправленные и неопределённые ID."
+                    : "If Google reported exhausted quota, check it in Google Cloud. Once available, verify again; continuation requires separate confirmation and excludes already sent and uncertain IDs.")
+                .font(.caption)
             Group {
                 TextField(ru ? "UUID задания" : "Transfer UUID", text: $draftID)
                 TextField(ru ? "ID целевого плейлиста" : "Target playlist ID", text: $target)
