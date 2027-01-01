@@ -580,6 +580,25 @@ extension AccountConnection {
 
 #if DEBUG || POTOK_PREVIEW
 extension AccountConnection {
+    struct SyncSubsetSelection {
+        private(set) var selected: Set<Int> = []
+        private(set) var ids: [Int: String] = [:]
+        private var context = ""
+        mutating func update(ids: [Int: String], context: String) {
+            if self.ids != ids || self.context != context { selected.removeAll() }
+            self.ids = ids
+            self.context = context
+        }
+        mutating func set(_ position: Int, selected value: Bool) {
+            guard ids[position] != nil else { return }
+            if value {
+                guard selected.contains(position) || selected.count < CSVSync.limit else { return }
+                selected.insert(position)
+            } else { selected.remove(position) }
+        }
+        var ordered: [Int] { selected.sorted() }
+    }
+
     @MainActor
     final class CSVSync: ObservableObject {
         static let limit = 10

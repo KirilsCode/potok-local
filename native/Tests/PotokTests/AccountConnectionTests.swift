@@ -4,6 +4,34 @@ import SwiftUI
 
 final class AccountConnectionTests: XCTestCase {
     @MainActor
+    func testSubsetSelectionLimitOrderAndContextReset() {
+        let ids = Dictionary(uniqueKeysWithValues: (1...12).map { ($0, "track-\($0)") })
+        var selection = AccountConnection.SyncSubsetSelection()
+        selection.update(ids: ids, context: "source|target|account|revision")
+        for position in (1...10).reversed() { selection.set(position, selected: true) }
+        selection.set(11, selected: true)
+        selection.set(99, selected: true)
+        XCTAssertEqual(selection.ordered, Array(1...10))
+        selection.set(4, selected: false)
+        selection.set(11, selected: true)
+        XCTAssertEqual(selection.ordered, [1,2,3,5,6,7,8,9,10,11])
+        selection.update(ids: ids, context: "source|target|account|revision")
+        XCTAssertEqual(selection.selected.count, 10)
+        selection.update(ids: ids, context: "source|target|other-account|revision")
+        XCTAssertTrue(selection.selected.isEmpty)
+        selection.set(1, selected: true)
+        var changed = ids
+        changed[1] = "another-id"
+        selection.update(ids: changed, context: "source|target|other-account|revision")
+        XCTAssertTrue(selection.selected.isEmpty)
+        for context in ["other-source", "other-target", "other-revision"] {
+            selection.set(1, selected: true)
+            selection.update(ids: changed, context: context)
+            XCTAssertTrue(selection.selected.isEmpty)
+        }
+    }
+
+    @MainActor
     func testCSVSyncSingleSubmitAndReadback() async throws {
         XCTAssertEqual(AccountConnection.CSVSync.limit, 10)
         let draft = try JSONDecoder().decode(AccountConnection.Preview.self, from: Data("""

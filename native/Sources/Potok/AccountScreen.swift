@@ -8,7 +8,10 @@ final class AccountPanel: ObservableObject {
     enum Action { case refresh, connect(Service), disconnect(Service), configure(String, replacing: Bool) }
     enum Notice { case browser, denied, unavailable, failed, saved, conflict, invalidGoogle, googleReady, resetDone, resetBusy, resetFailed }
     @Published var showingCSV = false
-    @Published private(set) var status: AccountConnection.Status?
+    @Published private(set) var status: AccountConnection.Status? {
+        didSet { statusGeneration += 1 }
+    }
+    @Published private(set) var statusGeneration = 0
     @Published private(set) var notice: Notice?
     @Published private(set) var busy = false
     private var owner: AccountProcess?
@@ -896,7 +899,7 @@ private struct CSVImport: View {
                     }
                     if let missingIDs {
                         CSVSyncControls(api: api, draft: baseline, rows: rows, ids: missingIDs,
-                                        account: panel.status?.accounts.youtube?.name, ru: ru)
+                                        account: panel.status?.accounts.youtube?.name, accountGeneration: panel.statusGeneration, ru: ru)
                             .id(id).id(baseline.id).id(baseline.revision).id(baseline.targetId)
                             .id(panel.status?.accounts.youtube?.name)
                     }
@@ -948,10 +951,13 @@ private struct CSVSyncControls: View {
     let rows: [AccountProcess.CSVRow]
     let ids: [Int: String]
     let account: String?
+    let accountGeneration: Int
     let ru: Bool
     private var limit: Int { AccountConnection.CSVSync.limit }
     @StateObject private var sync = AccountConnection.CSVSync()
     @State private var showing = false
+    @State private var selection = AccountConnection.SyncSubsetSelection()
+    @State private var showingSelection = false
 
     var body: some View {
         VStack(alignment: .leading) {
@@ -963,12 +969,51 @@ private struct CSVSyncControls: View {
                     else if sync.canRead { Task { await sync.refresh(api) } }
                 }
                 .sheet(isPresented: $showing) { details(account) }
+            } else if ids.count > limit {
+                Text(ru ? "Выберите до 10 позиций. Только просмотр, ничего не добавлено."
+                        : "Select up to 10 positions. Review only, nothing has been added.")
+                Text(ru ? "Выбрано \(selection.selected.count) из \(limit)"
+                        : "Selected \(selection.selected.count) of \(limit)")
+                ScrollView {
+                    LazyVStack(alignment: .leading) {
+                        ForEach(ids.keys.sorted(), id: \.self) { position in
+                            Toggle(isOn: Binding(get: { selection.selected.contains(position) }, set: {
+                                selection.set(position, selected: $0)
+                            })) {
+                                VStack(alignment: .leading) {
+                                    Text("#\(position) · \(rows.first(where: { $0.position == position })?.title ?? "")")
+                                    Text(ids[position] ?? "").monospaced()
+                                }
+                            }.toggleStyle(.checkbox)
+                                .disabled(selection.selected.count >= limit && !selection.selected.contains(position))
+                        }
+                    }
+                }.frame(maxHeight: 220)
+                Button(ru ? "Показать выбор…" : "Review selection…") { showingSelection = true }
+                    .disabled(selection.selected.isEmpty)
+                    .alert(ru ? "Выбранные позиции" : "Selected positions", isPresented: $showingSelection) {
+                        Button(ru ? "Закрыть" : "Close", role: .cancel) {}
+                    } message: {
+                        Text(selection.ordered.map(String.init).joined(separator: ", "))
+                        Text(ru ? "Только просмотр. Ничего не добавлено." : "Review only. Nothing has been added.")
+                    }
             } else {
                 Text(ids.isEmpty ? (ru ? "Нет подтверждённых пропусков." : "No confirmed missing tracks.")
-                     : ids.count > limit ? (ru ? "План превышает лимит. Ничего не добавлено." : "Over the limit. Nothing added.")
                      : (ru ? "Проверьте аккаунт YouTube." : "Check the YouTube account."))
             }
         }
+        .onAppear { updateSelection() }
+        .onChange(of: ids) { _ in updateSelection() }
+        .onChange(of: accountGeneration) { _ in updateSelection() }
+        .onChange(of: draft.id) { _ in updateSelection() }
+        .onChange(of: draft.revision) { _ in updateSelection() }
+        .onChange(of: draft.targetId) { _ in updateSelection() }
+        .onChange(of: rows.first?.importId) { _ in updateSelection() }
+    }
+
+    private func updateSelection() {
+        let context = "\(draft.id.uuidString)|\(draft.revision ?? -1)|\(draft.targetId)|\(rows.first?.importId ?? "")|\(accountGeneration)"
+        selection.update(ids: ids, context: context)
     }
 
     @ViewBuilder private var progressSummary: some View {
