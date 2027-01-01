@@ -162,6 +162,10 @@ test('native account owner pipe, private profile, loopback and OAuth boundaries'
           active--;
           if (path.pathname.endsWith('/search')) {
             const key = path.searchParams.get('q').match(/Cut([0-9]{3})/i)?.[1];
+            if (existsSync('search-quota') && key) {
+              appendFileSync('quota-searches', key + ',');
+              if (['996','997'].includes(key)) return Response.json({ error:{ errors:[{ reason:'quotaExceeded' }] } }, { status:403 });
+            }
             if (key === '998' && !existsSync('search-released')) {
               writeFileSync('search-waiting', '');
               while (existsSync('search-waiting')) await new Promise(resolve => setTimeout(resolve, 10));
@@ -811,6 +815,46 @@ test('native account owner pipe, private profile, loopback and OAuth boundaries'
     await writeFile(join(root, 'other-channel'), '');
     assert.equal((await poll((await postPipe(previewPath, delayedInput, 202)).id)).response.status, 403);
     await unlink(join(root, 'other-channel'));
+  }
+  // User decisions survive a failed manual search only in the current process.
+  {
+    const original = 'title,artist\nCut001,Artist001\nCut002,Artist002';
+    const [snapshot] = await pipeCommand(csv(original, 2), 200);
+    const input = { ...selection, source:'csv', sourceId:snapshot.importId };
+    const id = (await postPipe(previewPath, input, 202)).id;
+    assert.equal((await poll(id)).data.status, 'ready');
+    const path = previewPath + '/' + id;
+    await postPipe(path + '/review', { revision:0, position:1, candidateId:'rightvid001' }, 200);
+    await writeFile(join(root, 'search-quota'), '');
+    await writeFile(join(root, 'quota-searches'), '');
+    for (const key of ['997','996'])
+      await postPipe(path + '/search', { revision:1, position:2, query:'Cut'+key }, 429);
+    const retained = await pipeCommand(path, 200);
+    assert.equal(retained.review.sequence, 1);
+    assert.deepEqual(retained.review.choices, { 0:'rightvid001' });
+    assert.equal(await readFile(join(root, 'quota-searches'), 'utf8'), '997,996,');
+    previewOwner.child.stdin.end();
+    await previewOwner.closed;
+    await openPipe('bench');
+    const [same] = await pipeCommand(csv(original, 2), 200);
+    assert.notEqual(same.importId, snapshot.importId);
+    assert.deepEqual(await postPipe('continuation/status', { matching:'csv', sourceId:same.importId }, 200), { state:'empty' });
+    await pipeCommand(path, 404);
+    await postPipe(previewPath, { ...input, sourceId:same.importId, resumeId:id }, 409);
+    await writeFile(join(root, 'other-channel'), '');
+    const foreign = (await postPipe(previewPath, { ...input, sourceId:same.importId }, 202)).id;
+    assert.equal((await poll(foreign)).response.status, 403);
+    await unlink(join(root, 'other-channel'));
+    const [changed] = await pipeCommand(csv(original + '\nCut003,Artist003', 3), 200);
+    await postPipe(previewPath, { ...input, sourceId:changed.importId, resumeId:id }, 409);
+    await writeFile(join(root, 'quota-searches'), '');
+    const [limited] = await pipeCommand(csv('title,artist\nCut001,Artist001\nCut997,Artist997\nCut996,Artist996', 3), 200);
+    const interrupted = (await postPipe(previewPath, { ...input, sourceId:limited.importId }, 202)).id;
+    assert.equal((await poll(interrupted)).response.status, 429);
+    assert.equal(await readFile(join(root, 'quota-searches'), 'utf8'), '001,997,');
+    await postPipe('continuation/status', { matching:'csv', sourceId:limited.importId }, 409);
+    await assert.rejects(stat(join(root, 'unexpected-write')), { code:'ENOENT' });
+    await unlink(join(root, 'search-quota'));
   }
   const keys = Array.from({ length:632 }, (_, i) => String(i % 600).padStart(3, '0'));
   const catalog = 'position,title,artist,duration_ms,spotify_id,unavailable\n' + keys.map((key, i) =>

@@ -3,6 +3,15 @@ import XCTest
 
 final class AccountPreviewTests: XCTestCase {
     @MainActor
+    func testMatchingQuotaHelpExplainsSessionAndManualRestart() {
+        let ru = AccountPreview.matchingQuotaHelp(true)
+        let en = AccountPreview.matchingQuotaHelp(false)
+        XCTAssertTrue(ru.contains("после перезапуска пропадут"))
+        XCTAssertTrue(ru.contains("не сохраняет ручные решения"))
+        XCTAssertTrue(en.contains("lost on restart"))
+        XCTAssertTrue(en.contains("does not save manual decisions"))
+    }
+    @MainActor
     func testReopenMatchingReadsOnlyOwnerState() async throws {
         let source = AccountConnection.LocalSource(kind: "csv", id: UUID().uuidString, dest: .youtube, partial: false)
         let id = UUID()

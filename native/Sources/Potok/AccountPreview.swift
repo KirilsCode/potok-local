@@ -3,6 +3,10 @@ import SwiftUI
 
 @MainActor
 struct AccountPreview: View {
+    static func matchingQuotaHelp(_ ru: Bool) -> String {
+        ru ? "При исчерпании квоты поиск остановлен. Проверьте квоты проекта; повторный поиск запускается вручную. До начала переноса решения черновика хранятся только в текущем сеансе и после перезапуска пропадут. Кэш уверенных результатов действует до 5 минут и не сохраняет ручные решения."
+           : "Search stops when quota is exhausted. Check project quotas and restart manually. Before transfer, draft decisions exist only in this session and are lost on restart. The confident-result cache lasts up to 5 minutes and does not save manual decisions."
+    }
     let api: AccountConnection
     let ru: Bool
     var imported: AccountConnection.LocalSource? = nil
@@ -172,6 +176,18 @@ struct AccountPreview: View {
                 case .offline: Text(ru ? "Нет ответа от движка." : "Engine did not respond.")
                 case .malformed: Text(ru ? "Данные не прошли проверку." : "Response validation failed.")
                 default: Text(AccountPlaylists.message(failure, ru: ru))
+                }
+                if !submitted && imported?.dest == .youtube {
+                    switch failure {
+                    case .http(429), .retryAfter:
+                        Text(Self.matchingQuotaHelp(ru)).font(.caption)
+                        Link(ru ? "Квоты проекта Google Cloud" : "Google Cloud project quotas",
+                             destination: URL(string: "https://console.cloud.google.com/iam-admin/quotas")!)
+                        if draft?.status == "ready" {
+                            Button(ru ? "Вернуться к решениям" : "Return to decisions") { failure = nil }
+                        }
+                    default: EmptyView()
+                    }
                 }
                 if submitted { Text(ru ? "Проверьте статус. Повторной отправки не будет."
                                        : "Check status. The request will not be sent again.") }
