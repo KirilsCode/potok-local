@@ -142,6 +142,10 @@ struct AccountPreview: View {
                     if imported?.partial != true && draft.selectedIDs != nil {
                         Button(ru ? "Проверить перенос…" : "Check transfer…") { prepare(draft) }
                             .disabled(loading || running || failure != nil)
+                        if draft.dest == "youtube" {
+                            Link(ru ? "Квоты проекта Google Cloud" : "Google Cloud project quotas",
+                                 destination: URL(string: "https://console.cloud.google.com/iam-admin/quotas")!)
+                        }
                     } else if draft.supportedDirection {
                         Text(ru ? "Выберите или пропустите каждый трек. Нужен хотя бы один выбор."
                                 : "Choose or skip every track. Select at least one.")

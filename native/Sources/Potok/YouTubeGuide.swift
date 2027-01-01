@@ -7,8 +7,8 @@ struct YouTubeGuide: View {
     // One playlistItems.insert per missing unique ID. Reads and search are separate.
     static func estimate(unique: Int, ru: Bool) -> String {
         let units = unique * 50
-        return ru ? "Оценка только для добавлений — до \(units) ед. Уже имеющиеся треки не добавляются. Остаток квоты неизвестен."
-                  : "Estimated inserts only — up to \(units) units. Existing tracks are skipped. Remaining quota is unknown."
+        return ru ? "Для \(unique) уникальных выбранных ID — до \(units) ед. только на добавление. Точное число новых ID до сверки цели неизвестно; уже имеющиеся не добавляются. Остаток квоты неизвестен."
+                  : "For \(unique) unique selected IDs — up to \(units) units for inserts only. The exact number of new IDs is unknown until the target is checked; existing tracks are skipped. Remaining quota is unknown."
     }
 
     static func issue(_ code: String?, ru: Bool) -> String? {

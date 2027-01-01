@@ -304,6 +304,7 @@ extension AccountPreviewTests {
         code = 200
         let plan = try await api.preflight(draft)
         XCTAssertEqual(plan.unique, 1)
+        XCTAssertTrue(YouTubeGuide.estimate(unique: plan.unique, ru: false).contains("up to 50 units"))
         XCTAssertEqual(plan.target, target)
         XCTAssertEqual(plan.destination, reverse ? "spotify" : "youtube")
         for failure in [AccountConnection.Failure.offline, .busy] {

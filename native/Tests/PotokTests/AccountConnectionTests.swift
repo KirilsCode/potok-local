@@ -589,6 +589,12 @@ final class AccountConnectionTests: XCTestCase {
     @MainActor
     func testYouTubeSetupAndInsertEstimate() {
         for ru in [true, false] {
+            for (count, units) in [(0, 0), (200, 10000), (632, 31600)] {
+                let text = YouTubeGuide.estimate(unique: count, ru: ru)
+                XCTAssertTrue(text.contains(String(units)))
+                XCTAssertTrue(text.contains(ru ? "до " : "up to "))
+                XCTAssertTrue(text.contains(ru ? "уже имеющиеся" : "existing tracks"))
+            }
             let estimate = YouTubeGuide.estimate(unique: 632, ru: ru)
             XCTAssertTrue(estimate.contains("31600"))
             XCTAssertTrue(estimate.contains(ru ? "неизвестен" : "unknown"))
