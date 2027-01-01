@@ -5,7 +5,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { randomUUID } from 'node:crypto';
 import { reconcile } from '../lib/potok-engine.mjs';
-import { previewSyncSubset, priorNativeAttempts, appendSyncOne, appendSyncQueue, applyNativePlan, bindNativeWrite, nativeHistory, reserveNativeSuccessor, verifyNativePlan } from '../lib/native-write.mjs';
+import { bindSyncSubset, previewSyncSubset, priorNativeAttempts, appendSyncOne, appendSyncQueue, applyNativePlan, bindNativeWrite, nativeHistory, reserveNativeSuccessor, verifyNativePlan } from '../lib/native-write.mjs';
 import { appendTracks } from '../lib/operations.mjs';
 import { writeCheckpoints } from '../lib/write-checkpoint.mjs';
 
@@ -620,4 +620,26 @@ test('sync subset previews only explicit current IDs in source order without tru
   for (const patch of [{ revision:3 }, { targetId:'other' }, { sourceId:randomUUID() }, { missing:missing.slice(1) }])
     assert.throws(() => preview([ids[9]], { ...snapshot, plan:{ ...snapshot.plan, ...patch } }), /Refresh plan/);
   assert.throws(() => preview([ids[9]], { ...snapshot, account:'other' }), /Refresh plan/);
+});
+
+test('subset confirmation binds the full snapshot and profile once for 120 seconds', () => {
+  const missing = Array.from({length:12}, (_, i) => ({position:i+1, id:'rightvid'+(100+i)}));
+  const current = {account:'owner', plan:{sourceId:'source', targetId:'target', revision:1, missing}};
+  const ids = missing.slice(1,11).map(row => row.id).reverse();
+  const make = () => bindSyncSubset(current, structuredClone(current), ids, 'profile', 1000);
+  const ticket = make();
+  assert.deepEqual(ticket.missing, missing.slice(1,11));
+  assert.throws(() => { ticket.missing[0].id = 'rightvid999'; });
+  assert.deepEqual(ticket.consume(structuredClone(current), 'profile', 120999), missing.slice(1,11));
+  assert.throws(() => ticket.consume(current, 'profile', 120999), /already used/);
+  for (const bad of [[], missing.slice(0,11).map(row => row.id), [ids[0],ids[0]], ['rightvid999']])
+    assert.throws(() => bindSyncSubset(current, current, bad, 'profile', 1000));
+  for (const fresh of [{...current, account:'other'}, {...current, plan:{...current.plan,targetId:'other'}},
+    {...current, plan:{...current.plan,revision:2}}]) {
+    const attempt = make();
+    assert.throws(() => attempt.consume(fresh, 'profile', 2000), /Refresh/);
+    assert.throws(() => attempt.consume(current, 'profile', 2000), /already used/);
+  }
+  assert.throws(() => make().consume(current, 'other', 2000), /Refresh/);
+  assert.throws(() => make().consume(current, 'profile', 121000), /Refresh/);
 });
