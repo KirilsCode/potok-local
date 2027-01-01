@@ -9,7 +9,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 
-test('native account owner pipe, private profile, loopback and OAuth boundaries', { timeout: 30000 }, async t => {
+test('native account owner pipe, private profile, loopback and OAuth boundaries', { timeout: 90000 }, async t => {
   const root = await mkdtemp(join(tmpdir(), 'potok-accounts-'));
   const profile = join(root, 'PotokNativeAccounts-v1');
   const foreign = createServer().listen(0, '127.0.0.1');
@@ -52,6 +52,21 @@ test('native account owner pipe, private profile, loopback and OAuth boundaries'
           return Response.json({ id:'stub-entry' });
         }
         return Response.json({}, { status:429, headers:{ 'Retry-After':'60' } });
+      }
+      if (bench && existsSync('long-quota') && options.method === 'POST' &&
+          path.origin + path.pathname === 'https://www.googleapis.com/youtube/v3/playlistItems') {
+        const { playlistId, resourceId } = JSON.parse(options.body).snippet;
+        const id = resourceId.videoId;
+        const log = JSON.parse(readFileSync('PotokNativeAccounts-v1/write-' + readFileSync('draft', 'utf8') + '.json'));
+        if (playlistId !== 'PL_ok' || !(log.successor ? log.successor.batches.at(-1)?.state === 'intent' &&
+            log.successor.batches.at(-1).ids.includes(id) : log.attempted.includes(id))) throw Error('Missing intent');
+        appendFileSync('long-sent', id + ',');
+        if (id === 'rightvid200' && !existsSync('quota-hit')) {
+          writeFileSync('quota-hit', '');
+          return Response.json({ error:{ errors:[{ reason:'quotaExceeded' }] } }, { status:403 });
+        }
+        writeFileSync('accepted', JSON.stringify([...accepted(), id]));
+        return Response.json({ id:'receipt' });
       }
       if (bench && options.method && options.method !== 'GET') writeFileSync('unexpected-write', options.method);
       if (path.origin === 'https://music.apple.com' && path.search === '?l=ru' && options.redirect === 'error') {
@@ -1318,6 +1333,62 @@ test('native account owner pipe, private profile, loopback and OAuth boundaries'
   await postPipe(previewPath, { ...benchInput, sourceId:blocked.importId }, 429);
   assert.equal((await readFile(meter, 'utf8')).split(',').filter(x => x === 'search').length, 1);
   await unlink(meter);
+  previewOwner.child.stdin.end();
+  await previewOwner.closed;
+  {
+  // Real packaged owner channel: 632 positions, 598 possible IDs, one explicit skip.
+  await openPipe('bench');
+  await writeFile(join(root, 'accepted'), '[]');
+  await writeFile(join(root, 'long-sent'), '');
+  const [longSnapshot] = await pipeCommand(csv(catalog, 632), 200);
+  const longId = (await postPipe(previewPath, { ...selection, source:'csv', sourceId:longSnapshot.importId }, 202)).id;
+  const longPath = previewPath + '/' + longId;
+  assert.equal((await poll(longId)).data.status, 'ready');
+  await writeFile(join(root, 'draft'), longId);
+  for (const [i, key] of keys.entries()) {
+    const candidateId = ['010','598','599'].includes(key) ? null : 'rightvid' + key;
+    await postPipe(longPath + '/review', { revision:i, position:i+1, candidateId }, 200);
+  }
+  await writeFile(join(root, 'long-quota'), '');
+  const consent = { revision:632, targetId:'PL_ok', confirmed:true };
+  const selected = [...new Set(keys.filter(key => !['010','598','599'].includes(key)).map(key => 'rightvid' + key))];
+  assert.equal(selected.length, 597);
+  await postPipe(longPath + '/preflight', consent, 200);
+  await postPipe(longPath + '/apply', consent, 202);
+  await until(async () => (await pipeCommand(longPath, 200)).transfer.status === 'unverified');
+  assert.equal((await pipeCommand(longPath, 200)).transfer.code, 429); // upstream 403 quotaExceeded
+  const sentLong = async () => (await readFile(join(root, 'long-sent'), 'utf8')).split(',').filter(Boolean);
+  assert.deepEqual(await sentLong(), selected.slice(0, 200));
+  previewOwner.child.stdin.end();
+  await previewOwner.closed;
+  await openPipe('bench');
+  const longReport = await postPipe(longPath + '/verify', { targetId:'PL_ok' }, 200);
+  assert.equal(longReport.saved.rows.length, 632);
+  assert.deepEqual(longReport.saved.rows.map(row => row.position), Array.from({ length:632 }, (_, i) => i+1));
+  assert.deepEqual(longReport.unverified, ['rightvid200']);
+  assert.deepEqual(longReport.missing, selected.slice(199));
+  assert.deepEqual(JSON.parse(await readFile(join(root, 'accepted'))), selected.slice(0, 199));
+  assert.equal(longReport.saved.unverified, 200);
+  assert.equal(longReport.saved.notSent, 397);
+  const { ids: unsent, ...longTicket } = await postPipe('continuation/prepare', { id:longId, targetId:'PL_ok' }, 200);
+  assert.deepEqual(unsent, selected.slice(200));
+  assert.deepEqual(await sentLong(), selected.slice(0, 200));
+  await postPipe('continuation/confirm', { ...longTicket, confirmed:true }, 202);
+  for (let n = 0; n < 2000; n++) {
+    const state = await postPipe('continuation/status', longTicket, 200);
+    if (state.state === 'verify') break;
+    if (n === 1999 || state.state === 'failed') assert.fail('Long continuation did not complete: ' + state.state);
+    await new Promise(resolve => setTimeout(resolve, 10));
+  }
+  await postPipe('continuation/confirm', { ...longTicket, confirmed:true }, 409);
+  assert.deepEqual(await sentLong(), selected);
+  assert.equal(new Set(await sentLong()).size, selected.length);
+  const afterLong = await postPipe(longPath + '/verify', { targetId:'PL_ok' }, 200);
+  assert.deepEqual(afterLong.missing, ['rightvid200']);
+  assert.deepEqual(afterLong.unverified, ['rightvid200']);
+  assert.deepEqual(JSON.parse(await readFile(join(root, 'accepted'))), [...selected.slice(0, 199), ...selected.slice(200)]);
+  await unlink(join(root, 'long-quota'));
+  }
   previewOwner.child.stdin.end();
   await previewOwner.closed;
   for (const mode of ['changed', 'revoked', 'stop', 'cancel', 'resume', 'limited', 'quota', 'success', 'csv', 'chrome', 'csv-stop']) {
