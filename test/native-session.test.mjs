@@ -46,8 +46,8 @@ test('native account owner pipe, private profile, loopback and OAuth boundaries'
         if (playlistId !== 'PL_ok' || !(existsSync('subset-write') ? /^rightvid6(?:1[0-9]|2[01])$/.test(id) : ['rightvid033','rightvid610','rightvid611'].includes(id)) ||
             log.batches.at(-1)?.id !== id || log.batches.at(-1).state !== 'intent') throw Error('Bad sync intent');
         appendFileSync('sync-sent', id);
-        if (id === 'rightvid611' && !existsSync('subset-write')) while (existsSync('hold')) await new Promise(resolve => setTimeout(resolve, 10));
-        if (id !== 'rightvid611' || existsSync('subset-write')) {
+        if (id === 'rightvid611' && (!existsSync('subset-write') || existsSync('subset-hold'))) while (existsSync('hold')) await new Promise(resolve => setTimeout(resolve, 10));
+        if (id !== 'rightvid611' || (existsSync('subset-write') && !existsSync('subset-429'))) {
           writeFileSync('accepted', JSON.stringify([...accepted(), id]));
           return Response.json({ id:'stub-entry' });
         }
@@ -975,13 +975,13 @@ test('native account owner pipe, private profile, loopback and OAuth boundaries'
     const batchCSV = 'position,title,artist,spotify_id\n' + batchKeys.map((key, i) =>
       [i+1, 'Cut'+key, 'Artist'+key, String(key).padStart(22, 'X')].join(',')).join('\n');
     const [batchBase] = await pipeCommand(csv(batchCSV, 12), 200);
-    const batchPath = previewPath + '/' + (await postPipe(previewPath, { ...benchInput, sourceId:batchBase.importId }, 202)).id;
+    let batchPath = previewPath + '/' + (await postPipe(previewPath, { ...benchInput, sourceId:batchBase.importId }, 202)).id;
     assert.equal((await poll(batchPath.split('/').pop())).data.status, 'ready');
     const batchRows = batchKeys.map((key,i) => ({ position:i+1, id:'rightvid'+key }));
     for (const row of batchRows)
       await postPipe(batchPath + '/review', { ...row, candidateId:row.id, revision:row.position-1, id:undefined }, 200);
     const [batchUpdate] = await pipeCommand(csv(batchCSV, 12), 200);
-    const batchInput = { sourceId:batchUpdate.importId, targetId:'PL_ok', revision:12, missingOnly:true };
+    let batchInput = { sourceId:batchUpdate.importId, targetId:'PL_ok', revision:12, missingOnly:true };
     const batchDelta = (body, code) => postPipe(batchPath + '/delta', { ...batchInput, ...body }, code);
     const makeBatch = async ids => {
       const plan = await batchDelta({ syncAction:'prepare' }, 200);
@@ -1014,6 +1014,73 @@ test('native account owner pipe, private profile, loopback and OAuth boundaries'
     await batchDelta(staleStart, 409);
     assert.equal(await readFile(join(root, 'sync-sent'), 'utf8'), beforeBatchSent);
     await unlink(batchJournalPath);
+    // Stop while the second selected ID is in flight. The in-flight success is retained.
+    const stopBatch = await makeBatch(batchRows.slice(0,10).map(row => row.id).reverse());
+    const stopStart = {...batchStart, run:stopBatch.run, confirmation:stopBatch.confirmation};
+    const stopStatus = {...batchStatus, run:stopBatch.run};
+    const stopCommand = {...stopStatus, syncAction:'stop'};
+    assert.ok(Buffer.byteLength(batchPath + '/delta\t' + JSON.stringify({...batchInput,...stopCommand}) + '\n') <= 512);
+    await writeFile(join(root, 'subset-hold'), '');
+    await writeFile(join(root, 'hold'), '');
+    try {
+      await batchDelta(stopStart, 200);
+      await until(async () => (await readFile(join(root, 'sync-sent'), 'utf8')).endsWith('rightvid611'));
+      const pending = await batchDelta(stopStatus, 200);
+      assert.deepEqual(pending.rows.map(row => row.status), ['accepted','uncertain',...Array(8).fill('notSent')]);
+      await batchDelta({...stopCommand,run:randomUUID()}, 409);
+      await batchDelta({...stopCommand,run:staleBatch.run}, 409);
+      for (let count = 0; count < 2; count++)
+        assert.deepEqual(await batchDelta(stopCommand, 200), {run:stopBatch.run,stopRequested:true});
+    } finally { await unlink(join(root, 'hold')); await unlink(join(root, 'subset-hold')); }
+    await until(async () => (await batchDelta(stopStatus, 200)).running === false);
+    assert.deepEqual((await batchDelta(stopStatus, 200)).rows.map(row => row.status),
+      ['accepted','accepted',...Array(8).fill('notSent')]);
+    assert.equal((await readFile(join(root, 'sync-sent'), 'utf8')).slice(beforeBatchSent.length),
+      batchRows.slice(0,2).map(row => row.id).join(''));
+    await batchDelta(stopStart, 409);
+    await batchDelta(stopCommand, 409);
+    await writeFile(join(root, 'accepted'), originalAcceptedForBatches);
+    await writeFile(join(root, 'sync-sent'), beforeBatchSent);
+    await unlink(batchJournalPath);
+    // A 429 while stopping leaves the in-flight ID uncertain, including after restart.
+    const lostBatch = await makeBatch(batchRows.slice(0,10).map(row => row.id).reverse());
+    const lostStart = {...batchStart, run:lostBatch.run, confirmation:lostBatch.confirmation};
+    const lostStatus = {...batchStatus, run:lostBatch.run};
+    const lostStop = {...lostStatus, syncAction:'stop'};
+    await writeFile(join(root, 'subset-hold'), '');
+    await writeFile(join(root, 'subset-429'), '');
+    await writeFile(join(root, 'hold'), '');
+    try {
+      await batchDelta(lostStart, 200);
+      await until(async () => (await readFile(join(root, 'sync-sent'), 'utf8')).endsWith('rightvid611'));
+      await batchDelta(lostStop, 200);
+      await batchDelta(lostStop, 200);
+    } finally { await unlink(join(root, 'hold')); await unlink(join(root, 'subset-hold')); }
+    await until(async () => (await batchDelta(lostStatus, 200)).running === false);
+    const lostRows = batchRows.slice(0,10).map(({position}, i) => ({position,
+      status:i === 0 ? 'accepted' : i === 1 ? 'uncertain' : 'notSent'}));
+    assert.equal((await batchDelta(lostStatus, 200)).code, 429);
+    assert.deepEqual((await batchDelta(lostStatus, 200)).rows, lostRows);
+    assert.equal((await readFile(join(root, 'sync-sent'), 'utf8')).slice(beforeBatchSent.length),
+      batchRows.slice(0,2).map(row => row.id).join(''));
+    await unlink(join(root, 'subset-429'));
+    await restart();
+    await batchDelta(lostStart, 409);
+    await batchDelta(lostStop, 409);
+    assert.deepEqual((await batchDelta(lostStatus, 200)).rows, lostRows);
+    assert.deepEqual((await pipeCommand('history', 200)).sync.rows, lostRows);
+    assert.equal((await readFile(join(root, 'sync-sent'), 'utf8')).slice(beforeBatchSent.length),
+      batchRows.slice(0,2).map(row => row.id).join(''));
+    await unlink(batchJournalPath);
+    await writeFile(join(root, 'accepted'), originalAcceptedForBatches);
+    await writeFile(join(root, 'sync-sent'), beforeBatchSent);
+    const [reopenedBase] = await pipeCommand(csv(batchCSV, 12), 200);
+    batchPath = previewPath + '/' + (await postPipe(previewPath, {...benchInput, sourceId:reopenedBase.importId}, 202)).id;
+    assert.equal((await poll(batchPath.split('/').pop())).data.status, 'ready');
+    for (const row of batchRows)
+      await postPipe(batchPath + '/review', {position:row.position, candidateId:row.id, revision:row.position-1}, 200);
+    const [reopenedUpdate] = await pipeCommand(csv(batchCSV, 12), 200);
+    batchInput = {sourceId:reopenedUpdate.importId, targetId:'PL_ok', revision:12, missingOnly:true};
     const liveBatch = await makeBatch(batchRows.slice(0,10).map(row => row.id).reverse());
     const liveStart = {...batchStart, run:liveBatch.run, confirmation:liveBatch.confirmation};
     const liveStatus = {...batchStatus, run:liveBatch.run};
