@@ -38,10 +38,13 @@ final class AccountConnectionTests: XCTestCase {
                 XCTAssertEqual(body["confirmation"] as? String, next.uuidString)
                 XCTAssertEqual(body["confirmed"] as? Bool, true)
                 throw URLError(.timedOut)
+            case "stop":
+                XCTAssertEqual(body["run"] as? String, run.uuidString.lowercased())
+                result = ["run":run.uuidString.lowercased(),"stopRequested":true]
             case "status":
                 XCTAssertEqual(body["run"] as? String, run.uuidString.lowercased())
                 XCTAssertNil(body["confirmation"])
-                result = ["targetId":"PL_ok", "revision":3, "run":run.uuidString.lowercased(), "running":false,
+                result = ["targetId":"PL_ok", "revision":3, "run":run.uuidString.lowercased(), "running":true,
                           "rows":[["position":1,"status":"accepted"],["position":10,"status":"uncertain"]]]
             default: throw AccountConnection.Failure.malformed
             }
@@ -78,6 +81,12 @@ final class AccountConnectionTests: XCTestCase {
                 XCTAssertEqual(model.outcomes[1], .accepted)
                 XCTAssertEqual(model.outcomes[10], .uncertain)
                 XCTAssertEqual(actions.last, "status")
+                await model.stop(api, ownerContext:"wrong")
+                XCTAssertEqual(actions.last, "status")
+                await model.stop(api, ownerContext:"owner-profile")
+                await model.stop(api, ownerContext:"owner-profile")
+                XCTAssertTrue(model.stopRequested)
+                XCTAssertEqual(actions.filter { $0 == "stop" }.count, 1)
             } else {
                 XCTAssertNil(model.reservationRun)
                 XCTAssertTrue(model.reservationUncertain)

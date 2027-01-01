@@ -636,6 +636,7 @@ extension AccountConnection {
             reservationRun = nil
             reservationConfirmation = nil
             running = false
+            stopRequested = false
             outcomes = [:]
             if startAttempted { startUncertain = true }
             expectedFull = [:]
@@ -783,6 +784,29 @@ extension AccountConnection {
                 issue = result.code.map { .http($0) }
             } catch {
                 if version == generation { outcomes = [:]; running = false; startUncertain = true; issue = error as? Failure ?? .offline }
+            }
+        }
+
+        private struct StopReceipt: Decodable { let run: String, stopRequested: Bool }
+        @Published private(set) var stopRequested = false
+
+        func stop(_ api: AccountConnection, ownerContext: String) async {
+            guard !busy, running, !stopRequested, startAttempted,
+                  !ownerContext.isEmpty, ownerContext == expectedOwner, let run = reservationRun else { return }
+            let version = generation
+            busy = true
+            defer { busy = false }
+            do {
+                var input = base
+                input["syncAction"] = "stop"
+                input["run"] = run.uuidString.lowercased()
+                input["compact"] = true
+                let receipt: StopReceipt = try await api.request(path, post:true,
+                    body: JSONSerialization.data(withJSONObject: input))
+                guard UUID(uuidString:receipt.run) == run, receipt.stopRequested else { throw Failure.malformed }
+                if version == generation { stopRequested = true; issue = nil }
+            } catch {
+                if version == generation { issue = error as? Failure ?? .offline; startUncertain = true }
             }
         }
 
