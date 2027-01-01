@@ -673,3 +673,41 @@ test('subset reservation durably binds ten selected IDs and consumes consent', t
   assert.throws(() => reserve(ticket), /already used/);
   assert.throws(() => reserve(make()), /reserved|Unverified/);
 });
+
+test('same-source subset rollover requires completed visible prior batch and fresh selection', t => {
+  for (const state of ['accepted', 'uncertain']) {
+    const dir = mkdtempSync(join(tmpdir(), 'subset-roll-'));
+    t.after(() => rmSync(dir, { recursive:true, force:true }));
+    const journal = writeCheckpoints(dir, true);
+    const rows = Array.from({length:12}, (_, i) => ({position:i+1,id:'rightvid'+(100+i)}));
+    const snapshot = {account:'owner', targetIDs:[], plan:{sourceId:randomUUID(),targetId:'PL_ok',revision:7,missing:rows}};
+    const parent = randomUUID(), source = randomUUID();
+    const ticket = (snap, ids) => bindSyncSubset(snap, structuredClone(snap), ids, dir, 1000);
+    const reserve = (snap, ids, p = parent, s = source) => reserveSyncSubset(journal, dir,
+      ticket(snap, ids), p, s, () => structuredClone(snap), 2000);
+    const first = reserve(snapshot, rows.slice(0,10).map(row => row.id));
+    const plan = journal.readSync(first).plan;
+    for (const [i, row] of rows.slice(0,10).entries()) {
+      journal.recordSyncBatch(first, row.id, 'intent', () => plan);
+      journal.recordSyncBatch(first, row.id, state === 'uncertain' && i === 0 ? 'uncertain' : 'accepted', () => plan);
+      if (state === 'uncertain') break;
+    }
+    const refreshed = {...snapshot, targetIDs:rows.slice(0,10).map(row => row.id),
+      plan:{...snapshot.plan, missing:rows.slice(10)}};
+    const ids = refreshed.plan.missing.map(row => row.id);
+    assert.throws(() => reserve({...refreshed,targetIDs:[]}, ids), /Unverified/);
+    assert.throws(() => reserve({...refreshed,account:'other'}, ids), /Unverified/);
+    for (const patch of [{targetId:'other'}, {revision:8}, {sourceId:randomUUID()}])
+      assert.throws(() => reserve({...refreshed,plan:{...refreshed.plan,...patch}}, ids), /Unverified/);
+    assert.throws(() => reserve(refreshed, ids, randomUUID()), /Unverified/);
+    if (state === 'uncertain') assert.throws(() => reserve(refreshed, ids), /Unverified/);
+    else {
+      const second = reserve(refreshed, ids);
+      const reopened = writeCheckpoints(dir, true);
+      assert.deepEqual(reopened.readSync(second).plan.missing, rows.slice(10));
+      assert.deepEqual(reopened.readSync(first).batches.map(batch => batch.id), rows.slice(0,10).map(row => row.id));
+      assert.throws(() => reserve(refreshed, ids), /Unverified/);
+      assert.throws(() => journal.recordSyncBatch(first, rows[0].id, 'intent', () => plan));
+    }
+  }
+});
