@@ -600,6 +600,90 @@ extension AccountConnection {
     }
 
     @MainActor
+    final class CSVSubsetConsent: ObservableObject {
+        struct Item: Decodable, Equatable { let position: Int, id: String }
+        private struct Response: Decodable {
+            let readOnly: Bool, checked: Bool?, confirmation: String?, expires: Double?, missing: [Item]
+        }
+        @Published private(set) var busy = false
+        @Published private(set) var issue: Failure?
+        @Published private(set) var items: [Item] = []
+        @Published private(set) var expires: Date?
+        @Published private(set) var confirmed = false
+        private var token: String?
+        private var path = ""
+        private var base: [String: Any] = [:]
+        private var generation = 0
+
+        func invalidate() {
+            generation += 1
+            token = nil
+            items = []
+            expires = nil
+            issue = nil
+            confirmed = false
+        }
+
+        func prepare(_ api: AccountConnection, _ draft: Preview, rows: [AccountProcess.CSVRow],
+                     full: [Int: String], selected: [Int]) async {
+            guard !busy else { return }
+            invalidate()
+            let version = generation
+            busy = true
+            defer { busy = false }
+            do {
+                guard (1...CSVSync.limit).contains(selected.count), Set(selected).count == selected.count,
+                      selected == selected.sorted(), selected.allSatisfy({ full[$0] != nil }),
+                      let source = rows.first?.importId, let revision = draft.revision else { throw Failure.malformed }
+                let plan: MissingDelta = try await api.deltaResponse(draft, rows: rows, missingOnly: true, prepare: true)
+                guard version == generation else { return }
+                guard try api.checkedMissing(plan, draft, rows) == full, let first = plan.confirmation,
+                      let planExpiry = plan.expires, planExpiry > Date().timeIntervalSince1970 * 1000 else { throw Failure.busy }
+                let requestPath = "preview/" + draft.id.uuidString.lowercased() + "/delta"
+                let input: [String: Any] = ["sourceId": source, "targetId": draft.targetId, "revision": revision,
+                    "missingOnly": true, "syncAction": "subset", "confirmation": first,
+                    "ids": selected.compactMap { full[$0] }]
+                let response: Response = try await api.request(requestPath, post: true,
+                    body: JSONSerialization.data(withJSONObject: input))
+                let expected = selected.compactMap { position in full[position].map { Item(position: position, id: $0) } }
+                guard response.readOnly, response.missing == expected, let nonce = response.confirmation,
+                      let deadline = response.expires, deadline <= planExpiry,
+                      deadline > Date().timeIntervalSince1970 * 1000 else { throw Failure.malformed }
+                guard version == generation else { return }
+                path = requestPath
+                base = ["sourceId":source, "targetId":draft.targetId, "revision":revision, "missingOnly":true]
+                items = response.missing
+                expires = Date(timeIntervalSince1970: deadline / 1000)
+                token = nonce
+            } catch {
+                if version == generation { issue = error as? Failure ?? .offline }
+            }
+        }
+
+        func confirm(_ api: AccountConnection) async {
+            guard !busy, let token, let expires else { return }
+            self.token = nil
+            guard expires > Date() else { issue = .busy; items = []; return }
+            let version = generation
+            busy = true
+            defer { busy = false }
+            do {
+                var input = base
+                input["syncAction"] = "subset-confirm"
+                input["confirmation"] = token
+                input["confirmed"] = true
+                let response: Response = try await api.request(path, post:true,
+                    body: JSONSerialization.data(withJSONObject: input))
+                guard response.readOnly, response.checked == true, response.missing == items,
+                      expires > Date() else { throw Failure.malformed }
+                if version == generation { confirmed = true }
+            } catch {
+                if version == generation { items = []; issue = error as? Failure ?? .offline }
+            }
+        }
+    }
+
+    @MainActor
     final class CSVSync: ObservableObject {
         static let limit = 10
         enum Outcome: String, Decodable { case accepted, uncertain, notSent }

@@ -958,6 +958,7 @@ private struct CSVSyncControls: View {
     @State private var showing = false
     @State private var selection = AccountConnection.SyncSubsetSelection()
     @State private var showingSelection = false
+    @StateObject private var subsetConsent = AccountConnection.CSVSubsetConsent()
 
     var body: some View {
         VStack(alignment: .leading) {
@@ -989,20 +990,25 @@ private struct CSVSyncControls: View {
                         }
                     }
                 }.frame(maxHeight: 220)
-                Button(ru ? "Показать выбор…" : "Review selection…") { showingSelection = true }
-                    .disabled(selection.selected.isEmpty)
-                    .alert(ru ? "Выбранные позиции" : "Selected positions", isPresented: $showingSelection) {
-                        Button(ru ? "Закрыть" : "Close", role: .cancel) {}
-                    } message: {
-                        Text(selection.ordered.map(String.init).joined(separator: ", "))
-                        Text(ru ? "Только просмотр. Ничего не добавлено." : "Review only. Nothing has been added.")
+                if let account, !account.isEmpty {
+                    Button(ru ? "Проверить выбор…" : "Review selection…") {
+                        showingSelection = true
+                        let chosen = selection.ordered
+                        Task { await subsetConsent.prepare(api, draft, rows: rows, full: ids, selected: chosen) }
+                    }.disabled(selection.selected.isEmpty || subsetConsent.busy)
+                    .sheet(isPresented: $showingSelection, onDismiss: { subsetConsent.invalidate() }) {
+                        subsetDetails(account)
                     }
+                } else {
+                    Text(ru ? "Проверьте аккаунт YouTube." : "Check the YouTube account.")
+                }
             } else {
                 Text(ids.isEmpty ? (ru ? "Нет подтверждённых пропусков." : "No confirmed missing tracks.")
                      : (ru ? "Проверьте аккаунт YouTube." : "Check the YouTube account."))
             }
         }
         .onAppear { updateSelection() }
+        .onChange(of: selection.ordered) { _ in subsetConsent.invalidate(); showingSelection = false }
         .onChange(of: ids) { _ in updateSelection() }
         .onChange(of: accountGeneration) { _ in updateSelection() }
         .onChange(of: draft.id) { _ in updateSelection() }
@@ -1012,8 +1018,42 @@ private struct CSVSyncControls: View {
     }
 
     private func updateSelection() {
+        subsetConsent.invalidate()
+        showingSelection = false
         let context = "\(draft.id.uuidString)|\(draft.revision ?? -1)|\(draft.targetId)|\(rows.first?.importId ?? "")|\(accountGeneration)"
         selection.update(ids: ids, context: context)
+    }
+
+    private func subsetDetails(_ name: String) -> some View {
+        VStack(alignment: .leading, spacing: 12) {
+            Text("YouTube · \(name)").font(.headline)
+            Text((ru ? "Плейлист: " : "Playlist: ") + draft.targetId).textSelection(.enabled)
+            if subsetConsent.busy { ProgressView(ru ? "Проверка…" : "Checking…") }
+            if let issue = subsetConsent.issue { Text(AccountPlaylists.message(issue, ru: ru)) }
+            if !subsetConsent.items.isEmpty {
+                Text(ru ? "Позиций: \(subsetConsent.items.count)" : "Positions: \(subsetConsent.items.count)")
+                ScrollView {
+                    VStack(alignment: .leading) {
+                        ForEach(subsetConsent.items, id: \.position) { item in
+                            Text("#\(item.position) · \(item.id)").monospaced().textSelection(.enabled)
+                        }
+                    }
+                }.frame(maxHeight: 220)
+                TimelineView(.periodic(from: .now, by: 1)) { context in
+                    if let deadline = subsetConsent.expires {
+                        Text(ru ? "Действует до \(deadline.formatted(date: .omitted, time: .standard))"
+                                : "Expires at \(deadline.formatted(date: .omitted, time: .standard))")
+                        if context.date >= deadline { Text(ru ? "Срок истёк. Проверьте заново." : "Expired. Review again.") }
+                        Button(ru ? "Подтвердить просмотр" : "Confirm review") { Task { await subsetConsent.confirm(api) } }
+                            .disabled(subsetConsent.busy || subsetConsent.confirmed || context.date >= deadline)
+                    }
+                }
+            }
+            Text(subsetConsent.confirmed
+                 ? (ru ? "Партия проверена. Запись пока недоступна." : "Selection verified. Writing is not available yet.")
+                 : (ru ? "Только просмотр. Ничего не добавлено." : "Review only. Nothing has been added."))
+            Button(ru ? "Закрыть" : "Close") { showingSelection = false }.keyboardShortcut(.cancelAction)
+        }.padding().frame(width: 460)
     }
 
     @ViewBuilder private var progressSummary: some View {

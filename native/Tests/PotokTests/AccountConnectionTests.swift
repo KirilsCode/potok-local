@@ -4,6 +4,70 @@ import SwiftUI
 
 final class AccountConnectionTests: XCTestCase {
     @MainActor
+    func testSubsetConsentReadOnlyAndMismatch() async throws {
+        let draft = try JSONDecoder().decode(AccountConnection.Preview.self, from: Data("""
+        {"id":"\(UUID())","source":"csv","sourceId":"old","dest":"youtube","targetId":"PL_ok",
+         "importPartial":false,"status":"ready","processed":12,"revision":3}
+        """.utf8))
+        let rows = (1...12).map { position in AccountProcess.CSVRow(importId:"fresh", partial:false,
+            row:position+1, position:position, title:"Fixture", artist:"", ids:[:], unavailable:false) }
+        let ids = Dictionary(uniqueKeysWithValues: (1...12).map { ($0, String(format:"rightvid%03d", $0)) })
+        let all = (1...12).map { ["position":$0,"id":ids[$0]!] as [String:Any] }
+        let states = (1...12).map { ["position":$0,"reason":"missing"] as [String:Any] }
+        var actions: [String] = []
+        var mismatch = false
+        var expired = false
+        let validDeadline = Date().addingTimeInterval(60).timeIntervalSince1970 * 1000
+        let api = try AccountConnection(port:4317, transport: { request in
+            let body = try XCTUnwrap(JSONSerialization.jsonObject(with: try XCTUnwrap(request.httpBody)) as? [String:Any])
+            let action = try XCTUnwrap(body["syncAction"] as? String)
+            actions.append(action)
+            let deadline = expired ? 1.0 : validDeadline
+            let data: [String:Any]
+            switch action {
+            case "prepare":
+                data = ["readOnly":true,"sourceId":"fresh","targetId":"PL_ok","total":12,"revision":3,
+                        "confirmation":"first","expires":deadline,"missing":all,"rows":states]
+            case "subset":
+                XCTAssertEqual(body["ids"] as? [String], [ids[1]!,ids[10]!])
+                data = ["readOnly":true,"confirmation":"second","expires":deadline - 1,
+                        "missing": mismatch ? [all[1]] : [all[0],all[9]]]
+            case "subset-confirm":
+                XCTAssertEqual(body["confirmation"] as? String, "second")
+                XCTAssertEqual(body["confirmed"] as? Bool, true)
+                data = ["readOnly":true,"checked":true,"missing":[all[0],all[9]]]
+            default: throw AccountConnection.Failure.malformed
+            }
+            return (try JSONSerialization.data(withJSONObject:data), 200)
+        })
+        let model = AccountConnection.CSVSubsetConsent()
+        await model.prepare(api, draft, rows:rows, full:ids, selected:[1,10])
+        XCTAssertEqual(model.items.map(\.position), [1,10])
+        await model.confirm(api)
+        await model.confirm(api)
+        XCTAssertTrue(model.confirmed)
+        XCTAssertEqual(actions, ["prepare","subset","subset-confirm"])
+        model.invalidate()
+        XCTAssertTrue(model.items.isEmpty)
+        mismatch = true
+        await model.prepare(api, draft, rows:rows, full:ids, selected:[1,10])
+        XCTAssertEqual(model.issue, .malformed)
+        await model.confirm(api)
+        XCTAssertEqual(actions, ["prepare","subset","subset-confirm","prepare","subset"])
+        mismatch = false
+        expired = true
+        await model.prepare(api, draft, rows:rows, full:ids, selected:[1,10])
+        XCTAssertEqual(model.issue, .busy)
+        XCTAssertEqual(actions.last, "prepare")
+        expired = false
+        var stale = ids
+        stale[1] = "rightvid999"
+        await model.prepare(api, draft, rows:rows, full:stale, selected:[1,10])
+        XCTAssertEqual(model.issue, .busy)
+        XCTAssertEqual(actions.last, "prepare")
+    }
+
+    @MainActor
     func testSubsetSelectionLimitOrderAndContextReset() {
         let ids = Dictionary(uniqueKeysWithValues: (1...12).map { ($0, "track-\($0)") })
         var selection = AccountConnection.SyncSubsetSelection()
