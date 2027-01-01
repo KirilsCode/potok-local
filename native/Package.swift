@@ -6,6 +6,7 @@ let package = Package(
     platforms: [.macOS(.v13)],
     targets: [
         .executableTarget(name: "Potok"),
-        .testTarget(name: "PotokTests", dependencies: ["Potok"])
+        .testTarget(name: "PotokTests", dependencies: ["Potok"]),
+        .testTarget(name: "PotokGUIHarnessTests", dependencies: ["Potok"])
     ]
 )
