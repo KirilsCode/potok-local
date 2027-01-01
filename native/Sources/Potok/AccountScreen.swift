@@ -945,7 +945,7 @@ extension AccountConnection.CSVSync.Outcome {
 }
 
 @MainActor
-private struct CSVSyncControls: View {
+struct CSVSyncControls: View {
     let api: AccountConnection
     @ObservedObject var panel: AccountPanel
     let draft: AccountConnection.Preview
@@ -962,6 +962,18 @@ private struct CSVSyncControls: View {
     @State private var confirmSubsetApply = false
     @StateObject private var subsetConsent = AccountConnection.CSVSubsetConsent()
     @StateObject private var savedSync = AccountConnection.SyncHistoryScreen()
+
+    init(api: AccountConnection, panel: AccountPanel, draft: AccountConnection.Preview,
+         rows: [AccountProcess.CSVRow], ids: [Int:String], account: String?, accountGeneration: Int, ru: Bool) {
+        self.api = api
+        self.panel = panel
+        self.draft = draft
+        self.rows = rows
+        self.ids = ids
+        self.account = account
+        self.accountGeneration = accountGeneration
+        self.ru = ru
+    }
 
     var body: some View {
         VStack(alignment: .leading) {

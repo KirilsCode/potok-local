@@ -37,3 +37,5 @@ swift test --filter CompositionTests/testProductionAccountViewWithSyntheticTrans
 ```
 
 Проверяется создание SwiftUI host и выбор 10 затем 2 в модели. Реальное окно, соединение этой фикстуры с вложенным экраном импорта, реальные клики и журнал движка ещё не подключены. Следующий этап — тестовая композиция существующего `CSVSyncControls` и управляемого локального transport в отдельном test target с временным журналом. В production Preview тестовый transport не встраивать.
+
+Композиционный тест `CompositionTests/testProductionComparisonControlsWithTwelveSyntheticRows` создаёт настоящий `CSVSyncControls` в `NSHostingView` с 12 локальными строками и transport, отклоняющим любые запросы. Он проверяет создание bitmap, не выполняет нажатий и не соединяет контролы с журналом. Для доступа тестового target тип и явный инициализатор контролов имеют внутреннюю видимость модуля. Production authentication не изменена.

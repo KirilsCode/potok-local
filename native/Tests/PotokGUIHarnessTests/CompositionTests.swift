@@ -6,6 +6,39 @@ import XCTest
 // Isolated composition only. This target is never included in a Preview app.
 final class CompositionTests: XCTestCase {
     @MainActor
+    func testProductionComparisonControlsWithTwelveSyntheticRows() async throws {
+        let source = UUID().uuidString
+        let draft = try JSONDecoder().decode(AccountConnection.Preview.self, from:Data("""
+        {"id":"\(UUID())","source":"csv","sourceId":"old","dest":"youtube","targetId":"PL_fixture",
+         "importPartial":false,"status":"ready","processed":12,"revision":3}
+        """.utf8))
+        let rows = (1...12).map { AccountProcess.CSVRow(importId:source, partial:false,
+            row:$0+1, position:$0, title:"Cut\($0)", artist:"Fixture", ids:[:], unavailable:false) }
+        let ids = Dictionary(uniqueKeysWithValues:rows.map { ($0.position, String(format:"rightvid%03d",$0.position)) })
+        var calls = 0
+        let api = try AccountConnection(port:4317, transport:{ _ in
+            calls += 1
+            throw AccountConnection.Failure.forbidden
+        }, open:{ _ in XCTFail("External browser must not open"); return false })
+        let panel = AccountPanel(api:api)
+        _ = NSApplication.shared
+        let view = CSVSyncControls(api:api, panel:panel, draft:draft, rows:rows, ids:ids,
+                                   account:"Synthetic", accountGeneration:0, ru:false)
+        let host = NSHostingView(rootView:view)
+        let window = NSWindow(contentRect:NSRect(x:0,y:0,width:520,height:490),
+                              styleMask:[.titled], backing:.buffered, defer:false)
+        window.contentView = host
+        host.layoutSubtreeIfNeeded()
+        let image = try XCTUnwrap(host.bitmapImageRepForCachingDisplay(in:host.bounds))
+        host.cacheDisplay(in:host.bounds, to:image)
+        XCTAssertGreaterThan(image.pixelsWide, 0)
+        XCTAssertEqual(rows.map(\.position), Array(1...12))
+        XCTAssertEqual(ids.count, 12)
+        XCTAssertEqual(calls, 0)
+        window.orderOut(nil)
+    }
+
+    @MainActor
     func testProductionAccountViewWithSyntheticTransportAndTwelveRows() async throws {
         let files = FileManager.default
         let root = files.temporaryDirectory.appendingPathComponent("PotokGUIHarness-" + UUID().uuidString, isDirectory:true)
