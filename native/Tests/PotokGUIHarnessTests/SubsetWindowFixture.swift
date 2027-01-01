@@ -50,11 +50,13 @@ final class SubsetWindowFixture: ObservableObject {
             deadline > Date().timeIntervalSince1970 * 1000
         var output: [String:Any] = [:]
         switch action {
-        case "prepare" where !running:
-            selected = []
-            run = nil
-            nonce = UUID().uuidString
-            deadline = Date().addingTimeInterval(120).timeIntervalSince1970 * 1000
+        case nil where !running, "prepare" where !running:
+            if action == "prepare" {
+                selected = []
+                run = nil
+                nonce = UUID().uuidString
+                deadline = Date().addingTimeInterval(120).timeIntervalSince1970 * 1000
+            }
             output = ["readOnly":true,"sourceId":source,"targetId":draft.targetId,"revision":3,"total":12,
                       "missing":items(missing.keys.sorted()),
                       "rows":(1...12).map { ["position":$0,"reason":accepted.contains($0) ? "existing" : "missing"] as [String:Any] }]
@@ -92,7 +94,7 @@ final class SubsetWindowFixture: ObservableObject {
             output = ["run":run!,"stopRequested":true]
         default: return (Data("{}".utf8),409)
         }
-        if let nonce { output["confirmation"] = nonce; output["expires"] = deadline }
+        if let nonce, action != nil { output["confirmation"] = nonce; output["expires"] = deadline }
         return (try JSONSerialization.data(withJSONObject:output),200)
     }
 
