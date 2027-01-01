@@ -43,9 +43,9 @@ final class AccountConnectionTests: XCTestCase {
         })
         let beforeRestart = AccountConnection.CSVSubsetConsent()
         await beforeRestart.prepare(api,draft,rows:rows,full:ids,selected:[1,10],ownerContext:"owner")
-        await beforeRestart.reserve(api,draft,rows:rows,full:ids,selected:[1,10],ownerContext:"owner")
+        await beforeRestart.apply(api,draft,rows:rows,full:ids,selected:[1,10],ownerContext:"owner",approved:true)
         XCTAssertTrue(beforeRestart.reservationUncertain)
-        await beforeRestart.reserve(api,draft,rows:rows,full:ids,selected:[1,10],ownerContext:"owner")
+        await beforeRestart.apply(api,draft,rows:rows,full:ids,selected:[1,10],ownerContext:"owner",approved:true)
         beforeRestart.invalidate()
         let expected = try XCTUnwrap(history.sync)
         let report = AccountConnection.SyncHistoryReport()
@@ -301,6 +301,22 @@ final class AccountConnectionTests: XCTestCase {
             XCTAssertNil(model.reservationRun)
             XCTAssertTrue(model.reservationAttempted)
         }
+        mode = "success"
+        actions.removeAll()
+        let flow = AccountConnection.CSVSubsetConsent()
+        await flow.prepare(api, draft, rows:rows, full:ids, selected:[1,10], ownerContext:"owner-profile")
+        await flow.apply(api, draft, rows:rows, full:ids, selected:[1,10], ownerContext:"owner-profile", approved:false)
+        XCTAssertEqual(actions, ["prepare","subset"])
+        await flow.apply(api, draft, rows:rows, full:ids, selected:[1,10], ownerContext:"wrong", approved:true)
+        XCTAssertEqual(actions, ["prepare","subset"])
+        await flow.prepare(api, draft, rows:rows, full:ids, selected:[1,10], ownerContext:"owner-profile")
+        await flow.apply(api, draft, rows:rows, full:ids, selected:[1,10], ownerContext:"owner-profile", approved:true)
+        await flow.apply(api, draft, rows:rows, full:ids, selected:[1,10], ownerContext:"owner-profile", approved:true)
+        XCTAssertTrue(flow.startUncertain)
+        await flow.refreshStatus(api, ownerContext:"owner-profile")
+        await flow.stop(api, ownerContext:"owner-profile")
+        XCTAssertTrue(flow.stopRequested)
+        XCTAssertEqual(actions, ["prepare","subset","prepare","subset","subset-reserve","start","status","stop"])
     }
 
     @MainActor

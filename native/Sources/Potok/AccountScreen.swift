@@ -959,6 +959,7 @@ private struct CSVSyncControls: View {
     @State private var showing = false
     @State private var selection = AccountConnection.SyncSubsetSelection()
     @State private var showingSelection = false
+    @State private var confirmSubsetApply = false
     @StateObject private var subsetConsent = AccountConnection.CSVSubsetConsent()
     @StateObject private var savedSync = AccountConnection.SyncHistoryScreen()
 
@@ -981,8 +982,8 @@ private struct CSVSyncControls: View {
                 }
                 .sheet(isPresented: $showing) { details(account) }
             } else if ids.count > limit {
-                Text(ru ? "Выберите до 10 позиций. Только просмотр, ничего не добавлено."
-                        : "Select up to 10 positions. Review only, nothing has been added.")
+                Text(ru ? "Выберите до 10 позиций. Перенос потребует подтверждения."
+                        : "Select up to 10 positions. Transfer requires confirmation.")
                 Text(ru ? "Выбрано \(selection.selected.count) из \(limit)"
                         : "Selected \(selection.selected.count) of \(limit)")
                 ScrollView {
@@ -1004,9 +1005,13 @@ private struct CSVSyncControls: View {
                     Button(ru ? "Проверить выбор…" : "Review selection…") {
                         showingSelection = true
                         let chosen = selection.ordered
-                        Task { await subsetConsent.prepare(api, draft, rows: rows, full: ids, selected: chosen) }
+                        let owner = subsetOwnerContext
+                        Task { await subsetConsent.prepare(api, draft, rows: rows, full: ids, selected: chosen, ownerContext:owner) }
                     }.disabled(selection.selected.isEmpty || subsetConsent.busy)
-                    .sheet(isPresented: $showingSelection, onDismiss: { subsetConsent.invalidate() }) {
+                    .sheet(isPresented: $showingSelection, onDismiss: {
+                        subsetConsent.invalidate()
+                        Task { await savedSync.load(historyContext) { try await panel.history() } }
+                    }) {
                         subsetDetails(account)
                     }
                 } else {
@@ -1044,6 +1049,8 @@ private struct CSVSyncControls: View {
         selection.update(ids: ids, context: context)
     }
 
+    private var subsetOwnerContext: String { "\(accountGeneration)|\(account ?? "")" }
+
     private func subsetDetails(_ name: String) -> some View {
         VStack(alignment: .leading, spacing: 12) {
             Text("YouTube · \(name)").font(.headline)
@@ -1064,16 +1071,55 @@ private struct CSVSyncControls: View {
                         Text(ru ? "Действует до \(deadline.formatted(date: .omitted, time: .standard))"
                                 : "Expires at \(deadline.formatted(date: .omitted, time: .standard))")
                         if context.date >= deadline { Text(ru ? "Срок истёк. Проверьте заново." : "Expired. Review again.") }
-                        Button(ru ? "Подтвердить просмотр" : "Confirm review") { Task { await subsetConsent.confirm(api) } }
-                            .disabled(subsetConsent.busy || subsetConsent.confirmed || context.date >= deadline)
+                        if !subsetConsent.reservationAttempted {
+                            Button(ru ? "Перенести выбранные…" : "Transfer selected…") { confirmSubsetApply = true }
+                                .disabled(subsetConsent.busy || context.date >= deadline)
+                        }
                     }
                 }
             }
-            Text(subsetConsent.confirmed
-                 ? (ru ? "Партия проверена. Запись пока недоступна." : "Selection verified. Writing is not available yet.")
-                 : (ru ? "Только просмотр. Ничего не добавлено." : "Review only. Nothing has been added."))
-            Button(ru ? "Закрыть" : "Close") { showingSelection = false }.keyboardShortcut(.cancelAction)
+            if subsetConsent.reservationUncertain || subsetConsent.startUncertain {
+                Text(ru ? "Результат не подтверждён. Не повторяйте перенос; проверьте историю."
+                        : "Outcome unconfirmed. Do not retry; check history.")
+            }
+            if !subsetConsent.outcomes.isEmpty {
+                ForEach(subsetConsent.items, id: \.position) { item in
+                    if let outcome = subsetConsent.outcomes[item.position] {
+                        Text("#\(item.position) · " + outcome.label(ru))
+                    }
+                }
+            }
+            if subsetConsent.running {
+                Text(subsetConsent.stopRequested
+                     ? (ru ? "Остановка после текущего запроса…" : "Stopping after the current request…")
+                     : (ru ? "Перенос выполняется…" : "Transfer in progress…"))
+                Button(ru ? "Остановить" : "Stop") { Task { await subsetConsent.stop(api, ownerContext:subsetOwnerContext) } }
+                    .disabled(subsetConsent.busy || subsetConsent.stopRequested)
+            } else if subsetConsent.reservationRun != nil && subsetConsent.startAttempted {
+                Button(ru ? "Проверить статус" : "Check status") { Task { await subsetConsent.refreshStatus(api, ownerContext:subsetOwnerContext) } }
+                    .disabled(subsetConsent.busy)
+            }
+            Button(ru ? "Закрыть" : "Close") { subsetConsent.invalidate(); showingSelection = false }.keyboardShortcut(.cancelAction)
         }.padding().frame(width: 460)
+        .interactiveDismissDisabled(subsetConsent.busy)
+        .onDisappear { subsetConsent.invalidate() }
+        .confirmationDialog(ru ? "Перенести выбранные позиции?" : "Transfer selected positions?", isPresented:$confirmSubsetApply) {
+            Button(ru ? "Перенести" : "Transfer") {
+                let owner = subsetOwnerContext
+                let chosen = selection.ordered
+                Task { await subsetConsent.apply(api, draft, rows:rows, full:ids, selected:chosen, ownerContext:owner, approved:true) }
+            }
+            Button(ru ? "Отмена" : "Cancel", role:.cancel) {}
+        } message: {
+            Text(ru ? "Аккаунт: \(name) · Цель: \(draft.targetId) · Позиций: \(subsetConsent.items.count). Переносится только показанная партия."
+                    : "Account: \(name) · Target: \(draft.targetId) · Positions: \(subsetConsent.items.count). Only the displayed selection will transfer.")
+        }
+        .task(id: subsetConsent.running) {
+            while subsetConsent.running && !Task.isCancelled {
+                do { try await Task.sleep(nanoseconds:1_500_000_000) } catch { return }
+                await subsetConsent.refreshStatus(api, ownerContext:subsetOwnerContext)
+            }
+        }
     }
 
     @ViewBuilder private var progressSummary: some View {

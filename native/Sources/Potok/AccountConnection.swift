@@ -727,6 +727,16 @@ extension AccountConnection {
             }
         }
 
+        // One explicit confirmation covers one reservation and at most one start.
+        func apply(_ api: AccountConnection, _ draft: Preview, rows: [AccountProcess.CSVRow],
+                   full: [Int:String], selected: [Int], ownerContext: String, approved: Bool) async {
+            guard approved, !busy, !reservationAttempted else { return }
+            let version = generation
+            await reserve(api, draft, rows:rows, full:full, selected:selected, ownerContext:ownerContext)
+            guard version == generation, !Task.isCancelled, !reservationUncertain, reservationRun != nil else { return }
+            await start(api, ownerContext:ownerContext, approved:true)
+        }
+
         private struct StartReceipt: Decodable { let run: String, running: Bool }
 
         // An explicit action is required. Any attempted start consumes its local capability.
