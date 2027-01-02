@@ -5,7 +5,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { randomUUID } from 'node:crypto';
 import { reconcile } from '../lib/potok-engine.mjs';
-import { priorNativeAttemptsForRecheck, checkSyncSubsetStart, reserveSyncSubset, bindSyncSubset, previewSyncSubset, priorNativeAttempts, appendSyncOne, appendSyncQueue, applyNativePlan, bindNativeWrite, nativeHistory, reserveNativeSuccessor, verifyNativePlan } from '../lib/native-write.mjs';
+import { priorNativeAttemptsForRecheck, checkSyncSubsetStart, reserveSyncSubset, bindSyncSubset, previewSyncSubset, priorNativeAttempts, appendSyncOne, appendSyncQueue, applyNativePlan, bindNativeWrite, nativeHistory, reserveNativeSuccessor, verifyNativePlan, matchesNativeCsvSource } from '../lib/native-write.mjs';
 import { appendTracks } from '../lib/operations.mjs';
 import { writeCheckpoints } from '../lib/write-checkpoint.mjs';
 
@@ -92,6 +92,74 @@ test('native binding pins both accounts and journals only missing IDs until a gr
   symlinkSync(outside, file + '.tmp');
   assert.throws(() => begin(restart, saved), { code: 'EEXIST' });
   assert.equal(readFileSync(outside, 'utf8'), 'keep');
+});
+
+test('CSV source proof is journaled before write and requires the same trusted source after restart', async t => {
+  const profile = mkdtempSync(join(tmpdir(), 'potok-csv-proof-'));
+  t.after(() => rmSync(profile, { recursive: true, force: true }));
+  const open = () => writeCheckpoints(profile, true);
+  const sourceId = randomUUID(), id = randomUUID();
+  const tracks = [{ position:1 }, { position:2 }];
+  const imported = { origin:'csv', sourceDigest:'a'.repeat(64), importId:sourceId, total:2, partial:false, tracks };
+  const draft = { id, source:'csv', sourceId, dest:'youtube', targetId:'target', tracks,
+    status:'ready', expiresAt:Date.now() + 60000,
+    rows:tracks.map((track, i) => ({ track, options:[{ id:['A','B'][i] }] })),
+    review:{ sequence:2, choices:{ 0:'A', 1:'B' } } };
+  const target = [], sent = [], file = join(profile, 'write-' + id + '.json');
+  const to = { current:() => ({ userId:'owner', grantedScope:'https://www.googleapis.com/auth/youtube.force-ssl' }),
+    playlists:async () => [{ id:'target', count:target.length }], official:{
+      tracks:async () => target.slice(),
+      async add(_, ids, added, unverified, context) {
+        const before = JSON.parse(readFileSync(file));
+        assert.deepEqual(before.plan.csvProof, { version:1, digest:'a'.repeat(64) });
+        assert.equal(before.plan.writePlan.schema, 2);
+        assert.deepEqual(before.plan.positions, [1,2]);
+        assert.deepEqual(before.attempted, []);
+        context.beforeWrite(...ids);
+        sent.push(...ids); target.push(...ids.map(id => ({ id })));
+        ids.forEach(id => added(id));
+      } } };
+  const job = { profile, draft, imported, to, check() {} };
+  const body = { targetId:'target', revision:2, confirmed:true };
+  const apple = bindNativeWrite({ ...job, imported:{ ...imported, origin:'apple', sourceDigest:undefined } }, body, () => {});
+  assert.equal(apple.csvProof, undefined);
+  const bound = bindNativeWrite(job, body, () => {});
+  imported.sourceDigest = 'b'.repeat(64);
+  assert.throws(() => bound.check(), { status:409 });
+  imported.sourceDigest = 'a'.repeat(64);
+  await applyNativePlan(job, body, open(), value => value === job);
+  assert.deepEqual(sent, ['A','B']);
+  const grant = () => to;
+  const check = (snapshot = imported, targetId = 'target', account = grant) =>
+    matchesNativeCsvSource(open(), profile, id, targetId, account, snapshot);
+  assert.equal(check(), true);
+  const publicReport = await verifyNativePlan(open(), profile, id, 'target', grant);
+  assert.equal(JSON.stringify(publicReport).includes('a'.repeat(64)), false);
+  assert.equal(check({ ...imported, sourceDigest:'b'.repeat(64) }), false);
+  assert.equal(check({ ...imported, tracks:[tracks[1], tracks[0]] }), false);
+  assert.equal(check({ ...imported, origin:'apple' }), false);
+  assert.equal(check({ ...imported, partial:true }), false);
+  assert.throws(() => check(imported, 'other'), { status:409 });
+  assert.throws(() => check(imported, 'target', () => ({ current:() => ({ userId:'other' }) })), { status:403 });
+  const saved = JSON.parse(readFileSync(file));
+  const tampered = structuredClone(saved); tampered.plan.csvProof.digest = 'b'.repeat(64);
+  writeFileSync(file, JSON.stringify(tampered));
+  assert.throws(() => check(), { status:409 });
+  const badVersion = structuredClone(saved); badVersion.plan.csvProof.version = 2;
+  writeFileSync(file, JSON.stringify(badVersion));
+  assert.throws(() => check(), { status:409 });
+  const badPositions = structuredClone(saved); badPositions.plan.positions.reverse();
+  writeFileSync(file, JSON.stringify(badPositions));
+  assert.throws(() => check(), { status:409 });
+  const missing = structuredClone(saved); delete missing.plan.csvProof;
+  writeFileSync(file, JSON.stringify(missing));
+  assert.throws(() => check(), { status:409 });
+  const legacy = structuredClone(saved); delete legacy.plan.csvProof; legacy.plan.writePlan.schema = 1;
+  legacy.context = JSON.stringify(JSON.parse(legacy.context).slice(0, -1));
+  writeFileSync(file, JSON.stringify(legacy));
+  assert.equal(check(), false); // An old journal stays readable but proves no source.
+  unlinkSync(file); // Equivalent journal removal during an explicit profile reset.
+  assert.throws(() => check());
 });
 
 test('native plan precedes the first packet and reconciles a lost response without replay', async t => {

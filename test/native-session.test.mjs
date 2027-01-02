@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { createCipheriv, randomUUID, randomBytes } from 'node:crypto';
+import { createCipheriv, createHash, randomUUID, randomBytes } from 'node:crypto';
 import { once } from 'node:events';
 import { spawn } from 'node:child_process';
 import { createServer } from 'node:net';
@@ -16,6 +16,7 @@ test('native account owner pipe, private profile, loopback and OAuth boundaries'
   await once(foreign, 'listening');
   const port = foreign.address().port;
   const children = [];
+  let csvJournalForReset;
   t.after(async () => {
     await rm(join(root, 'hold'), { force: true });
     await rm(join(root, 'search-waiting'), { force: true });
@@ -1608,6 +1609,13 @@ test('native account owner pipe, private profile, loopback and OAuth boundaries'
     await postPipe(apply, confirm, 202);
     const sent = () => readFile(join(root, 'sent'), 'utf8');
     await until(async () => (await sent()).length > 0);
+    if (mode === 'csv') {
+      const saved = JSON.parse(await readFile(join(profile, 'write-' + current + '.json'), 'utf8'));
+      const bytes = 'position,title,artist\n1,Fixture,Artist\n2,Second,Artist\n3,Fixture,Artist';
+      assert.deepEqual(saved.plan.csvProof, { version:1, digest:createHash('sha256').update(bytes).digest('hex') });
+      assert.deepEqual(saved.plan.positions, [1,2,3]);
+      csvJournalForReset = { name:'write-' + current + '.json', contents:JSON.stringify(saved) };
+    }
     await postPipe(apply, confirm, 409);
     await pipeCommand('reset-profile\tconfirm', 409);
     await pipeCommand('history', 409);
@@ -1867,12 +1875,15 @@ test('native account owner pipe, private profile, loopback and OAuth boundaries'
   assert.deepEqual(JSON.parse(await readFile(file, 'utf8')), db);
   await unlink(log);
   for (const name of [log, log + '.tmp', file + '.tmp']) await writeFile(name, '{}', { mode: 0o600 });
+  assert.ok(csvJournalForReset);
+  await writeFile(join(profile, csvJournalForReset.name), csvJournalForReset.contents, { mode: 0o600 });
   await openPipe('reset');
   await pipeCommand('chrome/start\t' + extension, 200);
   await pipeCommand('reset-profile\tconfirm', 200);
   assert.equal((await previewOwner.closed)[0], 0);
   assert.deepEqual(await readdir(profile), ['.native-accounts-v1']);
   await assert.rejects(stat(join(profile, 'csv-skips.json')), { code:'ENOENT' });
+  await assert.rejects(stat(join(profile, csvJournalForReset.name)), { code:'ENOENT' });
   await openPipe('reset');
   assert.deepEqual(await pipeCommand('chrome/status', 200), {});
   assert.deepEqual(await pipeCommand('history', 200), { entries: [], incomplete: false });
