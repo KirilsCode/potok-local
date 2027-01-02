@@ -419,17 +419,23 @@ final class AccountConnectionTests: XCTestCase {
         let initial = AccountConnection.SyncProgressSummary(ids: all, rows: [], contextVerified: true, active: false)
         XCTAssertEqual(initial.remaining, 12)
         XCTAssertEqual(initial.next, 10)
+        XCTAssertEqual(initial.minimumConfirmations, 2)
+        let large = Dictionary(uniqueKeysWithValues: (1...632).map { ($0, "id\($0)") })
+        let largePlan = AccountConnection.SyncProgressSummary(ids: large, rows: [], contextVerified: true, active: false)
+        XCTAssertEqual(largePlan.minimumConfirmations, 64)
         let json = (1...10).map { ["position": $0, "id": "id\($0)", "status": "accepted"] as [String:Any] }
         let accepted = try JSONDecoder().decode([AccountConnection.CSVSync.Receipt.Row].self,
             from: JSONSerialization.data(withJSONObject: json))
         let stale = AccountConnection.SyncProgressSummary(ids: all, rows: accepted, contextVerified: true, active: false)
         XCTAssertTrue(stale.needsRefresh)
         XCTAssertNil(stale.next)
+        XCTAssertNil(stale.minimumConfirmations)
         let remaining = all.filter { $0.key > 10 }
         let fresh = AccountConnection.SyncProgressSummary(ids: remaining, rows: accepted, contextVerified: true, active: false)
         XCTAssertEqual(fresh.remaining, 2)
         XCTAssertEqual(fresh.accepted, 10)
         XCTAssertEqual(fresh.next, 2)
+        XCTAssertEqual(fresh.minimumConfirmations, 1)
         var ambiguous = json
         ambiguous[9]["status"] = "uncertain"
         let uncertainRows = try JSONDecoder().decode([AccountConnection.CSVSync.Receipt.Row].self,
@@ -439,12 +445,15 @@ final class AccountConnectionTests: XCTestCase {
         XCTAssertEqual(uncertain.uncertain, 1)
         XCTAssertTrue(uncertain.needsRefresh)
         XCTAssertNil(uncertain.next)
+        XCTAssertNil(uncertain.minimumConfirmations)
         let changedAccount = AccountConnection.SyncProgressSummary(ids: remaining, rows: [], contextVerified: false, active: false)
         XCTAssertTrue(changedAccount.needsRefresh)
         XCTAssertNil(changedAccount.next)
+        XCTAssertNil(changedAccount.minimumConfirmations)
         let completed = AccountConnection.SyncProgressSummary(ids: [:], rows: accepted, contextVerified: true, active: false)
         XCTAssertEqual(completed.remaining, 0)
         XCTAssertEqual(completed.next, 0)
+        XCTAssertEqual(completed.minimumConfirmations, 0)
     }
 
     @MainActor

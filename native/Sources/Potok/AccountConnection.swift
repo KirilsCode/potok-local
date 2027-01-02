@@ -918,6 +918,7 @@ extension AccountConnection {
         let notSent: Int
         let needsRefresh: Bool
         let next: Int?
+        let minimumConfirmations: Int?
 
         init(ids: [Int:String], rows: [CSVSync.Receipt.Row], contextVerified: Bool, active: Bool) {
             remaining = ids.count
@@ -928,6 +929,7 @@ extension AccountConnection {
             needsRefresh = !contextVerified || active || uncertain > 0 || notSent > 0 ||
                 rows.contains(where: { $0.id == nil }) || !attempted.isDisjoint(with: Set(ids.values))
             next = needsRefresh ? nil : min(ids.count, CSVSync.limit)
+            minimumConfirmations = needsRefresh ? nil : ids.count / CSVSync.limit + (ids.count % CSVSync.limit == 0 ? 0 : 1)
         }
     }
 

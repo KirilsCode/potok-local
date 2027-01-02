@@ -991,6 +991,11 @@ struct CSVSyncControls: View {
                 Text(ru ? "Общее число принятых за все партии недоступно." : "Total accepted across all batches is unavailable.")
                     .font(.caption)
             }
+            if let estimate = summary.minimumConfirmations {
+                Text(ru ? "Для плана по последней сверке: минимум \(estimate) подтверждений при полных партиях до 10. При меньших партиях потребуется больше; план может измениться, перенос не гарантирован."
+                        : "For the plan at last check: at least \(estimate) confirmations with full batches of up to 10. Smaller batches need more; the plan may change and transfer is not guaranteed.")
+                    .font(.caption)
+            }
             if let next = summary.next, next > 0 {
                 Text(ru ? "Следующая партия: до \(next), с новым подтверждением." : "Next batch: up to \(next), with new confirmation.")
             } else {
