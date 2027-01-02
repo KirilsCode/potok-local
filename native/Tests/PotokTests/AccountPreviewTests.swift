@@ -2,6 +2,34 @@ import XCTest
 @testable import Potok
 
 final class AccountPreviewTests: XCTestCase {
+    func testRecoveredReportCSVPreservesFilterOrderAndEscapesCells() throws {
+        let rows: [[String:Any]] = [
+            ["position":1, "originalPosition":7, "candidateId":"Track,\"Live\"\nMix", "outcome":"unverified", "continuation":"uncertain"],
+            ["position":2, "candidateId":" \t=1+1", "outcome":"notSent", "continuation":"intent"],
+            ["position":3, "candidateId":NSNull(), "outcome":"skipped"]
+        ]
+        let saved = try JSONSerialization.data(withJSONObject:rows)
+        let decoded = try JSONDecoder().decode([AccountConnection.Verification.Saved.Row].self, from:saved)
+        let restored = try JSONDecoder().decode([AccountConnection.Verification.Saved.Row].self, from:JSONEncoder().encode(decoded))
+        let all = String(decoding:VerificationCSVFile(rows:restored, ru:false).data, as:UTF8.self)
+        XCTAssertEqual(all, "position,candidate_id,status,continuation\r\n" +
+            "\"7\",\"Track,\"\"Live\"\"\nMix\",\"Unverified\",\"Unknown\"\r\n" +
+            "\"2\",\"' \t=1+1\",\"Not sent\",\"Pending\"\r\n" +
+            "\"3\",\"—\",\"Skipped\",\"\"\r\n")
+        let filtered = ReportRowFilter.attention.rows(restored)
+        XCTAssertEqual(filtered.map(\.position), [1, 2])
+        let partial = String(decoding:VerificationCSVFile(rows:filtered, ru:true).data, as:UTF8.self)
+        XCTAssertTrue(partial.contains("Не подтверждено"))
+        XCTAssertTrue(partial.contains("Нет ответа"))
+        XCTAssertFalse(partial.contains("Пропущено"))
+        for value in ["=1", "+1", "-1", "@x", "\ttext", "\rtext", "\ntext"] {
+            let payload: [[String:Any]] = [["position":1, "candidateId":value, "outcome":"notSent"]]
+            let row = try JSONDecoder().decode([AccountConnection.Verification.Saved.Row].self,
+                from:JSONSerialization.data(withJSONObject:payload))
+            let text = String(decoding:VerificationCSVFile(rows:row, ru:false).data, as:UTF8.self)
+            XCTAssertTrue(text.contains("\"'" + value.replacingOccurrences(of:"\"", with:"\"\"") + "\""))
+        }
+    }
     @MainActor
     func testCSVSkipsCheckedBeforeExplicitSearch() async throws {
         let id = UUID(), source = UUID().uuidString

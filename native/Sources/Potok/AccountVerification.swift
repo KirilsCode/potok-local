@@ -30,6 +30,51 @@ enum ReportRowFilter: String, CaseIterable, Identifiable {
     }
 }
 
+enum ReportRowText {
+    static func outcome(_ value: AccountConnection.Verification.Saved.Row.Outcome, _ ru: Bool) -> String {
+        switch value {
+        case .added: return ru ? "Добавлено" : "Added"
+        case .already: return ru ? "Уже было" : "Already present"
+        case .skipped: return ru ? "Пропущено" : "Skipped"
+        case .duplicate: return ru ? "Повтор" : "Duplicate"
+        case .notSent: return ru ? "Не отправлено" : "Not sent"
+        case .unverified: return ru ? "Не подтверждено" : "Unverified"
+        }
+    }
+    static func attempt(_ value: AccountConnection.Verification.Saved.Row.Attempt, _ ru: Bool) -> String {
+        switch value {
+        case .accepted: return ru ? "Принято" : "Accepted"
+        case .intent: return ru ? "Нет ответа" : "Pending"
+        case .uncertain: return ru ? "Неизвестно" : "Unknown"
+        case .notSent: return ru ? "Не отправлено" : "Not sent"
+        }
+    }
+}
+
+struct VerificationCSVFile: FileDocument {
+    static var readableContentTypes: [UTType] { [.commaSeparatedText] }
+    let data: Data
+
+    init(rows: [AccountConnection.Verification.Saved.Row], ru: Bool) {
+        func cell(_ input: String) -> String {
+            let leading = input.prefix { $0.isWhitespace }
+            let first = input.drop { $0.isWhitespace }.first
+            let risky = leading.contains { "\t\r\n".contains($0) } || first.map { "=+-@".contains($0) } == true
+            let safe = (risky ? "'" : "") + input
+            return "\"" + safe.replacingOccurrences(of: "\"", with: "\"\"") + "\""
+        }
+        var lines = ["position,candidate_id,status,continuation"]
+        lines += rows.map { row in
+            [String(row.originalPosition ?? row.position), row.candidateId ?? "—",
+             ReportRowText.outcome(row.outcome, ru), row.continuation.map { ReportRowText.attempt($0, ru) } ?? ""]
+                .map(cell).joined(separator: ",")
+        }
+        data = Data((lines.joined(separator: "\r\n") + "\r\n").utf8)
+    }
+    init(configuration: ReadConfiguration) throws { throw CocoaError(.fileReadUnsupportedScheme) }
+    func fileWrapper(configuration: WriteConfiguration) throws -> FileWrapper { FileWrapper(regularFileWithContents:data) }
+}
+
 private extension AccountConnection.Verification.Saved.Successor {
     func summary(_ ru: Bool) -> String {
         ru ? "Продолжение · Принято \(accepted) · Нет ответа \(intent) · Неизвестно \(uncertain) · Не отправлено \(notSent)"
@@ -51,17 +96,13 @@ struct AccountVerification: View {
     @State private var preparing = false
     @State private var exporting = false
     @State private var exportFailed = false
+    @State private var exportingCSV = false
+    @State private var csvRows: [AccountConnection.Verification.Saved.Row] = []
+    @State private var csvScope = "all"
     @State private var rowFilter: ReportRowFilter = .all
 
     private func label(_ outcome: AccountConnection.Verification.Saved.Row.Outcome) -> String {
-        switch outcome {
-        case .added: return ru ? "Добавлено" : "Added"
-        case .already: return ru ? "Уже было" : "Already present"
-        case .skipped: return ru ? "Пропущено" : "Skipped"
-        case .duplicate: return ru ? "Повтор" : "Duplicate"
-        case .notSent: return ru ? "Не отправлено" : "Not sent"
-        case .unverified: return ru ? "Не подтверждено" : "Unverified"
-        }
+        ReportRowText.outcome(outcome, ru)
     }
 
     @ViewBuilder private func history(_ report: AccountConnection.Verification) -> some View {
@@ -89,12 +130,7 @@ struct AccountVerification: View {
                 Spacer()
                 Text(label(row.outcome))
                 if let attempt = row.continuation {
-                    switch attempt {
-                    case .accepted: Text(ru ? "→ Принято" : "→ Accepted")
-                    case .intent: Text(ru ? "→ Нет ответа" : "→ Pending")
-                    case .uncertain: Text(ru ? "→ Неизвестно" : "→ Unknown")
-                    case .notSent: Text(ru ? "→ Не отправлено" : "→ Not sent")
-                    }
+                    Text("→ " + ReportRowText.attempt(attempt, ru))
                 }
             }
         }.frame(height: 155)
@@ -110,6 +146,16 @@ struct AccountVerification: View {
                           contentType: .json, defaultFilename: "Potok-\(report.id)") { result in
                 if case .failure = result { exportFailed = true }
             }
+        Button((ru ? "CSV · " : "CSV · ") + rowFilter.label(ru) + "…") {
+            csvRows = shown; csvScope = rowFilter.rawValue; exportFailed = false; exportingCSV = true
+        }
+        .fileExporter(isPresented: $exportingCSV, document: VerificationCSVFile(rows:csvRows, ru:ru),
+                      contentType:.commaSeparatedText, defaultFilename:"Potok-\(report.id)-\(csvScope)") { result in
+            if case .failure(let error) = result {
+                let issue = error as NSError
+                if issue.domain != NSCocoaErrorDomain || issue.code != NSUserCancelledError { exportFailed = true }
+            }
+        }
         if exportFailed { Text(ru ? "Не удалось сохранить отчёт." : "Could not save report.") }
     }
 
