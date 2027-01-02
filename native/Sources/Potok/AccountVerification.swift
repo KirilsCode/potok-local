@@ -15,8 +15,15 @@ enum ReportRowFilter: String, CaseIterable, Identifiable {
         }
     }
 
-    func rows(_ rows: [AccountConnection.Verification.Saved.Row]) -> [AccountConnection.Verification.Saved.Row] {
-        rows.filter { row in
+    func rows(_ rows: [AccountConnection.Verification.Saved.Row], query: String = "") -> [AccountConnection.Verification.Saved.Row] {
+        let term = query.trimmingCharacters(in: .whitespacesAndNewlines)
+        return rows.filter { row in
+            let position = String(row.originalPosition ?? row.position)
+            let matches: Bool
+            if term.isEmpty { matches = true }
+            else if term.hasPrefix("#") { matches = String(term.dropFirst()) == position }
+            else { matches = term == position || (row.candidateId?.localizedCaseInsensitiveContains(term) ?? false) }
+            guard matches else { return false }
             switch self {
             case .all: return true
             case .attention:
@@ -115,6 +122,7 @@ struct AccountVerification: View {
     @State private var csvRows: [AccountConnection.Verification.Saved.Row] = []
     @State private var csvScope = "all"
     @State private var rowFilter: ReportRowFilter = .all
+    @State private var rowQuery = ""
 
     private func label(_ outcome: AccountConnection.Verification.Saved.Row.Outcome) -> String {
         ReportRowText.outcome(outcome, ru)
@@ -129,7 +137,7 @@ struct AccountVerification: View {
         Text(ru ? "Повторы \(saved.duplicate) · Не отправлено \(saved.notSent) · Не подтверждено \(saved.unverified)"
                 : "Duplicates \(saved.duplicate) · Not sent \(saved.notSent) · Unverified \(saved.unverified)")
         if let child = saved.successor { Text(child.summary(ru)).font(.callout) }
-        let shown = rowFilter.rows(saved.rows)
+        let shown = rowFilter.rows(saved.rows, query:rowQuery)
         HStack {
             Picker(ru ? "Строки отчёта" : "Report rows", selection: $rowFilter) {
                 ForEach(ReportRowFilter.allCases) { item in Text(item.label(ru)).tag(item) }
@@ -137,7 +145,14 @@ struct AccountVerification: View {
             Text(ru ? "\(shown.count) из \(saved.rows.count)" : "\(shown.count) of \(saved.rows.count)")
                 .foregroundStyle(.secondary)
         }
-        if shown.isEmpty { Text(ru ? "Нет строк для этого фильтра." : "No rows match this filter.") }
+        HStack {
+            TextField(ru ? "Позиция или ID" : "Position or ID", text:$rowQuery)
+                .accessibilityLabel(ru ? "Поиск по отчёту: позиция или ID" : "Search report by position or ID")
+            if !rowQuery.isEmpty {
+                Button(ru ? "Очистить поиск" : "Clear search") { rowQuery = "" }
+            }
+        }
+        if shown.isEmpty { Text(ru ? "Нет подходящих строк." : "No matching rows.") }
         List(shown, id: \.position) { row in
             HStack {
                 Text(String(row.originalPosition ?? row.position))
@@ -161,8 +176,10 @@ struct AccountVerification: View {
                           contentType: .json, defaultFilename: "Potok-\(report.id)") { result in
                 if case .failure = result { exportFailed = true }
             }
-        Button((ru ? "CSV · " : "CSV · ") + rowFilter.label(ru) + "…") {
-            csvRows = shown; csvScope = rowFilter.rawValue; exportFailed = false; exportingCSV = true
+        Button("CSV · " + rowFilter.label(ru) + (rowQuery.trimmingCharacters(in:.whitespacesAndNewlines).isEmpty ? "" : (ru ? " · результаты поиска" : " · search results")) + "…") {
+            csvRows = shown
+            csvScope = rowFilter.rawValue + (rowQuery.trimmingCharacters(in:.whitespacesAndNewlines).isEmpty ? "" : "-search")
+            exportFailed = false; exportingCSV = true
         }
         .fileExporter(isPresented: $exportingCSV, document: VerificationCSVFile(rows:csvRows, ru:ru),
                       contentType:.commaSeparatedText, defaultFilename:"Potok-\(report.id)-\(csvScope)") { result in
@@ -187,7 +204,7 @@ struct AccountVerification: View {
                 TextField(ru ? "ID целевого плейлиста" : "Target playlist ID", text: $target)
             }
             .disabled(busy)
-            .onChange(of: [draftID, target]) { _ in report = nil; failure = nil; rowFilter = .all }
+            .onChange(of: [draftID, target]) { _ in report = nil; failure = nil; rowFilter = .all; rowQuery = "" }
             if let report {
                 switch report.saved.status {
                 case .done: Text(ru ? "В журнале · завершено" : "Journal · complete")
