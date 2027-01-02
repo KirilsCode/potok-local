@@ -161,11 +161,13 @@ final class AccountConnectionTests: XCTestCase {
         var calls = 0
         await screen.load(context) { calls += 1; return history }
         XCTAssertEqual(screen.rows.map(\.status), [.accepted,.uncertain,.notSent])
+        XCTAssertEqual(screen.loadedContext, context)
         let changed = AccountConnection.SyncHistoryScreen.Context(parent:parent, source:"source", target:"other",
                                                                   revision:3, account:"owner", generation:1)
         await screen.load(changed) { calls += 1; return history }
         XCTAssertTrue(screen.rows.isEmpty)
         XCTAssertTrue(screen.failed)
+        XCTAssertNil(screen.loadedContext)
         await screen.load(nil) { calls += 1; return history }
         XCTAssertTrue(screen.rows.isEmpty)
         XCTAssertFalse(screen.failed)
@@ -409,6 +411,40 @@ final class AccountConnectionTests: XCTestCase {
             selection.update(ids: changed, context: context)
             XCTAssertTrue(selection.selected.isEmpty)
         }
+    }
+
+    @MainActor
+    func testSyncProgressSummaryUsesLastCheckedPlanAndScopedHistory() throws {
+        let all = Dictionary(uniqueKeysWithValues: (1...12).map { ($0, "id\($0)") })
+        let initial = AccountConnection.SyncProgressSummary(ids: all, rows: [], contextVerified: true, active: false)
+        XCTAssertEqual(initial.remaining, 12)
+        XCTAssertEqual(initial.next, 10)
+        let json = (1...10).map { ["position": $0, "id": "id\($0)", "status": "accepted"] as [String:Any] }
+        let accepted = try JSONDecoder().decode([AccountConnection.CSVSync.Receipt.Row].self,
+            from: JSONSerialization.data(withJSONObject: json))
+        let stale = AccountConnection.SyncProgressSummary(ids: all, rows: accepted, contextVerified: true, active: false)
+        XCTAssertTrue(stale.needsRefresh)
+        XCTAssertNil(stale.next)
+        let remaining = all.filter { $0.key > 10 }
+        let fresh = AccountConnection.SyncProgressSummary(ids: remaining, rows: accepted, contextVerified: true, active: false)
+        XCTAssertEqual(fresh.remaining, 2)
+        XCTAssertEqual(fresh.accepted, 10)
+        XCTAssertEqual(fresh.next, 2)
+        var ambiguous = json
+        ambiguous[9]["status"] = "uncertain"
+        let uncertainRows = try JSONDecoder().decode([AccountConnection.CSVSync.Receipt.Row].self,
+            from: JSONSerialization.data(withJSONObject: ambiguous))
+        let uncertain = AccountConnection.SyncProgressSummary(ids: remaining, rows: uncertainRows, contextVerified: true, active: false)
+        XCTAssertEqual(uncertain.accepted, 9)
+        XCTAssertEqual(uncertain.uncertain, 1)
+        XCTAssertTrue(uncertain.needsRefresh)
+        XCTAssertNil(uncertain.next)
+        let changedAccount = AccountConnection.SyncProgressSummary(ids: remaining, rows: [], contextVerified: false, active: false)
+        XCTAssertTrue(changedAccount.needsRefresh)
+        XCTAssertNil(changedAccount.next)
+        let completed = AccountConnection.SyncProgressSummary(ids: [:], rows: accepted, contextVerified: true, active: false)
+        XCTAssertEqual(completed.remaining, 0)
+        XCTAssertEqual(completed.next, 0)
     }
 
     @MainActor

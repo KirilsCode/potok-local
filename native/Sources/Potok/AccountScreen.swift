@@ -980,7 +980,24 @@ struct CSVSyncControls: View {
 
     var body: some View {
         VStack(alignment: .leading) {
-            Text(ru ? "План · \(ids.count) треков · лимит \(limit)" : "Plan · \(ids.count) tracks · limit \(limit)")
+            let summary = AccountConnection.SyncProgressSummary(
+                ids: ids, rows: savedSync.loadedContext == historyContext ? savedSync.rows : [],
+                contextVerified: historyContext != nil && savedSync.loadedContext == historyContext && !savedSync.failed,
+                active: savedSync.active)
+            Text(ru ? "Осталось по последней сверке: \(summary.remaining)" : "Remaining at last check: \(summary.remaining)")
+            if savedSync.loadedContext == historyContext && !savedSync.rows.isEmpty {
+                Text(ru ? "Последняя партия: принято \(summary.accepted), неопределённо \(summary.uncertain), не отправлено \(summary.notSent)"
+                        : "Last batch: accepted \(summary.accepted), uncertain \(summary.uncertain), not sent \(summary.notSent)")
+                Text(ru ? "Общее число принятых за все партии недоступно." : "Total accepted across all batches is unavailable.")
+                    .font(.caption)
+            }
+            if let next = summary.next, next > 0 {
+                Text(ru ? "Следующая партия: до \(next), с новым подтверждением." : "Next batch: up to \(next), with new confirmation.")
+            } else {
+                Text(ru ? "Для проверки завершения или продолжения обновите план и сверьте цель."
+                        : "Refresh the plan and recheck the target before completing or continuing.")
+                    .font(.caption)
+            }
             if !savedSync.rows.isEmpty {
                 Text(ru ? "Сохранённый результат · только чтение" : "Saved result · read only").font(.headline)
                 ForEach(savedSync.rows, id: \.position) { row in

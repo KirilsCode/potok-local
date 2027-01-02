@@ -911,6 +911,26 @@ extension AccountConnection {
         }
     }
 
+    struct SyncProgressSummary {
+        let remaining: Int
+        let accepted: Int
+        let uncertain: Int
+        let notSent: Int
+        let needsRefresh: Bool
+        let next: Int?
+
+        init(ids: [Int:String], rows: [CSVSync.Receipt.Row], contextVerified: Bool, active: Bool) {
+            remaining = ids.count
+            accepted = rows.filter { $0.status == .accepted }.count
+            uncertain = rows.filter { $0.status == .uncertain }.count
+            notSent = rows.filter { $0.status == .notSent }.count
+            let attempted = Set(rows.compactMap(\.id))
+            needsRefresh = !contextVerified || active || uncertain > 0 || notSent > 0 ||
+                rows.contains(where: { $0.id == nil }) || !attempted.isDisjoint(with: Set(ids.values))
+            next = needsRefresh ? nil : min(ids.count, CSVSync.limit)
+        }
+    }
+
     @MainActor
     final class SyncHistoryScreen: ObservableObject {
         struct Context: Equatable {
@@ -919,9 +939,11 @@ extension AccountConnection {
         }
         @Published private(set) var rows: [CSVSync.Receipt.Row] = []
         @Published private(set) var failed = false
+        @Published private(set) var loadedContext: Context?
+        @Published private(set) var active = false
         private var generation = 0
 
-        func clear() { generation += 1; rows = []; failed = false }
+        func clear() { generation += 1; rows = []; failed = false; loadedContext = nil; active = false }
         func load(_ context: Context?, history: () async throws -> AccountProcess.History) async {
             clear()
             let version = generation
@@ -929,12 +951,16 @@ extension AccountConnection {
             do {
                 let result = try await history()
                 guard version == generation, !Task.isCancelled else { return }
-                guard let receipt = result.sync, let raw = receipt.run, let run = UUID(uuidString: raw) else { return }
+                guard !result.incomplete else { failed = true; return }
+                guard let receipt = result.sync else { loadedContext = context; return }
+                guard let raw = receipt.run, let run = UUID(uuidString: raw) else { failed = true; return }
                 let model = CSVSubsetConsent()
                 try model.restore(result, run:run, parent:context.parent, source:context.source,
                                   target:context.target, revision:context.revision,
                                   ownerContext:"\(context.generation)|\(context.account)")
                 rows = receipt.rows
+                active = receipt.running == true || receipt.code != nil
+                loadedContext = context
             } catch {
                 if version == generation && !Task.isCancelled { rows = []; failed = true }
             }
