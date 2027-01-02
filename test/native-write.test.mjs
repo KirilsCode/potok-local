@@ -140,6 +140,7 @@ test('CSV source proof is journaled before write and requires the same trusted s
   assert.equal(check({ ...imported, origin:'apple' }), false);
   assert.equal(check({ ...imported, partial:true }), false);
   assert.throws(() => check(imported, 'other'), { status:409 });
+  assert.throws(() => matchesNativeCsvSource(open(), profile + '-foreign', id, 'target', grant, imported), { status:403 });
   assert.throws(() => check(imported, 'target', () => ({ current:() => ({ userId:'other' }) })), { status:403 });
   const saved = JSON.parse(readFileSync(file));
   const tampered = structuredClone(saved); tampered.plan.csvProof.digest = 'b'.repeat(64);

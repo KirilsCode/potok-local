@@ -1696,6 +1696,60 @@ test('native account owner pipe, private profile, loopback and OAuth boundaries'
     assert.ok(summary.at > 0 && history.entries.length <= 30);
     assert.ok(!JSON.stringify(history).includes('synthetic'));
     if (local) assert.ok(history.entries.every(entry => entry.source !== 'spotify'));
+    if (mode === 'csv') {
+      const original = 'position,title,artist\n1,Fixture,Artist\n2,Second,Artist\n3,Fixture,Artist';
+      const command = (value, target = 'PL_ok', task = current) =>
+        'report-csv\t' + task + ':' + target + ':' + Buffer.from(value).toString('base64');
+      const [active] = await pipeCommand(csv('title,artist\nOther,Artist', 1), 200);
+      const activeBefore = await pipeCommand('export-csv\t' + active.importId, 200);
+      const code = await pipeCommand('chrome/start\t' + extension, 200);
+      assert.equal((await hello(extension, code.code.split('#')[1])).status, 200);
+      const key = await pipeCommand('chrome/import', 200);
+      assert.equal((await upload(extension, seal(key, { id:'P'.repeat(22), name:'Fixture', total:1,
+        rows:[{ ...entry, position:1 }] }))).status, 200);
+      const chromeBefore = await pipeCommand('chrome/status', 200);
+      assert.equal(chromeBefore.playlist.total, 1);
+      const sentBefore = await sent();
+      const meter = join(root, 'measure');
+      await writeFile(meter, '');
+      assert.deepEqual(await pipeCommand(command(original), 200), [
+        { position:1, title:'Fixture', artist:'Artist' }, { position:2, title:'Second', artist:'Artist' },
+        { position:3, title:'Fixture', artist:'Artist' }]);
+      await pipeCommand(command(original.replace('Second', 'Changed')), 409);
+      await pipeCommand(command(original, 'PL_other'), 409);
+      await pipeCommand(command(original, 'PL_ok', randomUUID()), 400);
+      await pipeCommand('report-csv\t' + current + ':PL_ok:@@', 400);
+      const journalFile = join(profile, 'write-' + current + '.json');
+      const journal = JSON.parse(await readFile(journalFile, 'utf8'));
+      try {
+        const corrupt = structuredClone(journal); corrupt.plan.csvProof.version = 2;
+        await writeFile(journalFile, JSON.stringify(corrupt));
+        await pipeCommand(command(original), 409);
+        const old = structuredClone(journal); delete old.plan.csvProof; old.plan.writePlan.schema = 1;
+        old.context = JSON.stringify(JSON.parse(old.context).slice(0, -1));
+        await writeFile(journalFile, JSON.stringify(old));
+        await pipeCommand(command(original), 409);
+      } finally { await writeFile(journalFile, JSON.stringify(journal)); }
+      assert.deepEqual(await pipeCommand('export-csv\t' + active.importId, 200), activeBefore);
+      assert.deepEqual(await pipeCommand('chrome/status', 200), chromeBefore);
+      assert.equal(await sent(), sentBefore);
+      assert.equal(await readFile(meter, 'utf8'), '');
+      await unlink(meter);
+      await pipeCommand('chrome/disconnect', 200);
+      previewOwner.child.stdin.end(); await previewOwner.closed;
+      const savedState = JSON.parse(await readFile(file, 'utf8'));
+      await writeFile(file, JSON.stringify({ ...savedState, accounts:{ ...savedState.accounts,
+        youtube:{ ...savedState.accounts.youtube, userId:'other-owner' } } }));
+      await openPipe(mode);
+      await pipeCommand(command(original), 403);
+      previewOwner.child.stdin.end(); await previewOwner.closed;
+      await writeFile(file, JSON.stringify(savedState));
+      await openPipe(mode);
+    }
+    if (mode === 'chrome') {
+      const encoded = Buffer.from('position,title,artist\n1,Fixture,Artist').toString('base64');
+      await pipeCommand('report-csv\t' + current + ':PL_ok:' + encoded, 409);
+    }
     const verify = path + '/verify';
     if (local) {
       await writeFile(join(root, 'other-channel'), '');
@@ -1887,12 +1941,14 @@ test('native account owner pipe, private profile, loopback and OAuth boundaries'
   await openPipe('reset');
   assert.deepEqual(await pipeCommand('chrome/status', 200), {});
   assert.deepEqual(await pipeCommand('history', 200), { entries: [], incomplete: false });
+  const oldTask = csvJournalForReset.name.slice(6, -5);
+  await pipeCommand('report-csv\t' + oldTask + ':PL_ok:' + Buffer.from('title\nFixture').toString('base64'), 400);
   const empty = await pipeCommand('/api/status', 200);
   assert.ok(!empty.accounts.spotify && !empty.accounts.youtube && !empty.configured.spotify);
   const [afterResetCSV] = await pipeCommand(csv('title,artist\nCut001,Artist001', 1), 200);
   await postPipe(previewPath + '/csv-checkpoint', { sourceId:afterResetCSV.importId, targetId:'PL_ok' }, 401);
-  previewOwner.child.stdin.end();
-  await previewOwner.closed;
+  previewOwner.child.stdin.write('report-csv\t' + randomUUID() + ':PL_ok:' + 'A'.repeat(349540) + '\n');
+  assert.notEqual((await previewOwner.closed)[0], 0); // Same hard transport limit as CSV import.
   await symlink(sentinel, join(profile, 'state.json'));
   assert.notEqual((await launch().closed)[0], 0);
   assert.notEqual((await launch({ POTOK_DATA_DIR: root }).closed)[0], 0);
