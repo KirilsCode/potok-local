@@ -157,7 +157,8 @@ struct AccountPreview: View {
                         Button(ru ? "Сверить без записи…" : "Verify without writing…") { verifying = true }
                             .disabled(loading || running)
                             .sheet(isPresented: $verifying) {
-                                AccountVerification(api: api, ru: ru, draftID: draft.id.uuidString, target: draft.targetId)
+                                AccountVerification(api: api, ru: ru, draftID: draft.id.uuidString, target: draft.targetId,
+                                                    csvLabels: imported.flatMap { CSVReportLabels(draft:draft, source:$0) })
                             }
                     }
                     Button(ru ? "Обновить статус" : "Refresh status") { running = true }

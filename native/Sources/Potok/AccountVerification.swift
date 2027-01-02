@@ -2,6 +2,28 @@
 import SwiftUI
 import UniformTypeIdentifiers
 
+struct CSVReportLabels {
+    struct Label { let title, artist: String }
+    let id: UUID
+    let target: String
+    let entries: [Label]
+
+    init?(draft: AccountConnection.Preview, source: AccountConnection.LocalSource) {
+        guard source.kind == "csv", source.dest == .youtube, !source.partial, draft.source == "csv", draft.sourceId == source.id,
+              draft.dest == "youtube", draft.importPartial == false, let rows = draft.rows,
+              rows.count == draft.total, rows.count == draft.processed,
+              rows.enumerated().allSatisfy({ $0.element.position == $0.offset + 1 && $0.element.originalPosition == $0.offset + 1 }) else { return nil }
+        id = draft.id; target = draft.targetId
+        entries = rows.map { Label(title:$0.source.title, artist:$0.source.artist) }
+    }
+
+    func labels(for report: AccountConnection.Verification) -> [Int:Label]? {
+        guard report.id == id, report.targetId == target, report.saved.rows.count == entries.count,
+              report.saved.rows.enumerated().allSatisfy({ $0.element.position == $0.offset + 1 && $0.element.originalPosition == $0.offset + 1 }) else { return nil }
+        return Dictionary(uniqueKeysWithValues:entries.enumerated().map { ($0.offset + 1, $0.element) })
+    }
+}
+
 enum ReportRowFilter: String, CaseIterable, Identifiable {
     case all, attention, skipped, notSent
     var id: String { rawValue }
@@ -15,14 +37,16 @@ enum ReportRowFilter: String, CaseIterable, Identifiable {
         }
     }
 
-    func rows(_ rows: [AccountConnection.Verification.Saved.Row], query: String = "") -> [AccountConnection.Verification.Saved.Row] {
+    func rows(_ rows: [AccountConnection.Verification.Saved.Row], query: String = "", labels: [Int:CSVReportLabels.Label] = [:]) -> [AccountConnection.Verification.Saved.Row] {
         let term = query.trimmingCharacters(in: .whitespacesAndNewlines)
         return rows.filter { row in
             let position = String(row.originalPosition ?? row.position)
             let matches: Bool
             if term.isEmpty { matches = true }
             else if term.hasPrefix("#") { matches = String(term.dropFirst()) == position }
-            else { matches = term == position || (row.candidateId?.localizedCaseInsensitiveContains(term) ?? false) }
+            else { matches = term == position || (row.candidateId?.localizedCaseInsensitiveContains(term) ?? false) ||
+                (labels[row.position]?.title.localizedCaseInsensitiveContains(term) ?? false) ||
+                (labels[row.position]?.artist.localizedCaseInsensitiveContains(term) ?? false) }
             guard matches else { return false }
             switch self {
             case .all: return true
@@ -110,6 +134,7 @@ struct AccountVerification: View {
     let ru: Bool
     @State var draftID = ""
     @State var target = ""
+    var csvLabels: CSVReportLabels? = nil
     @Environment(\.dismiss) private var dismiss
     @State private var busy = false
     @State private var report: AccountConnection.Verification?
@@ -137,7 +162,8 @@ struct AccountVerification: View {
         Text(ru ? "Повторы \(saved.duplicate) · Не отправлено \(saved.notSent) · Не подтверждено \(saved.unverified)"
                 : "Duplicates \(saved.duplicate) · Not sent \(saved.notSent) · Unverified \(saved.unverified)")
         if let child = saved.successor { Text(child.summary(ru)).font(.callout) }
-        let shown = rowFilter.rows(saved.rows, query:rowQuery)
+        let labels = csvLabels?.labels(for:report)
+        let shown = rowFilter.rows(saved.rows, query:rowQuery, labels:labels ?? [:])
         HStack {
             Picker(ru ? "Строки отчёта" : "Report rows", selection: $rowFilter) {
                 ForEach(ReportRowFilter.allCases) { item in Text(item.label(ru)).tag(item) }
@@ -146,16 +172,20 @@ struct AccountVerification: View {
                 .foregroundStyle(.secondary)
         }
         HStack {
-            TextField(ru ? "Позиция или ID" : "Position or ID", text:$rowQuery)
-                .accessibilityLabel(ru ? "Поиск по отчёту: позиция или ID" : "Search report by position or ID")
+            TextField(labels == nil ? (ru ? "Позиция или ID" : "Position or ID") : (ru ? "Название, исполнитель, позиция или ID" : "Title, artist, position or ID"), text:$rowQuery)
+                .accessibilityLabel(labels == nil ? (ru ? "Поиск по отчёту: позиция или ID" : "Search report by position or ID") : (ru ? "Поиск по отчёту" : "Search report"))
             if !rowQuery.isEmpty {
                 Button(ru ? "Очистить поиск" : "Clear search") { rowQuery = "" }
             }
+        }
+        if labels == nil {
+            Text(ru ? "Названия и исполнители этого отчёта недоступны; поиск по позиции и ID." : "Titles and artists are unavailable for this report; search by position or ID.").font(.caption).foregroundStyle(.secondary)
         }
         if shown.isEmpty { Text(ru ? "Нет подходящих строк." : "No matching rows.") }
         List(shown, id: \.position) { row in
             HStack {
                 Text(String(row.originalPosition ?? row.position))
+                if let label = labels?[row.position] { Text([label.artist, label.title].filter { !$0.isEmpty }.joined(separator:" — ")) }
                 Text(row.candidateId ?? "—").textSelection(.enabled)
                 Spacer()
                 Text(label(row.outcome))

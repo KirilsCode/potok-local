@@ -3,6 +3,46 @@ import XCTest
 
 final class AccountPreviewTests: XCTestCase {
     @MainActor
+    func testCSVReportLabelsRequireExactLiveSnapshot() throws {
+        let id = UUID(), sourceID = UUID().uuidString
+        let source = AccountConnection.LocalSource(kind:"csv", id:sourceID, dest:.youtube, partial:false)
+        let tracks: [[String:Any]] = [
+            ["position":1, "originalPosition":1, "status":"review", "source":["title":"Север", "artist":"Artist A"], "options":[]],
+            ["position":2, "originalPosition":2, "status":"review", "source":["title":"Север", "artist":"Artist B"], "options":[]]
+        ]
+        let snapshot: [String:Any] = ["id":id.uuidString, "source":"csv", "sourceId":sourceID,
+            "dest":"youtube", "targetId":"PL_fixture", "status":"ready", "processed":2,
+            "total":2, "importPartial":false, "rows":tracks]
+        let draft = try JSONDecoder().decode(AccountConnection.Preview.self, from:JSONSerialization.data(withJSONObject:snapshot))
+        let binding = try XCTUnwrap(CSVReportLabels(draft:draft, source:source))
+        var report: [String:Any] = ["id":id.uuidString, "targetId":"PL_fixture", "selected":2,
+            "missing":["a","b"], "unverified":["a"], "saved":["status":"unverified", "already":0,
+                "skipped":0, "duplicate":0, "notSent":1, "unverified":1, "rows":[
+                    ["position":1, "originalPosition":1, "candidateId":"a", "outcome":"unverified"],
+                    ["position":2, "originalPosition":2, "candidateId":"b", "outcome":"notSent"]]]]
+        let verified = try JSONDecoder().decode(AccountConnection.Verification.self, from:JSONSerialization.data(withJSONObject:report))
+        let labels = try XCTUnwrap(binding.labels(for:verified))
+        XCTAssertEqual(ReportRowFilter.all.rows(verified.saved.rows, query:"север", labels:labels).map(\.position), [1, 2])
+        XCTAssertEqual(ReportRowFilter.notSent.rows(verified.saved.rows, query:"artist b", labels:labels).map(\.position), [2])
+        XCTAssertTrue(ReportRowFilter.attention.rows(verified.saved.rows, query:"artist b", labels:labels).isEmpty)
+        XCTAssertNil(CSVReportLabels(draft:draft, source:.init(kind:"csv", id:UUID().uuidString, dest:.youtube, partial:false)))
+        XCTAssertNil(CSVReportLabels(draft:draft, source:.init(kind:"csv", id:sourceID, dest:.youtube, partial:true)))
+        report["id"] = UUID().uuidString
+        let other = try JSONDecoder().decode(AccountConnection.Verification.self, from:JSONSerialization.data(withJSONObject:report))
+        XCTAssertNil(binding.labels(for:other))
+        report["id"] = id.uuidString; report["targetId"] = "PL_other"
+        let wrongTarget = try JSONDecoder().decode(AccountConnection.Verification.self, from:JSONSerialization.data(withJSONObject:report))
+        XCTAssertNil(binding.labels(for:wrongTarget))
+        report["targetId"] = "PL_fixture"
+        var saved = try XCTUnwrap(report["saved"] as? [String:Any])
+        var changedRows = try XCTUnwrap(saved["rows"] as? [[String:Any]])
+        changedRows[1]["originalPosition"] = 9
+        saved["rows"] = changedRows; report["saved"] = saved
+        let wrongPosition = try JSONDecoder().decode(AccountConnection.Verification.self, from:JSONSerialization.data(withJSONObject:report))
+        XCTAssertNil(binding.labels(for:wrongPosition))
+        XCTAssertTrue(ReportRowFilter.all.rows(verified.saved.rows, query:"север").isEmpty)
+    }
+    @MainActor
     func testManualVerificationAfterConnectionLossAndAccountChange() async throws {
         let id = UUID(), target = "PL_fixture"
         var mode = 0
