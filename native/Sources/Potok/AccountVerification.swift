@@ -57,9 +57,13 @@ struct VerificationCSVFile: FileDocument {
 
     init(rows: [AccountConnection.Verification.Saved.Row], ru: Bool) {
         func cell(_ input: String) -> String {
-            let leading = input.prefix { $0.isWhitespace }
-            let first = input.drop { $0.isWhitespace }.first
-            let risky = leading.contains { "\t\r\n".contains($0) } || first.map { "=+-@".contains($0) } == true
+            func ignored(_ value: Character) -> Bool {
+                value.isWhitespace || value.unicodeScalars.allSatisfy { CharacterSet.controlCharacters.contains($0) }
+            }
+            let leading = input.prefix(while: ignored)
+            let first = input.drop(while: ignored).first
+            let risky = leading.unicodeScalars.contains { CharacterSet.controlCharacters.contains($0) } ||
+                first.map { "=+-@".contains($0) } == true
             let safe = (risky ? "'" : "") + input
             return "\"" + safe.replacingOccurrences(of: "\"", with: "\"\"") + "\""
         }

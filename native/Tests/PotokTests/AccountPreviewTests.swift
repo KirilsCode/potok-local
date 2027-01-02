@@ -22,12 +22,12 @@ final class AccountPreviewTests: XCTestCase {
         XCTAssertTrue(partial.contains("Не подтверждено"))
         XCTAssertTrue(partial.contains("Нет ответа"))
         XCTAssertFalse(partial.contains("Пропущено"))
-        for value in ["=1", "+1", "-1", "@x", "\ttext", "\rtext", "\ntext"] {
+        for value in ["=1", "+1", "-1", "@x", "\ttext", "\rtext", "\ntext", "\u{0000}=1"] {
             let payload: [[String:Any]] = [["position":1, "candidateId":value, "outcome":"notSent"]]
             let row = try JSONDecoder().decode([AccountConnection.Verification.Saved.Row].self,
                 from:JSONSerialization.data(withJSONObject:payload))
             let text = String(decoding:VerificationCSVFile(rows:row, ru:false).data, as:UTF8.self)
-            XCTAssertTrue(text.contains("\"'" + value.replacingOccurrences(of:"\"", with:"\"\"") + "\""))
+            XCTAssertTrue(text.contains("\"'" + value.replacingOccurrences(of:"\"", with:"\"\"") + "\""), value.debugDescription)
         }
     }
     @MainActor
