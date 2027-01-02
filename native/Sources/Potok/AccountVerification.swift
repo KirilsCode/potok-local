@@ -88,6 +88,17 @@ private extension AccountConnection.Verification.Saved.Successor {
 
 @MainActor
 struct AccountVerification: View {
+    static func reconnectHelp(_ failure: AccountConnection.Failure, ru: Bool) -> String? {
+        switch failure {
+        case .offline, .http(500), .http(502), .http(503), .http(504):
+            return ru ? "Связь со сверкой потеряна. Закройте отчёт, в «Аккаунты» обновите состояние или запустите движок. Затем в истории откройте отчёт и повторите сверку. Перенос не запускается."
+                      : "Verification connection lost. Close the report, refresh Accounts or start the engine, then reopen the report in History and verify again. This does not start a transfer."
+        case .forbidden, .http(401):
+            return ru ? "Нет доступа к прежнему аккаунту или цели. Закройте отчёт, проверьте подключение того же аккаунта в «Аккаунты», затем откройте отчёт в истории и повторите сверку. Перенос не запускается."
+                      : "The original account or target is unavailable. Close the report, check the same account in Accounts, then reopen the report in History and verify again. This does not start a transfer."
+        default: return nil
+        }
+    }
     let api: AccountConnection
     let ru: Bool
     @State var draftID = ""
@@ -191,20 +202,22 @@ struct AccountVerification: View {
                         : "Missing \(report.missing.count), including \(report.unverified.count) attempted IDs")
             }
             if let failure {
-                switch failure {
+                if let help = Self.reconnectHelp(failure, ru:ru) {
+                    Text(help)
+                } else { switch failure {
                 case .busy: Text(ru ? "409 · Проверьте задание и цель или дождитесь завершения."
                                    : "409 · Check transfer and target or wait for completion.")
-                case .offline, .malformed, .http(500):
+                case .malformed:
                     Text(ru ? "Сверка не подтверждена. Проверьте ID и соединение."
                             : "Verification unavailable. Check IDs and connection.")
                 default: Text(AccountPlaylists.message(failure, ru: ru))
-                }
+                } }
             }
             HStack {
                 if busy { ProgressView().controlSize(.small) }
                 Spacer()
                 Button(ru ? "Закрыть" : "Close") { dismiss() }.keyboardShortcut(.cancelAction)
-                Button(ru ? "Сверить" : "Verify") {
+                Button(failure == nil ? (ru ? "Сверить" : "Verify") : (ru ? "Повторить сверку" : "Verify again")) {
                     guard !busy, let id = UUID(uuidString: draftID) else { return }
                     busy = true
                     report = nil

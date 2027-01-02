@@ -2,6 +2,41 @@ import XCTest
 @testable import Potok
 
 final class AccountPreviewTests: XCTestCase {
+    @MainActor
+    func testManualVerificationAfterConnectionLossAndAccountChange() async throws {
+        let id = UUID(), target = "PL_fixture"
+        var mode = 0
+        var paths: [String] = []
+        let api = try AccountConnection(port:4317, transport: { request in
+            paths.append(try XCTUnwrap(request.url?.path))
+            XCTAssertEqual(request.httpMethod, "POST")
+            if mode == 0 { throw URLError(.notConnectedToInternet) }
+            if mode == 1 { return (Data(), 403) }
+            let rows: [[String:Any]] = [
+                ["position":1, "candidateId":"A", "outcome":"added"],
+                ["position":2, "candidateId":"B", "outcome":"unverified"],
+                ["position":3, "candidateId":"C", "outcome":"notSent"]
+            ]
+            let result: [String:Any] = ["id":id.uuidString, "targetId":target, "selected":3,
+                "missing":["B","C"], "unverified":["B"],
+                "saved":["status":"partial", "added":1, "already":0, "skipped":0, "duplicate":0,
+                         "notSent":1, "unverified":1, "rows":rows]]
+            return (try JSONSerialization.data(withJSONObject:result), 200)
+        })
+        do { _ = try await api.verify(id:id, target:target); XCTFail() }
+        catch { XCTAssertEqual(error as? AccountConnection.Failure, .offline) }
+        XCTAssertTrue(try XCTUnwrap(AccountVerification.reconnectHelp(.offline, ru:true)).contains("Перенос не запускается"))
+        mode = 1
+        do { _ = try await api.verify(id:id, target:target); XCTFail() }
+        catch { XCTAssertEqual(error as? AccountConnection.Failure, .forbidden) }
+        XCTAssertTrue(try XCTUnwrap(AccountVerification.reconnectHelp(.forbidden, ru:false)).contains("same account"))
+        mode = 2
+        let report = try await api.verify(id:id, target:target)
+        XCTAssertEqual(report.unverified, ["B"])
+        XCTAssertEqual(report.saved.rows.map(\.outcome), [.added, .unverified, .notSent])
+        XCTAssertEqual(report.missingUnsent.map(\.position), [3])
+        XCTAssertEqual(paths, Array(repeating:"/api/preview/" + id.uuidString.lowercased() + "/verify", count:3))
+    }
     func testRecoveredReportCSVPreservesFilterOrderAndEscapesCells() throws {
         let rows: [[String:Any]] = [
             ["position":1, "originalPosition":7, "candidateId":"Track,\"Live\"\nMix", "outcome":"unverified", "continuation":"uncertain"],
