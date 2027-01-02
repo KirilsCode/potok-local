@@ -2,6 +2,34 @@
 import SwiftUI
 import UniformTypeIdentifiers
 
+enum ReportRowFilter: String, CaseIterable, Identifiable {
+    case all, attention, skipped, notSent
+    var id: String { rawValue }
+
+    func label(_ ru: Bool) -> String {
+        switch self {
+        case .all: return ru ? "Все" : "All"
+        case .attention: return ru ? "Не подтверждено" : "Unverified"
+        case .skipped: return ru ? "Пропущено" : "Skipped"
+        case .notSent: return ru ? "Не отправлено" : "Not sent"
+        }
+    }
+
+    func rows(_ rows: [AccountConnection.Verification.Saved.Row]) -> [AccountConnection.Verification.Saved.Row] {
+        rows.filter { row in
+            switch self {
+            case .all: return true
+            case .attention:
+                return row.continuation == .intent || row.continuation == .uncertain ||
+                    row.outcome == .unverified
+            case .skipped: return row.outcome == .skipped
+            case .notSent:
+                return row.outcome == .notSent && (row.continuation == nil || row.continuation == .notSent)
+            }
+        }
+    }
+}
+
 private extension AccountConnection.Verification.Saved.Successor {
     func summary(_ ru: Bool) -> String {
         ru ? "Продолжение · Принято \(accepted) · Нет ответа \(intent) · Неизвестно \(uncertain) · Не отправлено \(notSent)"
@@ -23,6 +51,7 @@ struct AccountVerification: View {
     @State private var preparing = false
     @State private var exporting = false
     @State private var exportFailed = false
+    @State private var rowFilter: ReportRowFilter = .all
 
     private func label(_ outcome: AccountConnection.Verification.Saved.Row.Outcome) -> String {
         switch outcome {
@@ -44,7 +73,16 @@ struct AccountVerification: View {
         Text(ru ? "Повторы \(saved.duplicate) · Не отправлено \(saved.notSent) · Не подтверждено \(saved.unverified)"
                 : "Duplicates \(saved.duplicate) · Not sent \(saved.notSent) · Unverified \(saved.unverified)")
         if let child = saved.successor { Text(child.summary(ru)).font(.callout) }
-        List(saved.rows, id: \.position) { row in
+        let shown = rowFilter.rows(saved.rows)
+        HStack {
+            Picker(ru ? "Строки отчёта" : "Report rows", selection: $rowFilter) {
+                ForEach(ReportRowFilter.allCases) { item in Text(item.label(ru)).tag(item) }
+            }.pickerStyle(.menu)
+            Text(ru ? "\(shown.count) из \(saved.rows.count)" : "\(shown.count) of \(saved.rows.count)")
+                .foregroundStyle(.secondary)
+        }
+        if shown.isEmpty { Text(ru ? "Нет строк для этого фильтра." : "No rows match this filter.") }
+        List(shown, id: \.position) { row in
             HStack {
                 Text(String(row.originalPosition ?? row.position))
                 Text(row.candidateId ?? "—").textSelection(.enabled)
@@ -88,7 +126,7 @@ struct AccountVerification: View {
                 TextField(ru ? "ID целевого плейлиста" : "Target playlist ID", text: $target)
             }
             .disabled(busy)
-            .onChange(of: [draftID, target]) { _ in report = nil; failure = nil }
+            .onChange(of: [draftID, target]) { _ in report = nil; failure = nil; rowFilter = .all }
             if let report {
                 switch report.saved.status {
                 case .done: Text(ru ? "В журнале · завершено" : "Journal · complete")

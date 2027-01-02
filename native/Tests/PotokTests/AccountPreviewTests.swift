@@ -464,6 +464,10 @@ extension AccountPreviewTests {
         let copy = try JSONDecoder().decode(AccountConnection.Verification.self, from: exported)
         XCTAssertEqual(copy.saved.rows.map(\.candidateId), ["A", "B", "A", nil, "C"])
         XCTAssertEqual(copy.saved.rows.map(\.outcome), [.added, .unverified, .duplicate, .skipped, .notSent])
+        XCTAssertEqual(ReportRowFilter.all.rows(copy.saved.rows).map(\.position), [1, 2, 3, 4, 5])
+        XCTAssertEqual(ReportRowFilter.attention.rows(copy.saved.rows).map(\.position), [2])
+        XCTAssertEqual(ReportRowFilter.skipped.rows(copy.saved.rows).map(\.position), [4])
+        XCTAssertEqual(ReportRowFilter.notSent.rows(copy.saved.rows).map(\.position), [5])
         XCTAssertFalse(String(decoding: exported, as: UTF8.self).contains("accounts"))
         XCTAssertEqual(report.missing, ["B", "C"])
         XCTAssertEqual(report.unverified, ["B"])
@@ -495,6 +499,25 @@ extension AccountPreviewTests {
             from: JSONSerialization.data(withJSONObject: json))
         XCTAssertEqual(pending.saved.rows[4].outcome, .notSent)
         XCTAssertEqual(pending.saved.rows[4].continuation, .intent)
+        XCTAssertEqual(ReportRowFilter.attention.rows(pending.saved.rows).map(\.position), [2, 5])
+        XCTAssertTrue(ReportRowFilter.notSent.rows(pending.saved.rows).isEmpty)
+        rows[4]["continuation"] = "uncertain"
+        saved["rows"] = rows; json["saved"] = saved
+        let uncertain = try JSONDecoder().decode(AccountConnection.Verification.self,
+            from: JSONSerialization.data(withJSONObject: json))
+        XCTAssertEqual(ReportRowFilter.attention.rows(uncertain.saved.rows).map(\.position), [2, 5])
+        XCTAssertTrue(ReportRowFilter.notSent.rows(uncertain.saved.rows).isEmpty)
+        rows[4]["continuation"] = "accepted"
+        saved["rows"] = rows; json["saved"] = saved
+        let accepted = try JSONDecoder().decode(AccountConnection.Verification.self,
+            from: JSONSerialization.data(withJSONObject: json))
+        XCTAssertEqual(ReportRowFilter.attention.rows(accepted.saved.rows).map(\.position), [2])
+        XCTAssertTrue(ReportRowFilter.notSent.rows(accepted.saved.rows).isEmpty)
+        rows[4]["continuation"] = "notSent"
+        saved["rows"] = rows; json["saved"] = saved
+        let unsent = try JSONDecoder().decode(AccountConnection.Verification.self,
+            from: JSONSerialization.data(withJSONObject: json))
+        XCTAssertEqual(ReportRowFilter.notSent.rows(unsent.saved.rows).map(\.position), [5])
         XCTAssertEqual(pending.saved.successor?.intent, 1)
         XCTAssertTrue(pending.missingUnsent.isEmpty)
         let encoded = try JSONEncoder().encode(pending)
