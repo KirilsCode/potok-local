@@ -623,6 +623,24 @@ extension AccountConnection {
                 selected.insert(position)
             } else { selected.remove(position) }
         }
+        mutating func selectNext(verified: [Int:String], context expected: String,
+                                 history: AccountProcess.History, parent: UUID, source: String,
+                                 parentSource: String, target: String, revision: Int) -> Bool {
+            guard !expected.isEmpty, context == expected, ids == verified, !ids.isEmpty,
+                  Set(ids.values).count == ids.count, !history.incomplete else { return false }
+            if let prior = history.sync {
+                guard prior.parentId.flatMap(UUID.init(uuidString:)) == parent,
+                      prior.sourceId == source, prior.parentSourceId == parentSource,
+                      prior.targetId == target, prior.revision == revision,
+                      prior.running != true, prior.code == nil, !prior.rows.isEmpty,
+                      prior.rows.allSatisfy({ $0.status == .accepted && $0.id != nil }),
+                      Set(prior.rows.compactMap(\.id)).count == prior.rows.count,
+                      Set(prior.rows.compactMap(\.id)).isDisjoint(with:Set(ids.values)) else { return false }
+            }
+            selected = Set(ids.keys.sorted().prefix(CSVSync.limit))
+            return true
+        }
+        mutating func clear() { selected.removeAll() }
         var ordered: [Int] { selected.sorted() }
     }
 

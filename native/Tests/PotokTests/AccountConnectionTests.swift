@@ -412,6 +412,49 @@ final class AccountConnectionTests: XCTestCase {
     }
 
     @MainActor
+    func testSelectNextRequiresFreshPlanAndConfirmedHistory() throws {
+        let parent = UUID(), source = UUID().uuidString, parentSource = UUID().uuidString
+        let all = Dictionary(uniqueKeysWithValues:(1...12).map { ($0, String(format:"rightvid%03d", $0)) })
+        let empty = try JSONDecoder().decode(AccountProcess.History.self, from:Data(#"{"entries":[],"incomplete":false}"#.utf8))
+        func history(_ statuses: [String], incomplete: Bool = false) throws -> AccountProcess.History {
+            let rows = statuses.enumerated().map { ["position":$0.offset + 1, "id":all[$0.offset + 1]!, "status":$0.element] as [String:Any] }
+            let sync: [String:Any] = ["targetId":"PL_ok", "revision":4, "parentId":parent.uuidString,
+                "parentSourceId":parentSource, "sourceId":source, "rows":rows]
+            return try JSONDecoder().decode(AccountProcess.History.self,
+                from:JSONSerialization.data(withJSONObject:["entries":[], "incomplete":incomplete, "sync":sync]))
+        }
+        var selection = AccountConnection.SyncSubsetSelection()
+        selection.update(ids:all, context:"account-1")
+        XCTAssertTrue(selection.selectNext(verified:all, context:"account-1", history:empty,
+            parent:parent, source:source, parentSource:parentSource, target:"PL_ok", revision:4))
+        XCTAssertEqual(selection.ordered, Array(1...10))
+        selection.set(3, selected:false)
+        XCTAssertEqual(selection.ordered, [1,2,4,5,6,7,8,9,10])
+        let remaining = all.filter { $0.key > 10 }
+        selection.update(ids:remaining, context:"account-1")
+        let accepted = try history(Array(repeating:"accepted", count:10))
+        XCTAssertTrue(selection.selectNext(verified:remaining, context:"account-1", history:accepted,
+            parent:parent, source:source, parentSource:parentSource, target:"PL_ok", revision:4))
+        XCTAssertEqual(selection.ordered, [11,12])
+        let uncertain = try history(Array(repeating:"accepted", count:9) + ["uncertain"])
+        XCTAssertFalse(selection.selectNext(verified:remaining, context:"account-1", history:uncertain,
+            parent:parent, source:source, parentSource:parentSource, target:"PL_ok", revision:4))
+        let incomplete = try history(Array(repeating:"accepted", count:10), incomplete:true)
+        XCTAssertFalse(selection.selectNext(verified:remaining, context:"account-1", history:incomplete,
+            parent:parent, source:source, parentSource:parentSource, target:"PL_ok", revision:4))
+        XCTAssertFalse(selection.selectNext(verified:remaining, context:"account-1", history:accepted,
+            parent:parent, source:source, parentSource:parentSource, target:"PL_other", revision:4))
+        XCTAssertFalse(selection.selectNext(verified:remaining, context:"account-1", history:accepted,
+            parent:parent, source:source, parentSource:parentSource, target:"PL_ok", revision:5))
+        XCTAssertFalse(selection.selectNext(verified:all, context:"account-1", history:accepted,
+            parent:parent, source:source, parentSource:parentSource, target:"PL_ok", revision:4))
+        selection.update(ids:remaining, context:"other-account")
+        XCTAssertTrue(selection.ordered.isEmpty)
+        XCTAssertFalse(selection.selectNext(verified:remaining, context:"account-1", history:accepted,
+            parent:parent, source:source, parentSource:parentSource, target:"PL_ok", revision:4))
+    }
+
+    @MainActor
     func testCSVSyncSingleSubmitAndReadback() async throws {
         XCTAssertEqual(AccountConnection.CSVSync.limit, 10)
         let draft = try JSONDecoder().decode(AccountConnection.Preview.self, from: Data("""

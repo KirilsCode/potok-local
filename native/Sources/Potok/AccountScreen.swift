@@ -962,6 +962,9 @@ struct CSVSyncControls: View {
     @State private var confirmSubsetApply = false
     @StateObject private var subsetConsent = AccountConnection.CSVSubsetConsent()
     @StateObject private var savedSync = AccountConnection.SyncHistoryScreen()
+    @State private var choosingSubset = false
+    @State private var checkingNext = false
+    @State private var nextNeedsRefresh = false
 
     init(api: AccountConnection, panel: AccountPanel, draft: AccountConnection.Preview,
          rows: [AccountProcess.CSVRow], ids: [Int:String], account: String?, accountGeneration: Int, ru: Bool) {
@@ -986,14 +989,25 @@ struct CSVSyncControls: View {
             } else if savedSync.failed {
                 Text(ru ? "История недоступна или относится к другому заданию." : "History unavailable or belongs to another job.")
             }
-            if let account, !account.isEmpty, (1...limit).contains(ids.count) {
+            if !ids.isEmpty {
+                Button(ru ? "Выбрать следующие до 10" : "Select next up to 10") { selectNext() }
+                    .disabled(checkingNext || subsetConsent.busy || subsetConsent.running || sync.running || panel.busy || historyContext == nil)
+                if checkingNext { ProgressView(ru ? "Проверяем план…" : "Checking plan…") }
+                if nextNeedsRefresh {
+                    Text(ru ? "План изменился или результат не подтверждён. Закройте результат и обновите план."
+                            : "The plan changed or an outcome is unverified. Close the result and refresh the plan.")
+                        .font(.caption)
+                }
+            }
+            if let account, !account.isEmpty, (1...limit).contains(ids.count), !choosingSubset {
                 Button(sync.submitted ? (ru ? "Результат…" : "Result…") : (ru ? "Проверить и добавить…" : "Review and add…")) {
                     showing = true
                     if !sync.submitted { Task { await sync.prepare(api, draft, rows, ids: ids) } }
                     else if sync.canRead { Task { await sync.refresh(api) } }
                 }
+                .disabled(checkingNext || nextNeedsRefresh)
                 .sheet(isPresented: $showing) { details(account) }
-            } else if ids.count > limit {
+            } else if !ids.isEmpty && (ids.count > limit || choosingSubset) {
                 Text(ru ? "Выберите до 10 позиций. Перенос потребует подтверждения."
                         : "Select up to 10 positions. Transfer requires confirmation.")
                 Text(ru ? "Выбрано \(selection.selected.count) из \(limit)"
@@ -1009,7 +1023,7 @@ struct CSVSyncControls: View {
                                     Text(ids[position] ?? "").monospaced()
                                 }
                             }.toggleStyle(.checkbox)
-                                .disabled(selection.selected.count >= limit && !selection.selected.contains(position))
+                                .disabled(checkingNext || nextNeedsRefresh || (selection.selected.count >= limit && !selection.selected.contains(position)))
                         }
                     }
                 }.frame(maxHeight: 220)
@@ -1019,7 +1033,7 @@ struct CSVSyncControls: View {
                         let chosen = selection.ordered
                         let owner = subsetOwnerContext
                         Task { await subsetConsent.prepare(api, draft, rows: rows, full: ids, selected: chosen, ownerContext:owner) }
-                    }.disabled(selection.selected.isEmpty || subsetConsent.busy)
+                    }.disabled(selection.selected.isEmpty || subsetConsent.busy || checkingNext || nextNeedsRefresh)
                     .sheet(isPresented: $showingSelection, onDismiss: {
                         subsetConsent.invalidate()
                         Task { await savedSync.load(historyContext) { try await panel.history() } }
@@ -1057,8 +1071,31 @@ struct CSVSyncControls: View {
     private func updateSelection() {
         subsetConsent.invalidate()
         showingSelection = false
-        let context = "\(draft.id.uuidString)|\(draft.revision ?? -1)|\(draft.targetId)|\(rows.first?.importId ?? "")|\(accountGeneration)"
-        selection.update(ids: ids, context: context)
+        choosingSubset = false; nextNeedsRefresh = false
+        selection.update(ids: ids, context: selectionContext)
+    }
+
+    private var selectionContext: String {
+        "\(draft.id.uuidString)|\(draft.revision ?? -1)|\(draft.targetId)|\(rows.first?.importId ?? "")|\(accountGeneration)"
+    }
+
+    private func selectNext() {
+        guard !checkingNext, let context = historyContext else { return }
+        let expected = selectionContext
+        checkingNext = true; nextNeedsRefresh = false
+        Task {
+            defer { checkingNext = false }
+            do {
+                let history = try await panel.history()
+                let fresh = try await api.missingPlan(draft, rows:rows)
+                guard selection.selectNext(verified:fresh, context:expected, history:history,
+                                           parent:context.parent, source:context.source,
+                                           parentSource:draft.sourceId, target:context.target, revision:context.revision) else {
+                    selection.clear(); nextNeedsRefresh = true; return
+                }
+                choosingSubset = true
+            } catch { selection.clear(); nextNeedsRefresh = true }
+        }
     }
 
     private var subsetOwnerContext: String { "\(accountGeneration)|\(account ?? "")" }
